@@ -81,7 +81,7 @@ production must be fully working by Tuesday 24 Nov.
 
 - One branch per SOA (Add SOA, My team: set or change, "Branch not set" nudge). An SOA's inquiry takes their account's branch; a Division Head picks a branch.
 - A Division Head's My Clients also lists their division's SOA clients (Submitted by, Branch, filters) and they can file progress reports on them; the client stays the SOA's. Details in TEAM_DECISIONS.md (2026-11-19).
-- Light mode is the default. Dark palette revamp: preview sent to the PO, waiting for approval (not applied yet).
+- Light mode is the default. **Dark palette revamp applied** after PO approval (commit `d7387da`, live on deployment `rmc2-preview-eq0lrsqvg`, aliased to rmc2-test): calm charcoal instead of navy. Contrast scan of 11 staff pages and the Division Head pages in dark: no text under AA. Smoke (signed out): home 200, manifest 200, bootstrap 401, the new palette CSS is served.
 - Tests: `test-soa-branch` 7/7, `test-roles-scoping` 30/30, `test-division-team` 9/9, inquiry-fields 6/6, shared-mobile 5/5, reply-to-warning 4/4, duplicate-company 4/4, divisions and division-edit pass. `test-workflow` not run (needs a local QA server). `next build` passed. No migration (branch lives in the user JSON).
 - Online read-only smoke check (signed out): home 200, manifest 200, bootstrap and my-team 401, the new light-default theme script is served. No sign-ins were run on the beta.
 - [ ] Existing Division 4 (and other) SOAs on TEST show "Branch not set" until their Division Head picks a branch.
