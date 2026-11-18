@@ -4,10 +4,10 @@ import { Moon, Sun } from 'lucide-react';
 import { THEME_KEY } from './theme-script';
 import './operations-theme.css';
 
-// Light / Dark (pilot plan item 8). With nothing saved the app follows the device ("system"). The early script in
+// Light / Dark (pilot plan item 8). With nothing saved the app is light (PO, 2026-11-19). The early script in
 // app/layout.tsx sets data-theme on <html>; this file only saves a new choice and re-applies it. The choice is per
 // device and never sent to the server.
-export type ThemeChoice = 'light' | 'dark' | 'system';
+export type ThemeChoice = 'light' | 'dark';
 const EVENT = 'rmc2-theme-change';
 
 function subscribe(change: () => void) {
@@ -16,21 +16,20 @@ function subscribe(change: () => void) {
   window.addEventListener(EVENT, change);
   return () => { observer.disconnect(); window.removeEventListener(EVENT, change); };
 }
-const snapshot = () => (document.documentElement.getAttribute('data-theme-choice') || 'system') + '|' + (document.documentElement.getAttribute('data-theme') || 'light');
+const snapshot = () => (document.documentElement.getAttribute('data-theme-choice') || 'light') + '|' + (document.documentElement.getAttribute('data-theme') || 'light');
 
-/** The saved choice and the theme in use ("system" resolved to light or dark). */
+/** The saved choice and the theme in use. */
 export function useTheme(): { choice: ThemeChoice; theme: 'light' | 'dark' } {
-  const [choice, theme] = useSyncExternalStore(subscribe, snapshot, () => 'system|light').split('|');
+  const [choice, theme] = useSyncExternalStore(subscribe, snapshot, () => 'light|light').split('|');
   return { choice: choice as ThemeChoice, theme: theme === 'dark' ? 'dark' : 'light' };
 }
 
 export function setThemeChoice(choice: ThemeChoice) {
-  try { if (choice === 'system') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, choice); } catch { /* private mode: applies for this visit only */ }
+  try { if (choice === 'light') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, choice); } catch { /* private mode: applies for this visit only */ }
   const apply = (window as Window & { __rmc2ApplyTheme?: () => void }).__rmc2ApplyTheme;
   if (apply) apply();
-  // If storage was blocked, apply() reads "system"; set the attributes directly so the choice still holds for this visit.
-  const resolved = choice === 'system' ? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : choice;
-  document.documentElement.setAttribute('data-theme', resolved); document.documentElement.setAttribute('data-theme-choice', choice);
+  // If storage was blocked, apply() reads "light"; set the attributes directly so the choice still holds for this visit.
+  document.documentElement.setAttribute('data-theme', choice); document.documentElement.setAttribute('data-theme-choice', choice);
   window.dispatchEvent(new Event(EVENT));
 }
 

@@ -37,14 +37,17 @@ const uuid = (): string => {
 };
 
 /** Without `upload`, only the fill-in form is shown (no tabs), as on the Division Head / SOA Submit inquiry page. */
-type Props = { variant: 'staff' | 'owner'; upload?: ReactNode; onCreated: (result: unknown) => void | Promise<void>; ownerId?: string | null; extra?: ReactNode; onCancel?: () => void; onBusyChange?: (busy: boolean) => void; submitLabel?: string; initial?: Record<string, string>; endpoint?: string };
+type Props = { variant: 'staff' | 'owner'; upload?: ReactNode; onCreated: (result: unknown) => void | Promise<void>; ownerId?: string | null; extra?: ReactNode; onCancel?: () => void; onBusyChange?: (busy: boolean) => void; submitLabel?: string; initial?: Record<string, string>; endpoint?: string;
+  /** Division Head / SOA (PO, 2026-11-19): `locked` is the SOA's own branch (shown, not editable); `options` are a Division Head's branches to pick from. */
+  branch?: { locked?: string; options?: string[] } };
 
-export default function InquiryEntry({ variant, upload, onCreated, ownerId, extra, onCancel, onBusyChange, submitLabel, initial, endpoint = 'intake-fields' }: Props) {
-  const [tab, setTab] = useState<'upload' | 'fill'>(upload ? 'upload' : 'fill'), [values, setValues] = useState<Record<string, string>>(() => ({ requestDate: manilaToday(), ...initial })), [shown, setShown] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
+export default function InquiryEntry({ variant, upload, onCreated, ownerId, extra, onCancel, onBusyChange, submitLabel, initial, endpoint = 'intake-fields', branch }: Props) {
+  const [tab, setTab] = useState<'upload' | 'fill'>(upload ? 'upload' : 'fill'), [values, setValues] = useState<Record<string, string>>(() => ({ requestDate: manilaToday(), ...initial, ...(branch?.locked ? { branch: branch.locked } : {}) })), [shown, setShown] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [key] = useState(uuid); // once per time the form is opened: a double click or a retry replays the same inquiry
   const base = useId(), form = useRef<HTMLFormElement>(null), owner = variant === 'owner';
-  const groups = useMemo(() => GROUPS.map(g => ({ ...g, fields: g.fields.filter(f => !(owner && f.key === 'agentEmail')) })), [owner]);
-  const required = (spec: Spec) => spec.key === 'company' || (!owner && (spec.key === 'agentName' || spec.key === 'agentEmail'));
+  const locked = branch?.locked, picks = branch?.options?.length ? branch.options : undefined;
+  const groups = useMemo(() => GROUPS.map(g => ({ ...g, fields: g.fields.filter(f => !(owner && f.key === 'agentEmail')).map(f => f.key === 'branch' && picks ? { ...f, kind: 'select' as const, options: picks } : f) })), [owner, picks]);
+  const required = (spec: Spec) => spec.key === 'company' || (spec.key === 'branch' && !!picks) || (!owner && (spec.key === 'agentName' || spec.key === 'agentEmail'));
   const problem = (spec: Spec): string => {
     const value = (values[spec.key] || '').trim();
     if (!value) return required(spec) ? (spec.kind === 'select' ? 'Choose a value.' : 'Required.') : '';
@@ -88,7 +91,9 @@ export default function InquiryEntry({ variant, upload, onCreated, ownerId, extr
           const id = base + '-' + spec.key, message = shown ? errors[spec.key] : '', req = required(spec), describedBy = [message && id + '-err', spec.hint && id + '-hint'].filter(Boolean).join(' ') || undefined;
           return <div key={spec.key} className={'ops-entry-field' + (spec.wide ? ' wide' : '') + (message ? ' invalid' : '')}>
             <label htmlFor={id}>{spec.label}{req && <span className="ops-entry-req" aria-hidden="true"> *</span>}{req && <span className="sr-only"> (required)</span>}</label>
-            {spec.kind === 'select'
+            {spec.key === 'branch' && locked
+              ? <><input id={id} name={spec.key} type="text" value={locked} readOnly aria-readonly="true" aria-describedby={id + '-locked'} /><small id={id + '-locked'} className="ops-entry-locked">Your branch, from your account. Your Division Head can change it.</small></>
+              : spec.kind === 'select'
               ? <select id={id} name={spec.key} value={values[spec.key] || ''} aria-required={req} aria-invalid={!!message} aria-describedby={describedBy} disabled={busy} onChange={e => set(spec.key, e.target.value)}><option value="">Choose…</option>{spec.options!.map(o => <option key={o}>{o}</option>)}</select>
               : <input id={id} name={spec.key} type={spec.kind === 'date' ? 'date' : spec.kind === 'email' ? 'email' : spec.kind === 'tel' ? 'tel' : 'text'} inputMode={spec.kind === 'numeric' ? 'numeric' : undefined} autoComplete={spec.auto || 'off'} maxLength={spec.key === 'address' ? 300 : 200} value={values[spec.key] || ''} aria-required={req} aria-invalid={!!message} aria-describedby={describedBy} disabled={busy} onChange={e => set(spec.key, e.target.value)} />}
             {spec.hint && <small id={id + '-hint'}>{spec.hint}</small>}

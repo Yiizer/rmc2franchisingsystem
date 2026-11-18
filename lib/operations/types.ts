@@ -1,7 +1,7 @@
 import { canApproveProposal, canPrepareProposal, canTakeOver } from './permissions';
 export { canPrepareProposal, canTakeOver };
 export type StaffRole = 'Head' | 'Supervisor' | 'Employee' | 'DivisionHead' | 'SOA' | 'Admin';
-export type Staff = { id: string; name: string; email: string; role: StaffRole; position: string; active: boolean; canApprove: boolean; username?:string; mustChangePassword?:boolean; division?:string; phone?:string };
+export type Staff = { id: string; name: string; email: string; role: StaffRole; position: string; active: boolean; canApprove: boolean; username?:string; mustChangePassword?:boolean; division?:string; /** SOA only: their one branch of `division` (PO, 2026-11-19). Not listed in today's table = "Branch not set". */ branch?:string; phone?:string };
 export type WorkflowStatus = 'Declined' | 'Transferred' | 'Supervisor editing' | 'New inquiry' | 'Preparing proposal' | 'Waiting for agent details' | 'Awaiting approval' | 'Needs correction' | 'Approved — sending' | 'Approved — email failed' | 'Sent';
 export type FormFields = Record<string, string>;
 export type CustomEdit = { text:string; bold?:boolean; italic?:boolean; underline?:boolean; fontSize?:number; color?:string; align?:'left'|'center'|'right'|'both' };
@@ -135,7 +135,7 @@ export type ProposalEmployeeDetail = {
   truncated: boolean;
 };
 /** GET my-team (Division Head only). */
-export type TeamMember = Pick<Staff,'id'|'name'|'email'|'username'|'position'|'phone'|'active'|'mustChangePassword'|'division'>;
+export type TeamMember = Pick<Staff,'id'|'name'|'email'|'username'|'position'|'phone'|'active'|'mustChangePassword'|'division'> & { /** Only when listed in today's division table. */ branch?:string };
 /** GET/POST email-templates (own templates only). Placeholders: {agentName} {company} {proposalName} {myName}. */
 export type EmailTemplateKind = 'proposal'|'details'|'decline';
 export type MyEmailTemplates = { proposal?: { subject: string; body: string }; details?: { body: string }; decline?: { body: string }; updatedAt?: string };

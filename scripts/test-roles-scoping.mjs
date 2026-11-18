@@ -164,7 +164,7 @@ const proposalKey=await sentProposal(clientA.id);
 const protectedA=await get(clientA.id);
 assert.equal(protectedA.protection.ownerId,dhA.id);assert.equal(protectedA.protection.agentEmail,dhA.email,'protection belongs to the owner account');
 // duplicate by DH B
-const dup=await service.intake(dhBUser,await formFor('Alpha Trading Corp'),'x@example.com');
+const dup=await service.intake(dhBUser,await formFor('Alpha Trading Corp','Agent Smith','Baguio'),'x@example.com');
 const dupResult=await ownerView.ownerIntakeResult(dup);
 assert.equal(dupResult.alreadyProtected,true);assert.equal(dupResult.message,'This client is already protected.');
 const leak=JSON.stringify(dupResult);
@@ -190,11 +190,18 @@ pass('A duplicate submission by another Division Head returns only alreadyProtec
   for(const who of [head,zeo,cryssa,admin])guard.assertOwnerScopedRoute(who,'GET',['workspace']); // staff are not restricted by this guard
   pass('Division Head / SOA: every route outside the whitelist (workspace, directory, inbound, inquiries/:id, files, templates, chat, monitoring, users, decisions...) answers 403');
 
-  const ownIds=(await db.all("SELECT id,data FROM inquiries")).map(r=>JSON.parse(r.data)).filter(r=>r.ownerId===dhA.id).map(r=>r.id).sort();
+  // PO, 2026-11-19: a Division Head sees their own clients plus those of every SOA in their division; an SOA only their own.
+  const everyone=await database.allUsers(),div4=new Set([dhA.id,...everyone.filter(p=>p.role==='SOA'&&p.division===dhA.division).map(p=>p.id)]);
+  const allRows=(await db.all("SELECT id,data FROM inquiries")).map(r=>JSON.parse(r.data));
+  const ownIds=allRows.filter(r=>div4.has(r.ownerId)).map(r=>r.id).sort();
   assert.deepEqual((await ownerView.listOwnerClients(dhA)).map(c=>c.id).sort(),ownIds);
-  assert.equal((await ownerView.listOwnerClients(dhA)).some(c=>[dup.id,manual.id].includes(c.id)),false);
+  assert.deepEqual((await ownerView.listOwnerClients(soa)).map(c=>c.id).sort(),allRows.filter(r=>r.ownerId===soa.id).map(r=>r.id).sort(),'an SOA sees only their own clients');
+  assert.equal((await ownerView.listOwnerClients(dhA)).some(c=>c.id===dup.id),false,'never another division');
+  const soaClient=(await ownerView.listOwnerClients(dhA)).find(c=>c.id===manual.id);
+  assert.ok(soaClient,"the Division Head sees their SOA's client");assert.equal(soaClient.mine,false);assert.equal(soaClient.submittedBy,soa.name);
+  assert.equal((await ownerView.listOwnerClients(soa)).find(c=>c.id===manual.id).submittedBy,'',"no owner name on the viewer's own client");
   const dto=await ownerView.ownerClient(dhA,clientA.id);
-  const allowedKeys=['id','client','status','createdAt','lastActivityAt','division','branch','protection','progressReports','hasSentProposal','sentAt'];
+  const allowedKeys=['id','client','status','createdAt','lastActivityAt','division','branch','protection','progressReports','hasSentProposal','sentAt','submittedBy','mine'];
   assert.deepEqual(Object.keys(dto).sort(),allowedKeys.sort(),'DTO has exactly the agreed fields');
   assert.deepEqual(Object.keys(dto.protection).sort(),['daysLeft','expiresAt','held','startedAt']);
   /* the owner-facing label for a delivered proposal is 'Enrolled' since the 2026-11-07 feedback round (owner-view.ts ownerStatusLabel) */
@@ -291,7 +298,7 @@ const target=clientA.id;
   let state=rules.clientStates([r])[rec.id];assert.notEqual(state.state,'archived');assert.equal(state.held,true);
   const dto=await ownerView.ownerClient(dhA,rec.id);assert.equal(dto.protection.held,true);assert.notEqual(dto.status,'Protection expired');
   // a new request for the same client is still blocked while held
-  const rival=await service.intake(dhBUser,await formFor('Held Corp'),'x@example.com');
+  const rival=await service.intake(dhBUser,await formFor('Held Corp','Agent Smith','Baguio'),'x@example.com');
   assert.equal((await get(rival.id)).clientReview.state,'duplicate','a held client still protects against other agents');
   const ended=await clientService.decideProgressReport(rec.id,'p1',zeo,{action:'reject',reason:'Not enough evidence'});
   assert.equal(rules.isClientArchived(ended),true,'after rejection past the old date, protection has ended');
@@ -425,7 +432,7 @@ const target=clientA.id;
   pass('Security: a pending report holds protection for at most 7 days past its date; two rejections stop refiling');
   // No existence oracle: a missing inquiry and someone else's look the same to an owner.
   const missing=await clientService.addProgressReport('INQ-2099-99999',dhA,reportInput).catch(e=>e);
-  const foreign=await clientService.addProgressReport(linked.id,dhA,reportInput).catch(e=>e);
+  const foreign=await clientService.addProgressReport(dup.id,dhA,reportInput).catch(e=>e); // another division's client (an SOA of the Division Head's own division is theirs to act on since 2026-11-19)
   assert.equal(missing.status,404);assert.equal(foreign.status,404);assert.equal(missing.message,foreign.message);
   pass('Security: filing on a missing or foreign client gives the same 404');
 }

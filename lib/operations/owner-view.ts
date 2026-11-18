@@ -4,6 +4,8 @@ import { clientState, hasPendingReport, lastActivityAt, protectionDaysLeft, prot
 import { synchronizeInquiryIndex, matchingInquiries } from './inquiry-index';
 import { isOwnerScoped } from './permissions';
 import { jsonText } from './sql-dialect';
+import { getDivisionTable } from './division-table';
+import { divisionBranches, listedBranch, visibleOwnerIds } from './owner-access';
 import { reportStatus } from './types';
 import type { ClientState, InquiryRecord, Notice, Staff } from './types';
 
@@ -14,13 +16,19 @@ import type { ClientState, InquiryRecord, Notice, Staff } from './types';
 export type OwnerReport = { id:string; submittedAt:string; summary:string; reference:string; status:'pending'|'approved'|'rejected'; decidedAt:string|null; rejectReason:string|null; hasAttachment:boolean };
 export type OwnerClient = {
   id:string; client:string; status:string; createdAt:string; lastActivityAt:string; division:string; branch:string;
+  /** Who owns (submitted) the client, and whether that is the signed-in user. A Division Head also sees their SOAs' clients (PO, 2026-11-19). */
+  submittedBy:string; mine:boolean;
   protection:{ startedAt:string; expiresAt:string; daysLeft:number; held:boolean }|null;
   progressReports:OwnerReport[]; hasSentProposal:boolean; sentAt:string|null;
 };
 export type OwnerNotice = { id:string; inquiryId:string; title:string; message:string; at:string; read:boolean };
-export type OwnerUser = Pick<Staff,'id'|'name'|'email'|'role'|'position'|'division'|'phone'|'username'|'mustChangePassword'>;
+export type OwnerUser = Pick<Staff,'id'|'name'|'email'|'role'|'position'|'division'|'phone'|'username'|'mustChangePassword'> & { /** SOA: their branch when listed today. */ branch?:string; /** Division Head: the branches they pick from when submitting. */ branches?:string[] };
 
 export const ownerUser=(user:Staff):OwnerUser=>({id:user.id,name:user.name,email:user.email,role:user.role,position:user.position,division:user.division,phone:user.phone,username:user.username,mustChangePassword:user.mustChangePassword});
+async function ownerUserWithBranch(user:Staff):Promise<OwnerUser>{
+  const table=await getDivisionTable(),branch=user.role==='SOA'?listedBranch(table,user.division,user.branch):undefined;
+  return {...ownerUser(user),...(branch?{branch}:{}),...(user.role==='DivisionHead'?{branches:divisionBranches(table,user.division)}:{})};
+}
 const notFound=()=>new AppError('Not found',404);
 const sentSubmission=(record:InquiryRecord)=>record.submissions.filter(item=>item.delivery&&!item.delivery.dryRun).at(-1);
 
@@ -42,25 +50,30 @@ export function ownerStatusLabel(record:InquiryRecord,state:ClientState):string{
     default:return 'Received';
   }
 }
-export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.now()):OwnerClient{
+export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.now(),viewer?:string):OwnerClient{
   const protection=protectionFor(record),sent=sentSubmission(record);
   return {
     id:record.id,client:record.fields.company||'Client details pending',status:ownerStatusLabel(record,state),createdAt:record.createdAt,lastActivityAt:lastActivityAt(record),
     division:record.fields.division||'',branch:record.fields.branch||'',
+    // The owner's name only on someone else's client (a Division Head viewing an SOA's); never on the viewer's own.
+    submittedBy:viewer&&record.ownerId!==viewer?record.ownerAgent?.name||'':'',mine:!!viewer&&record.ownerId===viewer,
     protection:protection?{startedAt:protection.startedAt,expiresAt:protection.expiresAt,daysLeft:protectionDaysLeft(protection,now),held:hasPendingReport(record)}:null,
     progressReports:(record.progressReports||[]).map(report=>({id:report.id,submittedAt:report.recordedAt,summary:report.summary,reference:report.reference,status:reportStatus(report),decidedAt:report.decidedAt||null,rejectReason:reportStatus(report)==='rejected'?report.rejectReason||null:null,hasAttachment:!!report.attachment})).sort((a,b)=>b.submittedAt.localeCompare(a.submittedAt)),
     hasSentProposal:!!sent,sentAt:sent?.delivery?.at||null,
   };
 }
+/** The clients this Division Head / SOA may see: their own, plus (Division Head) their division's SOAs' clients. */
 async function owned(user:Staff):Promise<InquiryRecord[]>{
   if(!isOwnerScoped(user))throw new AppError('Not allowed.',403);
-  const rows=await db.all<{data:string}>(`SELECT data FROM inquiries WHERE ${jsonText(db,'data','ownerId')}=?`,user.id);
-  return rows.map(row=>JSON.parse(row.data) as InquiryRecord).filter(record=>record.ownerId===user.id);
+  const ids=[...await visibleOwnerIds(user)];
+  if(!ids.length)return [];
+  const rows=await db.all<{data:string}>(`SELECT data FROM inquiries WHERE ${jsonText(db,'data','ownerId')} IN (${ids.map(()=>'?').join(',')})`,...ids);
+  return rows.map(row=>JSON.parse(row.data) as InquiryRecord).filter(record=>!!record.ownerId&&ids.includes(record.ownerId));
 }
-async function dtos(records:InquiryRecord[]):Promise<OwnerClient[]>{
+async function dtos(records:InquiryRecord[],viewer?:string):Promise<OwnerClient[]>{
   await synchronizeInquiryIndex(); // a write: before the reads below
   const now=Date.now(),result:OwnerClient[]=[];
-  for(const record of records)result.push(ownerClientDto(record,clientState(record,await matchingInquiries(record,false),now),now));
+  for(const record of records)result.push(ownerClientDto(record,clientState(record,await matchingInquiries(record,false),now),now,viewer));
   return result.sort((a,b)=>b.lastActivityAt.localeCompare(a.lastActivityAt)||a.id.localeCompare(b.id));
 }
 /**
@@ -124,22 +137,22 @@ export async function claimReminderSlot(now=Date.now()):Promise<boolean>{
   }catch(error){console.error('[reminders] slot claim failed:',(error as {code?:string})?.code||'error');return false;}
 }
 export async function runClaimedReminders(){try{await staffProtectionReminders();}catch(error){console.error('[reminders] sweep failed:',(error as {code?:string})?.code||'error');}}
+// Reminders go only to the owner of each client: the reminder id is per client and threshold, so a Division Head's load must never create
+// (and so block) the SOA's own reminder.
+const ownOnly=(user:Staff,records:InquiryRecord[])=>records.filter(record=>record.ownerId===user.id);
 export async function listOwnerClients(user:Staff){
-  const records=await owned(user);await ownerReminders(user,records);
-  return dtos(records);
-}
-export async function ownerClient(user:Staff,id:string):Promise<OwnerClient>{
-  const row=await db.get<{data:string}>('SELECT data FROM inquiries WHERE id=?',id);
-  const record=row?JSON.parse(row.data) as InquiryRecord:undefined;
-  // Missing and not-yours look identical.
-  if(!isOwnerScoped(user)||!record||record.ownerId!==user.id)throw notFound();
-  return (await dtos([record]))[0];
+  const records=await owned(user);await ownerReminders(user,ownOnly(user,records));
+  return dtos(records,user.id);
 }
 async function ownedRecord(user:Staff,id:string){
   const row=await db.get<{data:string}>('SELECT data FROM inquiries WHERE id=?',id);
   const record=row?JSON.parse(row.data) as InquiryRecord:undefined;
-  if(!isOwnerScoped(user)||!record||record.ownerId!==user.id)throw notFound();
+  // Missing and not-yours look identical.
+  if(!isOwnerScoped(user)||!record?.ownerId||!(await visibleOwnerIds(user)).has(record.ownerId))throw notFound();
   return record;
+}
+export async function ownerClient(user:Staff,id:string):Promise<OwnerClient>{
+  return (await dtos([await ownedRecord(user,id)],user.id))[0];
 }
 /** The delivered proposal PDF only (never a draft or a submission waiting for approval). */
 export async function ownerProposalFile(user:Staff,id:string){
@@ -159,13 +172,13 @@ async function ownerNotices(user:Staff,owned:Set<string>):Promise<OwnerNotice[]>
 }
 /** The whole signed-in payload of a Division Head / SOA: themselves, their own clients and their own notifications. Nothing else. */
 export async function ownerBootstrap(user:Staff){
-  if(user.mustChangePassword)return {scoped:true as const,user:ownerUser(user),clients:[] as OwnerClient[],notifications:[] as OwnerNotice[],unreadCount:0};
-  const records=await owned(user);await ownerReminders(user,records);
-  const clients=await dtos(records),notifications=await ownerNotices(user,new Set(records.map(record=>record.id)));
-  return {scoped:true as const,user:ownerUser(user),clients,notifications,unreadCount:notifications.filter(notice=>!notice.read).length};
+  if(user.mustChangePassword)return {scoped:true as const,user:await ownerUserWithBranch(user),clients:[] as OwnerClient[],notifications:[] as OwnerNotice[],unreadCount:0};
+  const records=await owned(user);await ownerReminders(user,ownOnly(user,records));
+  const clients=await dtos(records,user.id),notifications=await ownerNotices(user,new Set(records.map(record=>record.id)));
+  return {scoped:true as const,user:await ownerUserWithBranch(user),clients,notifications,unreadCount:notifications.filter(notice=>!notice.read).length};
 }
 /** Response to a Division Head / SOA's own submission. A duplicate reveals nothing about the other client or agent. */
 export async function ownerIntakeResult(record:InquiryRecord){
-  const client=(await dtos([record]))[0],alreadyProtected=client.status==='Already protected';
+  const client=(await dtos([record],record.ownerId))[0],alreadyProtected=client.status==='Already protected';
   return {client,alreadyProtected,...(alreadyProtected?{message:'This client is already protected.'}:{})};
 }

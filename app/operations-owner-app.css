@@ -165,3 +165,14 @@
  .ops-oc-dash .ops-heading{flex-direction:row;align-items:flex-start}
  .ops-oc-dash .ops-heading .ops-btn{min-height:44px}
 }
+/* SOA branch (PO, 2026-11-19) */
+.ops-oc-team .ops-team-nudge{display:flex;align-items:center;gap:8px;margin:0 0 12px}
+.ops-oc-team .ops-team-branch{display:flex;align-items:center;gap:4px;color:var(--ops-muted-text)}
+.ops-oc-team .ops-team-branch.is-unset{color:var(--ops-hold);font-weight:600}
+.ops-oc-team .ops-user-extra{display:flex;flex-wrap:wrap;gap:8px}
+.ops-oc-team label select{width:100%}
+.ops-oc-filterbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:0 16px 12px}
+.ops-oc-filterbar label{margin:0}
+.ops-oc-filterbar select{min-height:40px;max-width:100%}
+.ops-oc-by{display:block;color:var(--ops-muted-text);font-size:12px}
+.ops-entry-field .ops-entry-locked{font-size:12px;color:var(--ops-muted-text)}

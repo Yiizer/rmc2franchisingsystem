@@ -111,7 +111,7 @@ export default function ClientPage({ id, initial, onBack, onChanged, now }: { id
   const panelCls = 'ops-card ops-client-protection' + (view.tone === 'held' ? ' held' : view.tone === 'urgent' ? ' urgent due' : view.tone === 'warning' ? ' due' : view.tone === 'expired' ? ' archived' : '');
   return <div className="ops-oc-page ops-oc-client">
     <button className="ops-link ops-oc-back" onClick={onBack}><ChevronLeft size={16} aria-hidden="true" />My Clients</button>
-    <header className="ops-oc-heading"><div><h1>{client.client}</h1><OwnerStatus value={client.status} /></div>{client.hasSentProposal && <a className="ops-btn ops-oc-desktop-only" href={proposalHref} target="_blank" rel="noopener noreferrer">Open sent proposal<ArrowUpRight size={15} aria-hidden="true" /></a>}</header>
+    <header className="ops-oc-heading"><div><h1>{client.client}</h1><OwnerStatus value={client.status} />{!client.mine && client.submittedBy && <small className="ops-oc-by">Submitted by {client.submittedBy}{client.branch ? ' · ' + client.branch : ''}. You can act on it as their Division Head.</small>}</div>{client.hasSentProposal && <a className="ops-btn ops-oc-desktop-only" href={proposalHref} target="_blank" rel="noopener noreferrer">Open sent proposal<ArrowUpRight size={15} aria-hidden="true" /></a>}</header>
     {error && <p className="ops-message amber" role="alert">We couldn’t refresh this client. <button className="ops-btn" onClick={() => void load()}>Try again</button></p>}
     <div className="ops-oc-grid">
       <div className="ops-oc-main">

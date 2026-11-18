@@ -6,7 +6,7 @@ import type { Staff } from './types';
 // without touching any data. The route handler calls assertOwnerScopedRoute right after sign-in, before any lookup.
 //   GET   bootstrap | sample-form | pdf-worker | my-clients | my-clients/:id | my-clients/:id/proposal | my-clients/:id/report/:reportId | my-team
 //   POST  logout | account-settings | notifications | intake | intake-fields | my-clients/:id/progress-report | push/subscribe|unsubscribe|mute (own phone only)
-//         my-team/create | my-team/:id/deactivate | my-team/:id/reset-password (pass the whitelist for both owner roles; division-team.ts answers 403 unless the caller is a Division Head)
+//         my-team/create | my-team/:id/deactivate | my-team/:id/reset-password | my-team/:id/branch (pass the whitelist for both owner roles; division-team.ts answers 403 unless the caller is a Division Head)
 //   GET   push (own phone settings)
 const segment=(value:string|undefined)=>!!value&&value.length<=200;
 export function ownerRouteAllowed(method:'GET'|'POST',route:string[]):boolean{
@@ -22,7 +22,7 @@ export function ownerRouteAllowed(method:'GET'|'POST',route:string[]):boolean{
   if(route.length===2&&a==='push')return ['subscribe','unsubscribe','mute','test'].includes(b);
   if(route.length===2&&a==='uploads')return b==='start';
   if(route.length===2&&a==='my-team')return b==='create';
-  if(route.length===3&&a==='my-team')return segment(b)&&['deactivate','reset-password'].includes(c);
+  if(route.length===3&&a==='my-team')return segment(b)&&['deactivate','reset-password','branch'].includes(c);
   return route.length===3&&a==='my-clients'&&segment(b)&&c==='progress-report';
 }
 export function assertOwnerScopedRoute(user:Pick<Staff,'role'>,method:'GET'|'POST',route:string[]){

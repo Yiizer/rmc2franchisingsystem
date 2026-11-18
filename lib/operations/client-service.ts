@@ -1,4 +1,5 @@
 import { jsonText } from './sql-dialect';
+import { visibleOwnerIds } from './owner-access';
 import {historicalAgentChangeBlocked} from './historical';
 import { colleagueHolding } from './activity';
 import { lockedInquiry, matchingInquiries } from './inquiry-index';
@@ -95,13 +96,16 @@ export async function addProgressReport(id:string,user:Staff,input:unknown,file?
   // Cheap read-only pre-checks, before touching the file, so a repeat or refused request uploads nothing; the transaction
   // re-checks everything. A missing inquiry and someone else's look the same (no existence oracle).
   const early=await inquiry(id).catch(()=>{throw notFound();});
-  if(early.ownerId!==user.id)throw notFound();
+  // The owner, or (PO, 2026-11-19) the Division Head of the owning SOA's division. The client stays the owner's either way.
+  const mayAct=await visibleOwnerIds(user);
+  if(!early.ownerId||!mayAct.has(early.ownerId))throw notFound();
   if(early.progressReports?.some(report=>report.id===requestId))return early;
   if(early.progressReports?.some(report=>reportStatus(report)==='pending'))throw new AppError('A progress report for this client is already waiting for approval.',409);
   tooManyRejections(early);
   // At most REPORTS_PER_DAY reports (each up to 7 MB) per Division Head / SOA in 24 hours, across all their clients.
   const since=new Date(Date.now()-86400000).toISOString();
-  const owned=await db.all<{data:string}>(`SELECT data FROM inquiries WHERE ${jsonText(db,'data','ownerId')}=?`,user.id);
+  const visible=[...mayAct];
+  const owned=await db.all<{data:string}>(`SELECT data FROM inquiries WHERE ${jsonText(db,'data','ownerId')} IN (${visible.map(()=>'?').join(',')})`,...visible);
   const recent=owned.reduce((n,row)=>n+((JSON.parse(row.data) as InquiryRecord).progressReports||[]).filter(r=>r.submittedBy===user.id&&(r.recordedAt||'')>since).length,0);
   if(recent>=REPORTS_PER_DAY)throw new AppError(`You can file up to ${REPORTS_PER_DAY} progress reports a day. Contact franchising if you need to file more.`,429);
   let attachment:AgentProgressReport['attachment'];let bytes:Buffer|undefined;
@@ -122,7 +126,7 @@ export async function addProgressReport(id:string,user:Staff,input:unknown,file?
     const saved=await transaction(async()=>{
     appended=false;
     const record=await lockedInquiry(id);
-    if(record.ownerId!==user.id)throw notFound();
+    if(!record.ownerId||!(await visibleOwnerIds(user)).has(record.ownerId))throw notFound();
     if(record.progressReports?.some(report=>report.id===requestId))return record;
     if(record.progressReports?.some(report=>reportStatus(report)==='pending'))throw new AppError('A progress report for this client is already waiting for approval.',409);
     tooManyRejections(record);
@@ -134,8 +138,9 @@ export async function addProgressReport(id:string,user:Staff,input:unknown,file?
     const report:AgentProgressReport={id:requestId,sentAt:new Date(Math.min(sentAt,now)).toISOString(),recordedAt:new Date(now).toISOString(),recordedBy:user.id,submittedBy:user.id,sender:user.email.toLowerCase(),summary:body.summary,reference:body.reference,status:'pending',...(attachment?{attachment}:{})};
     const revision=record.revision;
     record.progressReports=[...(record.progressReports||[]),report];appended=true;
-    audit(record,user,'Filed progress report '+body.reference+' — waiting for approval');await persist(record,revision);
-    await notify(record,'Progress report awaiting approval',`${record.fields.company||record.id} · ${user.name} filed a progress report (${body.reference}).`,(await allUsers()).filter(person=>person.active&&canDecideProgressReport(person)).map(person=>person.id));
+    const onBehalf=record.ownerId!==user.id?' on behalf of '+(record.ownerAgent?.name||'the SOA'):'';
+    audit(record,user,'Filed progress report '+body.reference+onBehalf+' — waiting for approval');await persist(record,revision);
+    await notify(record,'Progress report awaiting approval',`${record.fields.company||record.id} · ${user.name} filed a progress report${onBehalf} (${body.reference}).`,(await allUsers()).filter(person=>person.active&&canDecideProgressReport(person)).map(person=>person.id));
     return record;
     });
     keep=appended;

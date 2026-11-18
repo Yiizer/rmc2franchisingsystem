@@ -8,10 +8,11 @@ import { setInquiryOwner } from '@/lib/operations/owners';
 import { declineInquiry, transferWithBor, decideAgentTransfer, requestExpiredTransfer } from '@/lib/operations/registration-actions';
 import { beginSupervisorEdit, cancelSupervisorEdit } from '@/lib/operations/supervisor-edit';
 import { stageTemplate, publishTemplate, setTemplateActive, templateStage } from '@/lib/operations/template-admin';
-import { monitoring } from '@/lib/operations/monitoring';
+import { monitoring } from '@/lib/operations/monitoring';
+
 import { deleteUnusedFiles, scanFiles, sweepStatus } from '@/lib/operations/file-sweep';
 import { proposalEmployee, proposalStats } from '@/lib/operations/proposal-stats';
-import { createSoa, deactivateSoa, listTeam, resetSoaPassword } from '@/lib/operations/division-team';
+import { createSoa, deactivateSoa, listTeam, resetSoaPassword, setSoaBranch } from '@/lib/operations/division-team';
 import { getEmailTemplates, saveEmailTemplates } from '@/lib/operations/email-templates';
 import { checkInbox, claimInboxCheck, runClaimedInboxCheck, cronAllowed, createFromInbound, dismissInbound, importInbound, inboundAttachment, listInbound } from '@/lib/operations/inbound';
 import { chosen } from '@/lib/operations/service';
@@ -104,7 +105,8 @@ export async function GET(request:NextRequest,context:Context){try{
   if(route[0]==='monitoring'&&route[1]==='proposals'&&route[2]==='employee'&&route.length===3)return response(await proposalEmployee(user,request.nextUrl.searchParams));
   if(route[0]==='my-team'&&route.length===1)return response(await listTeam(user)); // Division Head only; an SOA passes the whitelist and gets 403 here
   if(route[0]==='email-templates'&&route.length===1)return response(await getEmailTemplates(user));
-  if(route[0]==='stored-files'&&route.length===1)return response(await sweepStatus(user));
+  if(route[0]==='stored-files'&&route.length===1)return response(await sweepStatus(user));
+
   if(route[0]==='monitoring')return response(await monitoring(user));
   if(route[0]==='inquiries'&&route.length===2)return response(await inquiryDetails(route[1]));
   if(route[0]==='template-stage'&&route[1]){const staged=await templateStage(user,route[1]);return await storedFile(user,'template:'+staged.template.id,'template-preview',staged.pdf,'application/pdf','template-preview.pdf',false);}
@@ -150,8 +152,10 @@ export async function POST(request:NextRequest,context:Context){try{
   if(route[0]==='create-account')return response(await createAccount(user,await request.json()),201);
   if(route[0]==='reset-password')return response(await resetPassword(user,await request.json()));
   if(route[0]==='unlock-account')return response(await unlockAccount(user,await request.json()));
-  if(route[0]==='monitoring-check')return response(await monitoring(user,true));
-  if(route[0]==='stored-files'&&route[1]==='scan'&&route.length===2)return response(await scanFiles(user));
+  if(route[0]==='monitoring-check')return response(await monitoring(user,true));
+
+  if(route[0]==='stored-files'&&route[1]==='scan'&&route.length===2)return response(await scanFiles(user));
+
   if(route[0]==='stored-files'&&route[1]==='delete'&&route.length===2)return response(await deleteUnusedFiles(user));
   if(route[0]==='template-upload')return response(await stageTemplate(user,await resolveUploads(user,await request.formData())),201);
   if(route[0]==='template-publish')return response({template:await publishTemplate(user,await request.json())});
@@ -191,6 +195,7 @@ export async function POST(request:NextRequest,context:Context){try{
     if(route.length===2&&route[1]==='create')return response(await createSoa(user,await request.json()),201);
     if(route.length===3&&route[2]==='deactivate')return response(await deactivateSoa(user,route[1],await request.json()));
     if(route.length===3&&route[2]==='reset-password')return response(await resetSoaPassword(user,route[1],await request.json()));
+    if(route.length===3&&route[2]==='branch')return response(await setSoaBranch(user,route[1],await request.json()));
   }
   if(route[0]==='email-templates'&&route.length===1)return response(await saveEmailTemplates(user,await request.json()));
   if(route[0]==='notifications'){const body=z.union([z.object({all:z.literal(true)}).strict(),z.object({ids:z.array(z.string()).max(500)}).strict()]).parse(await request.json());if('all' in body){await transaction(async()=>{await db.all(`SELECT id FROM notifications WHERE id IN (SELECT notice_id FROM notice_recipients WHERE user_id=? AND is_read=0) ORDER BY id${forUpdate(db)}`,user.id);await db.run(`UPDATE notifications SET data=${jsonAppend(db,'data','readBy')} WHERE id IN (SELECT notice_id FROM notice_recipients WHERE user_id=? AND is_read=0) AND NOT COALESCE(${jsonArrayHas(db,'data','readBy')},false)`,user.id,user.id,user.id);});return response({ok:true});}await transaction(async()=>{for(const id of [...new Set(body.ids)].sort()){const row=await db.get('SELECT data FROM notifications WHERE id=?'+forUpdate(db),id) as {data:string}|undefined;if(!row)continue;const notice=JSON.parse(row.data) as Notice;if(notice.recipientIds.includes(user.id)&&!notice.readBy.includes(user.id)){notice.readBy.push(user.id);await db.run('UPDATE notifications SET data=? WHERE id=?',JSON.stringify(notice),id);}}});return response({ok:true});}

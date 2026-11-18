@@ -1,4 +1,5 @@
 import { requireInquiryHandler } from './activity';
+import { divisionBranches, listedBranch } from './owner-access';
 import { classifyBranch, UNASSIGNED, type DivisionTable } from './divisions';
 import { getDivisionTable } from './division-store';
 import { randomUUID, createHash } from 'node:crypto';
@@ -371,6 +372,7 @@ export async function intake(user:Staff,file:File,sender:string,options:{ownerId
     if(scoped){await db.lock('intake-cap:'+user.id);await checkCap();}
     const at=new Date().toISOString();const record:InquiryRecord={id:'INQ-'+manilaYear()+'-'+'00000',revision:1,status:'New inquiry',createdAt:at,updatedAt:at,fields:{...source.fields},source,email:defaultEmail(source.fields),emailOverrides:[],templateId:'',submissions:[],handledBy:[],history:[{id:randomUUID(),at,actorId:user.id,actor:user.name,action:scoped?'Submitted by '+user.name+' (own client). All active staff notified.':'Imported agent email form. All active staff notified.'+(owner?' Linked to '+owner.name+'.':'')}],chat:[],notes:'',returnNote:'',returnFlags:[],detailRequests:[]};
     if(owner)applyOwner(record,owner);
+    if(scoped)ownBranch(record,user,divisionTable);
     // No Division Head / SOA linked: fill the division (and the proper branch name) from the branch on the form, using the
     // division table (PO, 2026-11-06). Unclear or unlisted branches stay "Unconfirmed" for staff; the original form text
     // is kept in source.fields.
@@ -429,6 +431,23 @@ export async function intakeFields(user:Staff,input:unknown,fromEmail?:{fromAddr
   return await intake(user,file,(agentEmail||'').trim(),{ownerId:body.ownerId,origin:fromEmail?'email':'manual',...(fromEmail?{fromAddress:fromEmail.fromAddress}:{}),idempotencyKey:'intake_key:'+user.id+':'+body.idempotencyKey});
 }
 
+/**
+ * A Division Head / SOA's own submission (PO, 2026-11-19). An SOA's inquiry takes the branch (and division) of their account, whatever was typed;
+ * without a listed branch on the account the typed text stays (today's behaviour). A Division Head picks one of their division's branches: anything
+ * else is refused while the division lists branches. The typed text is always kept in source.fields.
+ */
+export function ownBranch(record:InquiryRecord,user:Staff,table:DivisionTable){
+  if(!user.division)return;
+  if(user.role==='SOA'){
+    const branch=listedBranch(table,user.division,user.branch);
+    if(branch)record.fields={...record.fields,division:user.division,branch};
+    return;
+  }
+  if(user.role!=='DivisionHead'||!divisionBranches(table,user.division).length)return;
+  const branch=listedBranch(table,user.division,record.fields.branch);
+  if(!branch)throw new AppError('Choose one of the branches of '+user.division+'.',400);
+  record.fields={...record.fields,division:user.division,branch};
+}
 /** Sets fields.division (and the canonical branch name) from the form's branch when the table settles it. */
 export function fillDivisionFromBranch(record:InquiryRecord,table:DivisionTable){
   if(record.fields.division?.trim()&&record.fields.division!=='Unconfirmed')return;
