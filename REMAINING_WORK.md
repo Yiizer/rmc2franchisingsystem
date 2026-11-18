@@ -85,6 +85,8 @@ production must be fully working by Tuesday 24 Nov.
 - Tests: `test-soa-branch` 7/7, `test-roles-scoping` 30/30, `test-division-team` 9/9, inquiry-fields 6/6, shared-mobile 5/5, reply-to-warning 4/4, duplicate-company 4/4, divisions and division-edit pass. `test-workflow` not run (needs a local QA server). `next build` passed. No migration (branch lives in the user JSON).
 - Online read-only smoke check (signed out): home 200, manifest 200, bootstrap and my-team 401, the new light-default theme script is served. No sign-ins were run on the beta.
 - [ ] Existing Division 4 (and other) SOAs on TEST show "Branch not set" until their Division Head picks a branch.
+- **Next.js 16.4.3 -> 16.4.5** (security, commit `858bd8f`, live on deployment `rmc2-preview-efe70eyjo`, aliased to rmc2-test): fixes two moderate cache-leak advisories (`'use cache'` / `unstable_cache`, not used by this app). Build and the role, branch, division and intake tests pass; smoke (signed out): home 200, manifest 200, bootstrap and my-team 401.
+- [ ] Remaining `npm audit` findings, not fixed: **zod 3 (high, memory exhaustion on oversized constrained collections; fix is zod 4, a major upgrade)**; exceljs' old uuid (moderate; fix is an exceljs major change).
 
 ## Divisions, design check, security fixes, Create inquiry from email, move script (2026-11-13, PO: "do everything without me")
 
