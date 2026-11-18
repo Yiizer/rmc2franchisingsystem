@@ -77,6 +77,15 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] After 30 days, pause the TEST Supabase project, delete or transfer `rmc2-preview` and `rmc2-converter`, and revoke the yiizer17 Gmail app password.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); a "Create inquiry from this email" button for emails with no attachment; font mapping (Arial → Liberation Sans); fix or retire the old tests `test-directory-model` and `test-workspace-advisors`; remove the leftover AI CSS.
 
+## SOA branches, Division Head sees the division, light mode by default (2026-11-19; commit `34227e3`, live on deployment `rmc2-preview-4xejpeu6r`, aliased to rmc2-test)
+
+- One branch per SOA (Add SOA, My team: set or change, "Branch not set" nudge). An SOA's inquiry takes their account's branch; a Division Head picks a branch.
+- A Division Head's My Clients also lists their division's SOA clients (Submitted by, Branch, filters) and they can file progress reports on them; the client stays the SOA's. Details in TEAM_DECISIONS.md (2026-11-19).
+- Light mode is the default. Dark palette revamp: preview sent to the PO, waiting for approval (not applied yet).
+- Tests: `test-soa-branch` 7/7, `test-roles-scoping` 30/30, `test-division-team` 9/9, inquiry-fields 6/6, shared-mobile 5/5, reply-to-warning 4/4, duplicate-company 4/4, divisions and division-edit pass. `test-workflow` not run (needs a local QA server). `next build` passed. No migration (branch lives in the user JSON).
+- Online read-only smoke check (signed out): home 200, manifest 200, bootstrap and my-team 401, the new light-default theme script is served. No sign-ins were run on the beta.
+- [ ] Existing Division 4 (and other) SOAs on TEST show "Branch not set" until their Division Head picks a branch.
+
 ## Divisions, design check, security fixes, Create inquiry from email, move script (2026-11-13, PO: "do everything without me")
 
 - **Problem Reports are for the IT Admin only** (PO). Changed in the server (`canSeeProblemReports`), the menu, the confirmation text and the tests. Everyone can still file a report. `test-problem-reports` 11/11; `roles-check-online` now expects the Head to be refused.
