@@ -14,8 +14,8 @@
 .ops-settings-nav button small{display:block;margin-top:2px;font-size:var(--ops-text-xs);color:var(--ops-muted)}
 .ops-settings-glyph{display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:8px;border:1px solid var(--ops-line);background:var(--ops-surface);color:var(--ops-muted);transition:inherit}
 .ops-settings-nav button[aria-selected=true]{background:var(--ops-canvas);color:var(--ops-ink)}
-.ops-settings-nav button[aria-selected=true]::before{content:'';position:absolute;left:-6px;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0;background:var(--ops-orange)}
-.ops-settings-nav button[aria-selected=true] .ops-settings-glyph{background:var(--ops-orange);border-color:var(--ops-orange);color:var(--ops-surface)}
+.ops-settings-nav button[aria-selected=true]::before{content:'';position:absolute;left:-6px;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0;background:var(--dk-bg--ops-orange,var(--ops-orange))}
+.ops-settings-nav button[aria-selected=true] .ops-settings-glyph{background:var(--dk-bg--ops-orange,var(--ops-orange));border-color:var(--ops-orange);color:var(--dk-text--ops-surface,var(--ops-surface))}
 
 /* Panel */
 .ops-settings-panel{min-width:0;animation:ops-settings-in .18s ease-out}

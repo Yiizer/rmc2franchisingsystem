@@ -6,8 +6,10 @@
 // Each colour becomes var(--dk-<role>-<hex>,<the original colour>). Light mode therefore keeps exactly the colours it had:
 // the --dk-* variables exist only under :root[data-theme="dark"]. The role comes from the property the colour is used in
 // (text, background, line or shadow), so one light colour can have a different dark value as text and as a background.
-// Dark values are derived in OKLCH: light backgrounds become dark surfaces with the same hue, dark text becomes light
-// text, accent fills (buttons, the navy sidebar) keep their colour. Hand-tuned values go in OVERRIDES below.
+// Dark values are derived in OKLCH. Calm charcoal palette (PO approved 2026-11-19; the earlier navy one was "ugly"): white and
+// grey surfaces become neutral, barely cool charcoal; pale status tints keep a faint hue; dark text becomes off-white (never
+// pure white); accent fills (buttons, badges) are darkened and slightly desaturated; navy fills become charcoal. Every text
+// pair checked passes WCAG AA. Hand-tuned values go in OVERRIDES below.
 // Documents, the PDF viewer and other "paper" areas (KEEP_LIGHT) reset every --dk-* variable so they stay light.
 // The script is idempotent: run it again after adding CSS with raw colours.
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
@@ -22,16 +24,17 @@ const files = readdirSync(APP).filter(f => f.endsWith('.css') && f !== path.base
 export const KEEP_LIGHT = ['.ops-keep-light', '.ops-doc-paper', '.ops-doc-page', '.ops-pdf-preview', '.ops-submitted-pdf', '.ops-sheet-viewport', '.ops-et-preview'];
 /** Hand-tuned dark values, keyed by variable name. */
 const OVERRIDES = {
-  '--dk-bg-f5f7fc': '#0f1622', '--dk-bg-f7f8fc': '#0f1622', '--dk-bg-f5f7fa': '#0f1622', // page canvas
-  '--dk-bg-ffffff': '#172131', // cards and surfaces
+  '--dk-bg-f5f7fc': '#17181b', '--dk-bg-f7f8fc': '#17181b', '--dk-bg-f5f7fa': '#17181b', // page canvas
+  '--dk-bg-ffffff': '#1f2124', // cards and surfaces (dialogs sit one step up through their own colours)
+  '--dk-bg--ops-navy': '#131416', // the sidebar: a little darker than the page
 };
 
 /** Hand-written dark rules for places where the colour alone does not say enough (dark text on a bright fill). */
 const FIXES = `
-/* Counts on bright orange keep their dark text. */
-:root[data-theme=dark] .ops-nav-count{color:#172d4a}
+/* Counts sit on the darkened orange: light text (dark text was 2.2:1 there). */
+:root[data-theme=dark] .ops-nav-count{color:#f2f2f2}
 /* Navy-filled selected states would sink into dark cards (the sidebar keeps its navy). */
-:root[data-theme=dark] :is(.ops-oc-filters .dir-filter.is-active,.pd-segment button.is-active,.ops-workspace-redesign .ops-template-card-actions .ops-select-template:not(.is-selected)){background:#2c4a7c;border-color:#4d6ea6}
+:root[data-theme=dark] :is(.ops-oc-filters .dir-filter.is-active,.pd-segment button.is-active,.ops-workspace-redesign .ops-template-card-actions .ops-select-template:not(.is-selected)){background:#383b41;border-color:#5a5e66}
 `;
 
 // ---------- colour maths (sRGB <-> OKLCH) ----------
@@ -66,17 +69,24 @@ function parseHex(h) {
 }
 
 // ---------- dark mapping by role ----------
-const mapText = ([L, C, H]) => L >= 0.75 ? [L, C, H] : [0.95 - 0.4 * L, Math.min(C, 0.13), H];
-function mapBg([L, C, H], alpha) {
-  if (alpha < 1 && L < 0.5) return alpha >= 0.4 ? { lch: [L * 0.6, C, H], alpha } : { lch: [1, 0, 0], alpha: Math.min(1, alpha * 0.9) }; // backdrop stays dark; faint darkening overlays become faint lightening ones
-  if (L >= 0.8) {
-    if (C < 0.012 && L >= 0.965 && L < 0.99) return { lch: [0.17, C, H], alpha };
-    return { lch: [0.215 + (1 - L) * 0.55, Math.min(C * 1.4, 0.06), H], alpha };
-  }
-  if (L >= 0.5 && C < 0.04) return { lch: [0.3 + (0.8 - L) * 0.3, C, H], alpha };
-  return { lch: [L, C, H], alpha };
+const COOL = 260 * Math.PI / 180; // the barely-cool neutral hue of surfaces and lines
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+function mapText([L, C, H]) {
+  if (L >= 0.75) return [Math.min(L, 0.96), C < 0.03 ? Math.min(C, 0.01) : C * 0.75, C < 0.03 ? COOL : H]; // light text (on fills) stays light, never glaring
+  const l = clamp(0.92 - (L - 0.25) * 0.6, 0.66, 0.92); // the darker the light-mode text, the brighter it is here
+  return C < 0.06 ? [l, Math.min(C, 0.012), COOL] : [Math.max(l, 0.76), Math.min(C * 0.7, 0.11), H]; // neutral text / softened status text
 }
-const mapLine = ([L, C, H]) => L >= 0.8 ? [0.3 + (1 - L) * 0.6, Math.min(C * 1.2, 0.05), H] : mapText([L, C, H]);
+function mapBg([L, C, H], alpha) {
+  if (alpha < 1 && L < 0.5) return alpha >= 0.4 ? { lch: [L * 0.6, Math.min(C, 0.01), COOL], alpha } : { lch: [1, 0, 0], alpha: Math.min(1, alpha * 0.9) }; // backdrop stays dark; faint darkening overlays become faint lightening ones
+  if (L >= 0.8) {
+    if (C < 0.008) return { lch: [0.235 + (1 - L) * 0.45, 0.004, COOL], alpha }; // white and grey surfaces -> charcoal
+    return { lch: [0.27 + (1 - L) * 0.3, clamp(C * 1.6, 0.018, 0.035), H], alpha }; // pale status tints -> dim, low-chroma tints
+  }
+  if (L >= 0.5 && C < 0.04) return { lch: [0.32 + (0.8 - L) * 0.3, 0.006, COOL], alpha };
+  if (L < 0.35 && C < 0.09) return { lch: [0.25, 0.006, COOL], alpha }; // navy fills (selected states) -> raised charcoal
+  return { lch: [clamp(L, 0.46, 0.5), C * 0.8, H], alpha }; // accent fills (buttons, badges) -> darker, muted
+}
+const mapLine = ([L, C, H]) => L >= 0.8 ? (C < 0.03 ? [0.33 + (1 - L) * 0.35, 0.006, COOL] : [0.36 + (1 - L) * 0.3, Math.min(C * 0.6, 0.03), H]) : mapText([L, C, H]);
 function darkValue(role, color) {
   const { rgb, alpha } = parseHex(color), lch = rgbToOklch(rgb);
   if (role === 'text') return toHex(oklchToRgb(mapText(lch)), alpha);
@@ -128,7 +138,7 @@ function rewriteValue(prop, value) {
       if (prop === tok) return whole; // a token's own definition
       const role = role0 ?? 'text', own = tokenRole(tok), light = resolveToken(tok);
       if (!light || compatible(role, own)) return whole;
-      const name = `--dk-${role}${tok}`; tokenUses.set(name, darkValue(role, light));
+      const name = `--dk-${role}${tok}`; tokenUses.set(name, OVERRIDES[name] || darkValue(role, light));
       return `var(${name},var(${tok}))`;
     }
     if (!color) throw new Error('No colour in ' + JSON.stringify(whole) + ' for ' + prop);
