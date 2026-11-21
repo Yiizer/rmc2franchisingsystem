@@ -38,11 +38,11 @@ export default function DivisionsEditor({ users = [] }: { users?: Staff[] }) {
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), [loadError, setLoadError] = useState('');
   const [clientCounts, setClientCounts] = useState<Record<string, number>>({});
   const newInput = useRef<HTMLInputElement>(null);
-  const load = async () => {
-    try { const table = await api<DivisionTable>('divisions'); setLoadError(''); setSaved(table); setDraft(structuredClone(table.divisions)); }
-    catch (e) { setLoadError((e as Error).message); }
-  };
-  useEffect(() => { void load(); }, []);
+  // State is set only when the request answers (in its callbacks), never synchronously in the effect.
+  const apply = (table: DivisionTable) => { setLoadError(''); setSaved(table); setDraft(structuredClone(table.divisions)); };
+  const failed = (e: unknown) => setLoadError((e as Error).message);
+  const load = () => api<DivisionTable>('divisions').then(apply, failed);
+  useEffect(() => { api<DivisionTable>('divisions').then(apply, failed); }, []);
   // Client Directory totals per division (read-only; the page works without them).
   useEffect(() => { void api<ClientListing>('directory?page=1').then(list => setClientCounts(Object.fromEntries(list.divisionCounts.map(d => [d.name, d.count]))), () => {}); }, [saved?.updatedAt]);
   useEffect(() => { if (adding) newInput.current?.focus(); }, [adding]);

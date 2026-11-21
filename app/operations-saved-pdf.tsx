@@ -29,8 +29,10 @@ export default function SavedProposalPdf({src,title,legacy=false,onCurrentLayout
   const ownCheck=useProposalDetailCheck(check?undefined:checkInput),detailCheck=check||ownCheck,hasCheck=!!check||!!checkInput;
   const viewport=useRef<HTMLDivElement>(null);
   useEffect(()=>{const element=viewport.current;if(!element)return;const observer=new ResizeObserver(([entry])=>setWidth(Math.max(160,entry.contentRect.width-40)));observer.observe(element);return()=>observer.disconnect();},[]);
+  // A new file (or Retry) clears the viewer during render; the effect below only loads.
+  const [shown,setShown]=useState({src,retry});if(shown.src!==src||shown.retry!==retry){setShown({src,retry});setPdf(null);setReady(false);setError('');}
   useEffect(()=>{
-    let active=true,task:{destroy:()=>Promise<void>}|undefined;const controller=new AbortController();setPdf(null);setReady(false);setError('');
+    let active=true,task:{destroy:()=>Promise<void>}|undefined;const controller=new AbortController();
     void(async()=>{try{
       const response=await fetch(src,{cache:'no-store',signal:controller.signal});if(!response.ok){const failure=await response.json() as {error?:string};throw Error(failure.error||'The saved PDF could not be opened.');}
       const bytes=new Uint8Array(await response.arrayBuffer()),renderer=await import('pdfjs-dist');if(!active)return;renderer.GlobalWorkerOptions.workerSrc=endpoint+'/pdf-worker';

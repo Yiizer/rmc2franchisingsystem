@@ -26,10 +26,6 @@
 .ops-check-proposal .ops-count{height:18px;min-width:18px;font-size:9px}
 .ops-doc-editor .ops-doc-field-note{font-size:11px;line-height:1.4;padding-top:8px;margin:0;color:var(--dk-text-617895,#617895)}
 .ops-doc-document-area{min-width:0;align-self:start}
-.ops-doc-ai-review{padding:14px 18px;margin:12px 16px;border:1px solid var(--dk-line-d4e0f1,#d4e0f1);background:var(--dk-bg-ffffff,#ffffff);border-radius:7px;scroll-margin-top:calc(var(--ops-doc-sticky-top,128px) + 8px)}
-.ops-doc-ai-review-head{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px;color:var(--dk-text-1d3b62,#1d3b62)}
-.ops-doc-ai-review .ops-proposal-checks{border:0;margin-top:12px}
-.ops-doc-ai-review .ops-proposal-help{margin:12px 0 0}
 .ops-readonly-explanation{padding:12px 16px;border:1px solid var(--dk-line-d9e3f0,#d9e3f0);border-radius:6px;background:var(--dk-bg-f6f9fd,#f6f9fd);color:var(--dk-text-4f6786,#4f6786);font-size:12px;line-height:1.6}
 .ops-doc-editor.compact .ops-doc-sidebar-column>.ops-doc-fields{padding:11px 14px}
 .ops-doc-editor.compact .ops-doc-fields-intro p{font-size:11px;line-height:1.4;margin:5px 0 9px}
@@ -58,5 +54,4 @@
   .ops-doc-editor .ops-doc-field-actions .ops-btn{min-height:38px;font-size:12px!important}
   .ops-doc-editor.compact .ops-doc-field-grid .ops-doc-field:nth-child(3),.ops-doc-editor.compact .ops-doc-field-grid .ops-doc-field:nth-child(4),.ops-doc-editor.short .ops-doc-field-grid .ops-doc-field:nth-child(5),.ops-doc-editor.short .ops-doc-field-grid .ops-doc-field:nth-child(6){grid-column:1/-1}
   .ops-doc-editor .ops-doc-field-grid{gap:10px 12px}
-  .ops-doc-ai-review{margin:10px;padding:14px;scroll-margin-top:72px}
 }

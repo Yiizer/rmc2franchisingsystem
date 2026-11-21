@@ -16,7 +16,7 @@ export default function RequestsPage({ now, onOpen, canCreate = false }: { now: 
   const [busy, setBusy] = useState(''), [show, setShow] = useState<'new' | 'all'>('new'), [error, setError] = useState('');
   // Polls can overlap on a slow connection: only the newest answer is shown, so an older list never replaces a newer one.
   const latest = useRef(0);
-  const load = useCallback(async () => { const mine = ++latest.current; try { const result = await api<{ messages: InboundMessage[]; checkedAt: string; connected: boolean; health?: InboxHealth }>('inbound'); if (mine === latest.current) { setData(result); setError(''); } } catch (e) { if (mine === latest.current) setError((e as Error).message); } }, []);
+  const load = useCallback(() => { const mine = ++latest.current; return api<{ messages: InboundMessage[]; checkedAt: string; connected: boolean; health?: InboxHealth }>('inbound').then(result => { if (mine === latest.current) { setData(result); setError(''); } }, e => { if (mine === latest.current) setError((e as Error).message); }); }, []);
   useEffect(() => {
     void load();
     // Keep the list current while the page is visible: the server checks the inbox every 30 seconds.

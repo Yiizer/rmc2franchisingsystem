@@ -73,7 +73,8 @@ export default function ClientProtectionPanel({record,state,user,users,locked,on
   const [matchId,setMatchId]=useState('');
   const [selectedMatch,setSelectedMatch]=useState('');
   const [seenMatches,setSeenMatches]=useState(state.matches);
-  useEffect(()=>{setSeenMatches(previous=>[...previous,...state.matches.filter(m=>!previous.some(p=>p.inquiryId===m.inquiryId))]);},[state.matches]);
+  // Matches the server stops returning (resolved) stay listed: new ones are added when the list changes, during render.
+  const [seenFor,setSeenFor]=useState(state.matches);if(seenFor!==state.matches){setSeenFor(state.matches);setSeenMatches(previous=>[...previous,...state.matches.filter(m=>!previous.some(p=>p.inquiryId===m.inquiryId))]);}
   const selected=seenMatches.find(m=>m.inquiryId===selectedMatch)||state.matches[0]||seenMatches[0];
   const resolved=!!selected&&!state.matches.some(m=>m.inquiryId===selected.inquiryId);
   const openDistinct=()=>{setReviewKind('distinct');setMatchId(selected?.inquiryId||'');setNote('');setConfirmed(false);setError('');setReviewOpen(true);};

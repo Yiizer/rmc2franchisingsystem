@@ -28,8 +28,10 @@ export function HandlingBadge({activity,users,currentUserId}:{activity:InquiryAc
 export function useInquiryActivity(inquiryId:string,enabled:boolean){
   const [state,setState]=useState<ActivityResponse|null>(null),[error,setError]=useState(false),[pending,setPending]=useState(false),[notice,setNotice]=useState<ActivityNotice|null>(null);
   const control=useRef<{start:()=>Promise<void>;poll:()=>Promise<void>;release:()=>Promise<void>;command:(action:Command,extra?:object)=>Promise<string|null>}|null>(null);
+  // Turning handling off clears what was shown, during render rather than in the effect.
+  const [wasEnabled,setWasEnabled]=useState(enabled);if(wasEnabled!==enabled){setWasEnabled(enabled);if(!enabled){setState(null);setNotice(null);}}
   useEffect(()=>{
-    if(!enabled){setState(null);setNotice(null);return;}
+    if(!enabled)return;
     const tab=crypto.randomUUID(),url=endpoint+'/inquiries/'+inquiryId+'/activity';let alive=true,handling=false,queue:Promise<unknown>=Promise.resolve(),lastInput=Date.now();
     const send=(action:'poll'|'start'|'heartbeat'|'leave')=>{
       const run=queue.then(async()=>{

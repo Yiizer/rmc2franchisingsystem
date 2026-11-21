@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, Inbox, X } from 'lucide-react';
 import type { Staff, WorkflowStatus } from '@/lib/operations/types';
 export const endpoint='/api/operations';
@@ -30,7 +30,7 @@ export const initials=(name:string)=>name.split(' ').map(w=>w[0]).slice(0,2).joi
 export const statusLabel=(value:string)=>value==='Sent'?'Enrolled':value==='Sent today'?'Enrolled today':value;
 export function Status({value}:{value:WorkflowStatus}){const tone=value==='Needs correction'?'red':value==='Preparing proposal'?'preparing':value==='New inquiry'?'blue':value==='Sent'?'green':['Awaiting approval','Supervisor editing'].includes(value)?'purple':value.includes('failed')||value==='Waiting for agent details'?'amber':'slate';return <span className={'ops-badge '+tone}><span className="ops-dot"/>{statusLabel(value)}</span>;}
 export function Modal({title,onClose,children,wide=false,drawer=false}:{title:string;onClose:()=>void;children:React.ReactNode;wide?:boolean;drawer?:boolean}){
-  const dialog=useRef<HTMLElement>(null),close=useRef(onClose);close.current=onClose;
+  const dialog=useRef<HTMLElement>(null),close=useRef(onClose);useLayoutEffect(()=>{close.current=onClose;});
   useEffect(()=>{
     const previous=document.activeElement as HTMLElement|null,overflow=document.body.style.overflow;
     document.body.style.overflow='hidden';

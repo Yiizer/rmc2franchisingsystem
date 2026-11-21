@@ -3,11 +3,11 @@ import { useState } from 'react';
 import { Check, ChevronDown, Eye, Files, Pencil } from 'lucide-react';
 import type { CatalogTemplate, CustomizedProposal } from '@/lib/operations/types';
 
-export default function TemplateBrowser({templates,selectedId,customization,editable,busy,onChoose,onPreview,onCustomize}:{
+export default function TemplateBrowser({templates:all,selectedId,customization,editable,busy,onChoose,onPreview,onCustomize}:{
   templates:CatalogTemplate[];selectedId:string;customization?:CustomizedProposal;editable:boolean;busy:boolean;
   onChoose:(id:string)=>void;onPreview:(template:CatalogTemplate)=>void;onCustomize:(id:string)=>void;
 }){
-  templates=templates.filter(template=>template.active);
+  const templates=all.filter(template=>template.active);
   const [open,setOpen]=useState(false);
   const families=[...new Set(templates.map(template=>template.family))];
   const [family,setFamily]=useState(()=>templates.find(template=>template.id===selectedId)?.family||families[0]||'');

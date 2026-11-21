@@ -1,6 +1,6 @@
 'use client';
 import { manilaTime } from '@/lib/operations/types';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Download, FileText, RefreshCw, RotateCcw, Check, Eye } from 'lucide-react';
 import CustomDocument from './operations-custom-document';
 import type { CatalogTemplate, FormFields, CustomizedProposal, CustomEdit, GeneratedPackage } from '@/lib/operations/types';
@@ -45,11 +45,16 @@ export default function ProposalDocumentEditor({template,fields,originalFields,e
     const observer=new ResizeObserver(measure);observer.observe(bar);if(dialog)observer.observe(dialog);if(header)observer.observe(header);if(footer)observer.observe(footer);
     window.addEventListener('resize',measure);measure();return()=>{observer.disconnect();window.removeEventListener('resize',measure);};
   },[embedded]);
-  useEffect(()=>{if(prepared&&prepared.templateId===template.id&&prepared.customization?.id===customization?.id&&sameProposalFields(fields,prepared.fields)&&sameProposalEdits(customization?.edits,prepared.customization?.edits)){setOriginal(false);setSnapshot(JSON.stringify({fields:prepared.fields,customEdits:prepared.customization?.edits}));}},[prepared?.id]);
-  useEffect(()=>{if(!editable)setSnapshot(JSON.stringify({fields,customEdits:customization?.edits}));},[editable,fields,customization]);
+  // State that follows props is adjusted during render (React's "adjusting state when a prop changes"), each block keyed on what
+  // its effect used to depend on and run on the first render too, so it fires at the same moments as before.
+  const [preparedFor,setPreparedFor]=useState<{id?:string}|null>(null);
+  if(!preparedFor||preparedFor.id!==prepared?.id){setPreparedFor({id:prepared?.id});if(prepared&&prepared.templateId===template.id&&prepared.customization?.id===customization?.id&&sameProposalFields(fields,prepared.fields)&&sameProposalEdits(customization?.edits,prepared.customization?.edits)){setOriginal(false);setSnapshot(JSON.stringify({fields:prepared.fields,customEdits:prepared.customization?.edits}));}}
+  const [viewFor,setViewFor]=useState<{editable:boolean;fields:FormFields;customization?:CustomizedProposal}|null>(null);
+  if(!viewFor||viewFor.editable!==editable||viewFor.fields!==fields||viewFor.customization!==customization){setViewFor({editable,fields,customization});if(!editable)setSnapshot(JSON.stringify({fields,customEdits:customization?.edits}));}
+  const loadKey=JSON.stringify([template.id,template.sourceHash,snapshot,original,retry,useSavedPdf,savedPdf]),[loadingFor,setLoadingFor]=useState<string|null>(null);
+  if(loadingFor!==loadKey){setLoadingFor(loadKey);setLoading(true);setError('');setRenderedPdf(null);}
   useEffect(()=>{
     let active=true,settled=false;const controller=new AbortController();let documentTask:{destroy:()=>Promise<void>}|undefined;
-    setLoading(true);setError('');setRenderedPdf(null);
     async function load(){try{
       const response=await fetch(useSavedPdf?savedPdf:endpoint+'/proposal-preview',useSavedPdf?{signal:controller.signal,cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({templateId:template.id,fields:JSON.parse(snapshot).fields,original,...(customization?{inquiryId,customEdits:JSON.parse(snapshot).customEdits}:{})}),signal:controller.signal,cache:'no-store'});
       if(!response.ok){const failure=await response.json() as {error?:string};throw new Error(failure.error||'The preview could not be prepared.');}
@@ -101,7 +106,7 @@ export default function ProposalDocumentEditor({template,fields,originalFields,e
 
 export function DocumentPage({pdf,number,width,zoom,onRendered,onError}:{pdf:PDFDocumentProxy;number:number;width:number;zoom:string;onRendered:()=>void;onError:()=>void}) {
   const canvas=useRef<HTMLCanvasElement>(null),text=useRef<HTMLDivElement>(null),[size,setSize]=useState({width:width,height:width*1.42});
-  const callbacks=useRef({onRendered,onError});callbacks.current={onRendered,onError};
+  const callbacks=useRef({onRendered,onError});useLayoutEffect(()=>{callbacks.current={onRendered,onError};});
   useEffect(()=>{
     let active=true,renderTask:RenderTask|undefined,textTask:TextLayer|undefined;
     async function render(){try{

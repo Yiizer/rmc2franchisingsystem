@@ -22,29 +22,20 @@ export default function ClientComparison({ record, match, onOpen, onRecheck, bus
 
 }) {
 
-  const [existing, setExisting] = useState<InquiryRecord | null>(null);
-
-  const [error, setError] = useState(false);
-
   const [retry, setRetry] = useState(0);
-
+  // The fetched record is kept with the key it was fetched for, so a new match (or Retry) shows "loading" without resetting state in the effect.
+  const key = match.inquiryId + ':' + retry;
+  const [loaded, setLoaded] = useState<{ key: string; inquiry?: InquiryRecord; failed?: true } | null>(null);
+  const existing = loaded?.key === key ? loaded.inquiry ?? null : null;
+  const error = loaded?.key === key && !!loaded.failed;
+  const [now] = useState(() => Date.now());
   useEffect(() => {
-
     let active = true;
-
-    setExisting(null);
-
-    setError(false);
-
     api<{ inquiry: InquiryRecord }>('inquiries/' + encodeURIComponent(match.inquiryId))
-
-      .then(result => { if (active) setExisting(result.inquiry); })
-
-      .catch(() => { if (active) setError(true); });
-
+      .then(result => { if (active) setLoaded({ key, inquiry: result.inquiry }); })
+      .catch(() => { if (active) setLoaded({ key, failed: true }); });
     return () => { active = false; };
-
-  }, [match.inquiryId, retry]);
+  }, [key, match.inquiryId]);
 
   const client = (item: InquiryRecord) => [...new Set([item.fields.addressee, item.fields.contactName].filter(Boolean))].join(' / ') || '';
 
@@ -57,7 +48,7 @@ export default function ClientComparison({ record, match, onOpen, onRecheck, bus
     { label: 'Agent', here: record.fields.agentName, there: match.agentName, matched: match.sameAgent },
 
     { label: 'Status', here: 'On hold', there: existing?.status||'', matched: false },
-    { label: 'Protection', here: record.protection?protectionDaysLeft(record.protection,Date.now())+' days left':'Not started', there: match.expired?'Expired':existing?.protection?protectionDaysLeft(existing.protection,Date.now())+' days left':'Not started', matched: false },
+    { label: 'Protection', here: record.protection?protectionDaysLeft(record.protection,now)+' days left':'Not started', there: match.expired?'Expired':existing?.protection?protectionDaysLeft(existing.protection,now)+' days left':'Not started', matched: false },
 
   ];
 

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Underline, RotateCcw, Pencil } from 'lucide-react';
 import type { CustomEdit, CustomizedProposal, FormFields } from '@/lib/operations/types';
 import type { EditableBlock } from '@/lib/operations/custom-documents';
@@ -11,15 +11,15 @@ const EM_SPACE=String.fromCharCode(0x2003);
 const editorTabs=(text:string,original='')=>original.includes(EM_SPACE)?text:text.split(EM_SPACE).join('\t');
 export default function CustomDocument({inquiryId,templateId,fields,customization,editable,onEdit,zoom}:{inquiryId:string;templateId:string;fields:FormFields;customization:CustomizedProposal;editable:boolean;zoom:string;onEdit:(id:string,edit:CustomEdit|null)=>void}){
   const root=useRef<HTMLDivElement>(null),styles=useRef<HTMLDivElement>(null),active=useRef<HTMLElement|null>(null),blocks=useRef<EditableBlock[]>([]);
-  const latest=useRef({onEdit,customization,editable});latest.current={onEdit,customization,editable};
-  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[selected,setSelected]=useState(''),[retry,setRetry]=useState(0);
+  const latest=useRef({onEdit,customization,editable});useLayoutEffect(()=>{latest.current={onEdit,customization,editable};});
+  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[selected,setSelected]=useState(''),[retry,setRetry]=useState(0),[labels,setLabels]=useState<Record<string,string>>({});
   // The parent remounts this view only for an explicit preview refresh.
   useEffect(()=>{
     let alive=true;const controller=new AbortController();
     async function load(){try{
       const response=await fetch(endpoint+'/custom-document',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({inquiryId,templateId,fields,edits:customization.edits}),signal:controller.signal});
       const data=await response.json() as {error?:string;docx:string;blocks:EditableBlock[]};if(!response.ok)throw new Error(data.error||'Could not open the customized document.');
-      if(!alive)return;blocks.current=data.blocks;
+      if(!alive)return;blocks.current=data.blocks;setLabels(Object.fromEntries(data.blocks.map(block=>[block.id,block.label])));
       const renderer=await import('docx-preview'),bytes=Uint8Array.from(atob(data.docx),(char)=>char.charCodeAt(0));
       await renderer.renderAsync(bytes,root.current!,styles.current!,{className:'customdoc',inWrapper:true,ignoreHeight:true,ignoreLastRenderedPageBreak:false,renderAltChunks:false,useBase64URL:true});
       if(!alive)return;
@@ -68,7 +68,7 @@ export default function CustomDocument({inquiryId,templateId,fields,customizatio
   function reset(){const element=active.current,block=blocks.current.find(b=>b.id===selected);if(!element||!block)return;onEdit(selected,null);setRetry(value=>value+1);setLoading(true);setSelected('');active.current=null;}
   return <div className="ops-custom-editor">
     <div className="ops-custom-format" aria-label="Customized document formatting">
-      <span><Pencil size={14}/>{!editable?'View only':selected?'Editing '+(blocks.current.find(b=>b.id===selected)?.label||'text'):'Click any text to edit'}</span>
+      <span><Pencil size={14}/>{!editable?'View only':selected?'Editing '+(labels[selected]||'text'):'Click any text to edit'}</span>
       <div><button type="button" aria-label="Bold paragraph" aria-pressed={!!current?.bold} disabled={!selected||!editable} onClick={()=>format({bold:!current?.bold})}><Bold size={15}/></button><button type="button" aria-label="Italic paragraph" aria-pressed={!!current?.italic} disabled={!selected||!editable} onClick={()=>format({italic:!current?.italic})}><Italic size={15}/></button><button type="button" aria-label="Underline paragraph" aria-pressed={!!current?.underline} disabled={!selected||!editable} onClick={()=>format({underline:!current?.underline})}><Underline size={15}/></button><select aria-label="Paragraph font size" disabled={!selected||!editable} value={current?.fontSize||''} onChange={e=>format({fontSize:Number(e.target.value)})}><option value="" disabled>Size</option>{[8,9,10,11,12,14,16,18,20,24,28,36,48].map(size=><option key={size}>{size}</option>)}</select><input type="color" aria-label="Paragraph text color" disabled={!selected||!editable} value={'#'+(current?.color||'102b53')} onChange={e=>format({color:e.target.value.slice(1)})}/>{([['left',AlignLeft],['center',AlignCenter],['right',AlignRight]] as const).map(([align,Icon])=><button type="button" aria-label={'Align '+align} key={align} disabled={!selected||!editable} onClick={()=>format({align})}><Icon size={15}/></button>)}<button type="button" aria-label="Restore original paragraph" disabled={!selected||!editable||!current} onClick={reset}><RotateCcw size={15}/></button></div>
     </div>
     {loading&&<SkeletonDocument label="Opening editable proposal…"/>}{error&&<p className="ops-custom-error" role="alert">{error}<button onClick={()=>{setError('');setLoading(true);setRetry(value=>value+1);}}>Try again</button></p>}

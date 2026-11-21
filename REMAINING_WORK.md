@@ -54,7 +54,7 @@ production must be fully working by Tuesday 24 Nov.
   - the inbox cron every minute;
   - new phone-notification keys.
 - [ ] **PO decision:** a custom domain (for example `franchising.<client domain>`) or the `vercel.app` address; and whether production also sits behind Vercel protection.
-- [ ] **dev:** write the TEST → production move script (runbook §4). It skips fictional records and demo accounts, keeps the counter, and copies the files under the same keys.
+- [x] **dev:** write the TEST → production move script (runbook §4); done 2026-11-13, rehearsed on made-up data. It skips fictional records and demo accounts, keeps the counter, and copies the files under the same keys.
 - [ ] **dev:** rehearse the move twice: counts, file hashes, open inquiries and PDFs, then empty production again.
 - [ ] **dev:** check all 13 active templates' PDFs on production against the client's signed-off samples. **client:** sign off the sample PDFs.
 
@@ -75,7 +75,20 @@ production must be fully working by Tuesday 24 Nov.
 ### F. After go-live
 - [ ] Watch Problem reports daily for two weeks. Run the stored-files sweep after the first week.
 - [ ] After 30 days, pause the TEST Supabase project, delete or transfer `rmc2-preview` and `rmc2-converter`, and revoke the yiizer17 Gmail app password.
-- [ ] Later: Supabase Auth (self-service password reset, MFA); a "Create inquiry from this email" button for emails with no attachment; font mapping (Arial → Liberation Sans); fix or retire the old tests `test-directory-model` and `test-workspace-advisors`; remove the leftover AI CSS.
+- [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
+- [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
+
+## Finishing the build (2026-11-21, not committed yet)
+
+- **Inbox byte cap (security L2):** one check downloads at most 40 MB, oldest first; the rest waits for the next check and no email is skipped (`budgetMessages` in `lib/operations/inbound.ts`). New `scripts/test-inbound-budget.mjs` 4/4.
+- **Temporary-password accounts:** their workspace was already empty; their page loads no longer start the inbox check, reminder sweep or upload cleanup. New `scripts/test-temporary-password.mjs` 2/2.
+- **Old tests:** `test-workspace-advisors` now uses the shared harness (6/6). `test-directory-model` retired: it compared the one-off October import with a frozen local snapshot that has since changed (the directory now lives in Postgres); git history keeps it.
+- **Leftover AI styles removed:** 56 unused selectors (assistant, chat, AI notes, AI review) across 5 CSS files, with a CSS parser so shared rules kept their other selectors. Theme check passes.
+- **Lint: 37 errors → 0.** Loading effects now keep each answer with the request it answers (busy/error are derived), props-to-state resets happen during render keyed on what the effect depended on, "latest value" refs are written in layout effects, `Date.now()` moved out of render, and the workspace no longer copies `activity` into a ref (its release/poll already go through the hook's own ref). One scoped exception with its reason: restoring unsaved work from sessionStorage when an inquiry opens.
+- **Already done before, the list was stale:** font mapping (converter `fonts-rmc2.conf`, commit `42cae43`, live since 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
+- **Checked:** `tsc`, lint (0 errors), theme check, `next build`. 42 of 43 standalone tests pass; `test-pg-http` needs the local Postgres runner (not installed). `test-proposal-document` passes with `RMC2_OFFICE_EXECUTABLE` set from `.env.local` (a plain `node` run does not load it). Headless Edge on a local build: open, start handling, choose a template, preview (one request, text layer drawn), edit → "pending edits" → Update preview (one more request) → Prepare PDF → "Saved PDF". Browser pane: Divisions, Client Directory panel (tab resets on a new client), Notifications.
+- **Postgres (throwaway local PostgreSQL 17 via `pg-local.mjs`, never the TEST database):** all 13 migrations in runbook order; new `scripts/test-pg-alerts.mjs` 5/5 (alerts once per error, only the IT Admin, reopen alerts, the hourly cap with the "C" collation); `test-pg-http` 21/21; `test-pg-concurrency` 16/16. `test-pg-security` not run: it needs the live TEST admin connection, and roles and policies did not change.
+- [ ] Not run: anything online (after commit and deploy), real phones.
 
 ## Error alerts and skeleton loading (2026-11-21; commit `b37b280`, live on deployment `rmc2-preview-9zkeiztxi`, aliased to rmc2-test)
 
@@ -129,7 +142,7 @@ production must be fully working by Tuesday 24 Nov.
   - **Still open:**
     - **M3:** account lockout and the site-wide pause are known trade-offs; the Vercel Firewall rule at production covers them.
     - **M4:** the warning for unverified senders is already shown on the To line.
-    - **L2:** a total-bytes cap per inbox check.
+    - ~~**L2:** a total-bytes cap per inbox check.~~ Done 2026-11-21 (40 MB per check).
     - **L5:** one app password for sending and reading.
 - **Move to production:** `scripts/move-to-production.mjs` plus `scripts/rehearse-move-local.mjs` (see `PRODUCTION_RUNBOOK.md` §4).
   - **Rehearsal on made-up data:** 6 inquiries and 12 files moved and verified. The default plan leaves out fictional inquiries and demo accounts, and a second move is refused.

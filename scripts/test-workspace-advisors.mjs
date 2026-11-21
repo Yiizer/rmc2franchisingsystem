@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import {readFile, mkdir, writeFile} from 'node:fs/promises';
-import ts from 'typescript';
-const load = async path => import('data:text/javascript;base64,' + Buffer.from(ts.transpileModule(await readFile(path,'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText).toString('base64'));
+import {mkdir, writeFile} from 'node:fs/promises';
+import { setup } from './feedback-harness.mjs';
+const t = await setup('workspace-advisors'); // transpiles lib/operations with working relative imports (the old data: URL loader could not follow them)
+const load = async path => t.load(path.replace(/^lib\/operations\//, '').replace(/\.ts$/, ''));
 const {suggestTemplates, reviewTemplateChoice, suggestionInputs} = await load('lib/operations/suggestions.ts');
 const {manilaTime} = await load('lib/operations/types.ts');
 const template=(id,family,variant='Standard',extra={})=>({id,family,variant,name:family+' · '+variant,active:true,sector:'All',sourceId:id,sourceHash:'original',annualOnly:true,...extra});

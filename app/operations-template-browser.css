@@ -25,5 +25,4 @@
 .ops-template-browser .ops-template-select{color:var(--dk-text-29557e,#29557e);background:var(--dk-bg-eff5fc,#eff5fc);border-color:var(--dk-line-c7d8ed,#c7d8ed)}
 .ops-template-browser .selected .ops-template-select{color:var(--dk-text-267447,#267447);background:var(--dk-bg-e5f2e9,#e5f2e9);border-color:var(--dk-line-a3cbb2,#a3cbb2)}
 .ops-template-browser .ops-template-browser-customize{display:inline-flex;align-items:center;gap:5px;align-self:flex-start;font-size:11px;color:var(--dk-text-8c602e,#8c602e);margin-top:11px;min-height:25px}
-@media(max-width:1000px){.ops-template-stage.has-ai-notes .ops-template-browser-grid{grid-template-columns:1fr}}
 @media(max-width:600px){.ops-template-browser-grid{grid-template-columns:1fr}.ops-template-browser-body{padding:12px}.ops-template-browser-trigger{padding:14px}.ops-template-families button{font-size:11px;min-height:36px}.ops-template-browser-card{padding:14px}}

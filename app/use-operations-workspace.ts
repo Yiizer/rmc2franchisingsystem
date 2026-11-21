@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useLayoutEffect } from 'react';
 import { toast } from 'sonner';
 import { api } from './operations-common';
 import type { WorkspaceUpdate, WorkspaceView } from '@/lib/operations/types';
@@ -15,6 +15,8 @@ export function useOperationsWorkspace(query: {view:string;search:string;filter:
     if(!current.current){sequence.current++;responseQuery.current='';confirmedDetail.current=null;}
     setValue(current.current);
   },[]);
+  // The follow-up timer below calls refresh through this ref (a callback cannot name itself while it is being defined).
+  const again=useRef<(()=>Promise<void>)|null>(null);
   const refresh=useCallback(async()=>{
     const key=latestQuery.current, options=JSON.parse(key), previous=current.current;
     const requestSequence=++sequence.current;pending.current=true;
@@ -28,7 +30,7 @@ export function useOperationsWorkspace(query: {view:string;search:string;filter:
       const result=await api<(WorkspaceUpdate|{unchanged:true;cursor:string})&{inboxChecking?:boolean}>('workspace?'+params);
       // This poll started an inbox check on the server: look again shortly so a newly imported email shows up
       // without waiting for the next 10-second poll.
-      if(result.inboxChecking&&!followUp.current)followUp.current=setTimeout(()=>{followUp.current=null;if(document.visibilityState==='visible'&&!pending.current)void refresh();},6000);
+      if(result.inboxChecking&&!followUp.current)followUp.current=setTimeout(()=>{followUp.current=null;if(document.visibilityState==='visible'&&!pending.current)void again.current?.();},6000);
       if(requestSequence!==sequence.current||key!==latestQuery.current)return;
       if(!('unchanged' in result)){
         const cached=current.current;
@@ -47,6 +49,7 @@ export function useOperationsWorkspace(query: {view:string;search:string;filter:
       if(requestSequence===sequence.current){pending.current=false;setLoading(false);}
     }
   },[]);
+  useLayoutEffect(()=>{again.current=refresh;},[refresh]);
   useEffect(()=>{latestQuery.current=queryKey;void refresh();},[queryKey,refresh]);
   const invalidate=useCallback(()=>{sequence.current++;pending.current=false;},[]);
   useEffect(()=>{

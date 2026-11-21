@@ -22,9 +22,11 @@ function Cell({entry,column}:{entry:DirectoryClient;column:string}){
  return (['branch','plan','remarks'].includes(column)?entry[column as 'branch']:entry.fields.find(f=>f.key===column)?.display)||<span className="dir-muted">Not recorded</span>;
 }
 export default function ClientDirectory({onOpenInquiry}:{onOpenInquiry?:(id:string)=>void}){
- const [filters,setFilters]=useState({search:'',source:'all',agent:'',branch:'',sheet:'',division:'',category:'',sort:'date-new',group:''}),[page,setPage]=useState(1),[data,setData]=useState<ClientListing|null>(null),[busy,setBusy]=useState(true),[error,setError]=useState(''),[detail,setDetail]=useState(''),[refresh,setRefresh]=useState(0),[selected,setSelected]=useState(defaults),[today,setToday]=useState(manilaToday);
+ const [filters,setFilters]=useState({search:'',source:'all',agent:'',branch:'',sheet:'',division:'',category:'',sort:'date-new',group:''}),[page,setPage]=useState(1),[data,setData]=useState<ClientListing|null>(null),[done,setDone]=useState<{key:string;error:string}|null>(null),[detail,setDetail]=useState(''),[refresh,setRefresh]=useState(0),[selected,setSelected]=useState(defaults),[today,setToday]=useState(manilaToday);
  useEffect(()=>{const timer=setInterval(()=>setToday(manilaToday()),60000);return()=>clearInterval(timer);},[]);
- useEffect(()=>{let active=true;setBusy(true);setError('');const timer=setTimeout(()=>api<ClientListing>('directory?'+new URLSearchParams({...filters,page:String(page)})).then(d=>{if(active){setData(d);setBusy(false);}}).catch(e=>{if(active){setError(e.message);setBusy(false);}}),180);return()=>{active=false;clearTimeout(timer);};},[filters,page,refresh,today]);
+ // Each answer is stored with the request it answers, so busy and error follow the latest request without resetting state in the effect.
+ const request=JSON.stringify([filters,page,refresh,today]),busy=done?.key!==request,error=busy?'':done.error;
+ useEffect(()=>{let active=true;const timer=setTimeout(()=>api<ClientListing>('directory?'+new URLSearchParams({...filters,page:String(page)})).then(d=>{if(active){setData(d);setDone({key:request,error:''});}}).catch(e=>{if(active)setDone({key:request,error:e.message});}),180);return()=>{active=false;clearTimeout(timer);};},[request,filters,page]);
  const change=(key:keyof typeof filters,value:string)=>{setFilters(f=>({...f,[key]:value}));setPage(1);};
  const columns=[...baseColumns,...(data?.columns||[]).filter(c=>!baseColumns.some(b=>b.key===c.key))],visible=columns.filter(c=>selected.includes(c.key));
  const clear=()=>{setFilters({search:'',source:'all',agent:'',branch:'',sheet:'',division:'',category:'',sort:'date-new',group:''});setPage(1);};

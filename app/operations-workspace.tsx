@@ -1,7 +1,7 @@
 'use client';
 import {HistoricalMatches} from './operations-directory';
 import RegistrationActions from './operations-registration-actions';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, ChevronRight, ClipboardCheck, Download, FileText, Mail, MessageSquare, CircleAlert, Pencil, Eye, Circle, History } from 'lucide-react';
 import { toast } from 'sonner';
 import { canApproveProposal, canSetInquiryOwner } from '@/lib/operations/permissions';
@@ -47,13 +47,17 @@ export default function InquiryWorkspace({initial,user,users,templates,renderers
   const [currentLayout,setCurrentLayout]=useState<{template:CatalogTemplate;fields:FormFields;version?:number}|null>(null);
   function previewCurrentLayout(generated:import('@/lib/operations/types').GeneratedPackage,version?:number){const template=templates.find(item=>item.id===generated.templateId&&item.sourceHash===generated.sourceHash);if(template&&!generated.customization){if(version)setPreviewVersion(null);setCurrentLayout({template,fields:proposalFields(generated.fields,initial.source.fields),version});}}
   const adopt=useCallback((updated:InquiryRecord)=>{setRecord(updated);setCustomization(updated.customization);setFields(proposalFields(updated.fields,updated.source.fields));setTemplateId(updated.templateId);setEmail(updated.email);setOverrides(updated.emailOverrides);setNotes(updated.notes);setDirty(false);setConflict(false);onChange(updated);},[onChange]);
-  useEffect(()=>{if(initial.revision!==record.revision){if(dirty)setConflict(true);else{setRecord(initial);setCustomization(initial.customization);setFields(proposalFields(initial.fields,initial.source.fields));setTemplateId(initial.templateId);setEmail(initial.email);setOverrides(initial.emailOverrides);setNotes(initial.notes);setConflict(false);}}},[initial,record.revision,dirty]);
+  // A newer server copy replaces the view (or flags a conflict when there are unsaved edits). Adjusted during render, keyed on what
+  // the effect used to depend on; it is a no-op on the first render, as the effect was.
+  const [syncedFor,setSyncedFor]=useState({initial,revision:record.revision,dirty});
+  if(syncedFor.initial!==initial||syncedFor.revision!==record.revision||syncedFor.dirty!==dirty){setSyncedFor({initial,revision:record.revision,dirty});if(initial.revision!==record.revision){if(dirty)setConflict(true);else{setRecord(initial);setCustomization(initial.customization);setFields(proposalFields(initial.fields,initial.source.fields));setTemplateId(initial.templateId);setEmail(initial.email);setOverrides(initial.emailOverrides);setNotes(initial.notes);setConflict(false);}}}
   async function changeOwner(ownerId:string|null){if(dirty){setOwnerError('Save your edits first, then change the owner.');return;}setOwnerBusy(true);setOwnerError('');try{const result=await api<{inquiry:InquiryRecord}>('inquiries/'+record.id+'/owner',{revision:record.revision,ownerId});adopt(result.inquiry);await onRefresh();toast.success(ownerId?'Owner linked':'Owner link removed');}catch(error){setOwnerError((error as Error).message);}finally{setOwnerBusy(false);}}
   const canChangeOwner=canSetInquiryOwner(user)&&editableStatus(record.status)&&!record.closure&&(canApproveProposal(user)||!(record.ownerId||record.protection));
   const ownerPerson=record.ownerId?users.find(person=>person.id===record.ownerId):undefined;
   const sourceTerms=sourceTermsChoice?templates.find(t=>t.id===sourceTermsChoice.id)||sourceTermsChoice:null;
   const clientBlocked=!!record.historicalAgentChangeBlocked||clientState.state==='duplicate'||clientState.state==='archived',preparationOpen=(editableStatus(record.status)||record.status==='Supervisor editing')&&!clientBlocked,canHandle=canEditInquiry(user,record)&&preparationOpen;
-  const activity=useInquiryActivity(record.id,canHandle),activityControl=useRef(activity);activityControl.current=activity;
+  // activity.release/poll call the hook's own control ref, so a copy captured by an older closure still reaches the current controller.
+  const activity=useInquiryActivity(record.id,canHandle);
   const editable=canHandle&&activity.canEdit,selected=(()=>{const t=templates.find(t=>t.id===templateId),source=record.supervisorEdit?record.submissions.find(s=>s.version===record.supervisorEdit!.version)?.generated:undefined;return t&&source?{...t,sourceHash:source.sourceHash,active:true}:t;})(),issues=[...documentIssues(fields,selected,!!customization),...proposalChecks(fields,record.source.fields,customization?undefined:selected).filter(check=>check.kind==='error').map(check=>(LABELS[check.field]||'Proposal')+': '+check.message)],latest=record.submissions.at(-1),generated=record.generated;
   const earlierLayout=!!generated&&['browser-print','native-word-legacy'].includes(renderers[generated.id]);
   const stale=!!generated&&(earlierLayout||!proposalIsCurrent(fields,templateId,customization,generated,selected?.sourceHash));
@@ -71,8 +75,10 @@ export default function InquiryWorkspace({initial,user,users,templates,renderers
   useEffect(()=>{if(!canUseEmailTemplates(user))return;let active=true;void loadEmailTemplates().then(data=>{if(active&&data.mine.proposal)setMyProposal(data.mine.proposal);}).catch(()=>{});return()=>{active=false;};},[user]);
   const autoEmail=(next:FormFields,template:CatalogTemplate|undefined)=>{const values={agentName:next.agentName||'Agent',company:next.company||'your account',proposalName:template?.name||'healthcare',myName:user.name};return defaultEmail(next,template,user.name,myProposal?{subject:fillTemplate(myProposal.subject,values),body:fillTemplate(myProposal.body,values)}:undefined);};
   function refill(next:FormFields,template:CatalogTemplate|undefined,nextOverrides=overrides){const automatic=autoEmail(next,template);setEmail(previous=>Object.fromEntries((['to','subject','body'] as const).map(key=>[key,nextOverrides.includes(key)?previous[key]:automatic[key]])) as MailDraft);}
-  useEffect(()=>{if(!editable)return;const automatic=autoEmail(fields,selected),next=Object.fromEntries((['to','subject','body'] as const).map(key=>[key,overrides.includes(key)?email[key]:automatic[key]])) as MailDraft;// Refreshing the autofill is not a user edit: marking it dirty would lock Decline and Save draft right after Start handling.
-if((['to','subject','body'] as const).some(key=>email[key]!==next[key]))setEmail(next);},[editable,record.id,user.name,myProposal]);
+  // Refresh the email autofill when handling starts, the inquiry or the saved template changes (during render, keyed as the effect was,
+  // including the first render). Refreshing the autofill is not a user edit: marking it dirty would lock Decline and Save draft right after Start handling.
+  const [autofillFor,setAutofillFor]=useState<{editable:boolean;id:string;name:string;mine:typeof myProposal}|null>(null);
+  if(!autofillFor||autofillFor.editable!==editable||autofillFor.id!==record.id||autofillFor.name!==user.name||autofillFor.mine!==myProposal){setAutofillFor({editable,id:record.id,name:user.name,mine:myProposal});if(editable){const automatic=autoEmail(fields,selected),next=Object.fromEntries((['to','subject','body'] as const).map(key=>[key,overrides.includes(key)?email[key]:automatic[key]])) as MailDraft;if((['to','subject','body'] as const).some(key=>email[key]!==next[key]))setEmail(next);}}
   function changeField(key:string,value:string){if(!editable)return;const next={...fields,[key]:value};setFields(next);refill(next,selected);setDirty(true);}
   function selectStandard(id:string){if(!editable)return;setCustomization(undefined);setTemplateId(id);refill(fields,templates.find(t=>t.id===id));setDirty(true);setSwitchTemplate(null);}
   function chooseTemplate(id:string){if(!editable||record.supervisorEdit)return;if(customization){setSwitchTemplate(id);return;}selectStandard(id);}
@@ -80,7 +86,7 @@ if((['to','subject','body'] as const).some(key=>email[key]!==next[key]))setEmail
   function requestCustomization(id:string){if(!editable||busy||conflict||record.supervisorEdit)return;if(customization?.templateId===id){setStep(2);window.scrollTo(0,0);}else if(customization)setCustomizeChoice(id);else void customizeTemplate(id);}
   async function customizeTemplate(id:string){if(!editable||record.supervisorEdit)return;const result=await run('Customizing',current=>action('customize',current,{templateId:id}),true);if(result){setCustomizeChoice(null);setSourceTerms(null);setStep(2);window.scrollTo(0,0);toast.success('Customized copy ready. Click the document text to edit.');}}
   async function save(){if(!editable)throw new Error('Start handling before saving changes.');const result=await api<{inquiry:InquiryRecord}>('inquiries/'+record.id+'/save',{revision:record.revision,fields,templateId,customization:customization?{id:customization.id,edits:customization.edits}:null,notes,email,emailOverrides:overrides,checkpoint:{step,paused:false}});adopt(result.inquiry);sessionStorage.removeItem('rmc2-draft-'+user.id+'-'+record.id);return result.inquiry;}
-  async function run(label:string,action:(current:InquiryRecord)=>Promise<InquiryRecord>,saveFirst=false){if(conflict){toast.error('Reload the updated inquiry before saving. Your current edits are still visible.');return;}setBusy(label);try{const current=saveFirst?await save():record;const result=await action(current);adopt(result);await onRefresh();return result;}catch(error){toast.error((error as Error).message);if((error as {status?:number}).status===409)setConflict(true);if((error as {status?:number}).status===423){await activityControl.current.poll();await onRefresh();}}finally{setBusy('');}}
+  async function run(label:string,action:(current:InquiryRecord)=>Promise<InquiryRecord>,saveFirst=false){if(conflict){toast.error('Reload the updated inquiry before saving. Your current edits are still visible.');return;}setBusy(label);try{const current=saveFirst?await save():record;const result=await action(current);adopt(result);await onRefresh();return result;}catch(error){toast.error((error as Error).message);if((error as {status?:number}).status===409)setConflict(true);if((error as {status?:number}).status===423){await activity.poll();await onRefresh();}}finally{setBusy('');}}
   async function action(name:string,current:InquiryRecord,extra:Record<string,unknown>={}){return (await api<{inquiry:InquiryRecord}>('inquiries/'+record.id+'/'+name,{revision:current.revision,...extra})).inquiry;}
   function requestMissingDetails(){
     const issues=reviewIssues.map(issue=>'• '+issue).join('\n')||'• Please confirm the outstanding account details.';
@@ -90,10 +96,12 @@ if((['to','subject','body'] as const).some(key=>email[key]!==next[key]))setEmail
     void loadEmailTemplates().then(data=>{const text=templateText(data,'details');if(!text)return;const filled=fillTemplate(text,{agentName:fields.agentName||'Agent',company:fields.company||'your account',proposalName:selected?.name||'',myName:user.name});const next=reviewIssues.length&&!filled.includes(reviewIssues[0])?filled.replace(/\s*$/,'')+'\n\nDetails needed:\n'+issues:filled;setDetailsBody(current=>current===fallback?next:current);}).catch(()=>{});
   }
   const currentDraft=useRef({record,fields,templateId,customization,email,overrides,notes,step,dirty,editable,busy,conflict});
-  currentDraft.current={record,fields,templateId,customization,email,overrides,notes,step,dirty,editable,busy,conflict};
+  useLayoutEffect(()=>{currentDraft.current={record,fields,templateId,customization,email,overrides,notes,step,dirty,editable,busy,conflict};});
   useEffect(()=>{
     const key='rmc2-draft-'+user.id+'-'+initial.id;
     const saved=sessionStorage.getItem(key);
+    // Restoring unsaved work from sessionStorage (an external store) when the inquiry opens: setting state here is intended.
+    /* eslint-disable react-hooks/set-state-in-effect */
     if(saved){try{const recovered=JSON.parse(saved);
       const savedFields=proposalFields(initial.fields,initial.source.fields);
       const sameFields=Object.keys({...savedFields,...recovered.fields}).every(key=>(savedFields[key]||'')===(recovered.fields?.[key]||''));
@@ -101,24 +109,25 @@ if((['to','subject','body'] as const).some(key=>email[key]!==next[key]))setEmail
       const alreadySaved=sameFields&&sameCustom&&recovered.templateId===initial.templateId&&recovered.notes===initial.notes&&(['to','subject','body'] as const).every(key=>recovered.email?.[key]===initial.email[key])&&JSON.stringify([...(recovered.emailOverrides||[])].sort())===JSON.stringify([...initial.emailOverrides].sort());
       if(alreadySaved){sessionStorage.removeItem(key);if(Number.isInteger(recovered.checkpoint?.step))setStep(Math.max(0,Math.min(2,recovered.checkpoint.step)));}
       else if(canEditInquiry(user,initial)){setFields(recovered.fields);setTemplateId(recovered.templateId);setCustomization(recovered.customization===null?undefined:recovered.customization?{...initial.customization!,edits:recovered.customization.edits}:initial.customization);setEmail(recovered.email);setOverrides(recovered.emailOverrides);setNotes(recovered.notes);setStep(recovered.checkpoint.step);setDirty(true);setConflict(recovered.revision!==initial.revision);toast.info(recovered.revision!==initial.revision?'Unsaved work recovered. Review the latest saved version before continuing.':'Unsaved work recovered. Start handling to continue.');}else sessionStorage.removeItem(key);}catch{sessionStorage.removeItem(key);}}
+    /* eslint-enable react-hooks/set-state-in-effect */
     const payload=()=>{const v=currentDraft.current;return {revision:v.record.revision,fields:v.fields,templateId:v.templateId,customization:v.customization?{id:v.customization.id,edits:v.customization.edits}:null,notes:v.notes,email:v.email,emailOverrides:v.overrides,checkpoint:{step:v.step,paused:true}};};
     const hasWork=()=>{const v=currentDraft.current;return v.editable&&(v.dirty||v.record.handledBy.includes(user.id)||!!v.record.workProgress?.[user.id]);};
     registerLeave(async()=>{
       const v=currentDraft.current;
       if(v.busy){toast.info('Wait for the current action to finish before leaving.');return false;}
       if(v.dirty&&(!v.editable||v.conflict)){
-        sessionStorage.setItem(key,JSON.stringify(payload()));await activityControl.current.release();
+        sessionStorage.setItem(key,JSON.stringify(payload()));await activity.release();
         toast.info('Unsaved edits are kept on this device. Start handling again to continue.');return true;
       }
-      if(!hasWork()){await activityControl.current.release();return true;}
-      try{const result=await api<{inquiry:InquiryRecord}>('inquiries/'+initial.id+'/save',payload());adopt(result.inquiry);sessionStorage.removeItem(key);await activityControl.current.release();await onRefresh();return true;}catch(error){sessionStorage.setItem(key,JSON.stringify(payload()));toast.error('Your draft could not be saved: '+(error as Error).message);if((error as {status?:number}).status===423)await activityControl.current.poll();return false;}
+      if(!hasWork()){await activity.release();return true;}
+      try{const result=await api<{inquiry:InquiryRecord}>('inquiries/'+initial.id+'/save',payload());adopt(result.inquiry);sessionStorage.removeItem(key);await activity.release();await onRefresh();return true;}catch(error){sessionStorage.setItem(key,JSON.stringify(payload()));toast.error('Your draft could not be saved: '+(error as Error).message);if((error as {status?:number}).status===423)await activity.poll();return false;}
     });
     const preserve=()=>{
       const v=currentDraft.current,body=payload();
       if(v.dirty||hasWork())sessionStorage.setItem(key,JSON.stringify(body));
-      if(!hasWork()||v.conflict||v.busy){void activityControl.current.release();return;}
+      if(!hasWork()||v.conflict||v.busy){void activity.release();return;}
       // Save before releasing the editing lease; keep a recovery copy if the browser exits early.
-      void fetch(endpoint+'/inquiries/'+initial.id+'/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),keepalive:true}).then(async response=>{if(response.ok)sessionStorage.removeItem(key);}).catch(()=>{}).finally(()=>void activityControl.current.release());
+      void fetch(endpoint+'/inquiries/'+initial.id+'/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),keepalive:true}).then(async response=>{if(response.ok)sessionStorage.removeItem(key);}).catch(()=>{}).finally(()=>void activity.release());
     };
     window.addEventListener('pagehide',preserve);
     return()=>{registerLeave(null);window.removeEventListener('pagehide',preserve);};
@@ -136,7 +145,9 @@ if((['to','subject','body'] as const).some(key=>email[key]!==next[key]))setEmail
   const sentToast=mail?.mode==='smtp'?(mail.env==='production'?'Approved reply sent':'Approved reply sent to the test inbox'):'Approved reply delivered to the local test mailbox';
   const statusState:SubmissionState|null=!latest||preparationOpen?null:record.status==='Awaiting approval'?(user.canApprove?'review':'waiting'):record.status==='Needs correction'?'correction':uncertain?'uncertain':isReplyDry?'dryrun':record.status==='Approved — sending'?'sending':record.status==='Approved — email failed'?'failed':record.status==='Sent'&&latest.delivery?'sent':null;
   const showStatus=step===2&&!!statusState;
-  useEffect(()=>{setCustomReviewed(false);setFlags([]);},[latest?.version,latest?.generated.id]);
+  // A new submitted version clears the reviewer's checkboxes and flags (during render; not on the first render, where they start empty).
+  const [reviewFor,setReviewFor]=useState({version:latest?.version,generated:latest?.generated.id});
+  if(reviewFor.version!==latest?.version||reviewFor.generated!==latest?.generated.id){setReviewFor({version:latest?.version,generated:latest?.generated.id});setCustomReviewed(false);setFlags([]);}
   const saveControl=step!==2&&dirty&&editable?<button className="ops-btn ops-save-changes" disabled={!!busy||conflict} onClick={()=>run('Saving',async()=>await save())}>Save draft</button>:null;
   const sample=isSampleForm(record.source);
   const value=(key:string)=>fields[key]||'Not supplied';

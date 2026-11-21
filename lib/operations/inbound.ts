@@ -91,6 +91,8 @@ const AUTO_CHECK_MS = 30 * 1000;
 const MAILBOX = 'INBOX', FIRST_RUN_DAYS = 14, MAX_PER_CHECK = 25, MAX_ATTACHMENT = 7 * 1024 * 1024;
 /** Larger emails are not downloaded (memory and time on a serverless function); they are listed for a person to open in the mailbox. */
 const MAX_MESSAGE = 15 * 1024 * 1024, MAX_ATTACHMENTS = 5;
+/** Total bytes downloaded by one check (security review L2). Oldest first; the rest wait for the next check. One email is always read. */
+export const MAX_BYTES_PER_CHECK = 40 * 1024 * 1024;
 const FORM_TYPES: Record<string, string> = { xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pdf: 'application/pdf' };
 
 function imapSettings() {
@@ -147,11 +149,10 @@ export async function checkInbox(): Promise<{ added: number; imported: number; c
     const range = fresh ? await client.search({ since: new Date(Date.now() - FIRST_RUN_DAYS * 86400000) }, { uid: true }) : await client.search({ uid: (Number(cursor.last_uid) + 1) + ':*' }, { uid: true });
     // Oldest first: the cursor only moves past what was read, so a burst of more than MAX_PER_CHECK is read over the next checks.
     const uids = (Array.isArray(range) ? range : []).filter(uid => fresh || uid > Number(cursor!.last_uid)).sort((a, b) => a - b).slice(0, MAX_PER_CHECK);
-    const small: number[] = [];
-    if (uids.length) for await (const message of client.fetch(uids.join(','), { uid: true, size: true, envelope: true }, { uid: true })) {
-      if ((message.size || 0) > MAX_MESSAGE) oversize.push({ uid: message.uid, size: message.size || 0, subject: message.envelope?.subject || '', from: message.envelope?.from?.[0]?.address || '', messageId: message.envelope?.messageId || '' });
-      else small.push(message.uid);
-    }
+    const sized: { uid: number; size: number; subject: string; from: string; messageId: string }[] = [];
+    if (uids.length) for await (const message of client.fetch(uids.join(','), { uid: true, size: true, envelope: true }, { uid: true })) sized.push({ uid: message.uid, size: message.size || 0, subject: message.envelope?.subject || '', from: message.envelope?.from?.[0]?.address || '', messageId: message.envelope?.messageId || '' });
+    const { small, big } = budgetMessages(sized);
+    oversize.push(...big);
     if (small.length) for await (const message of client.fetch(small.join(','), { uid: true, source: true }, { uid: true })) if (message.source) fetched.push({ uid: message.uid, source: message.source });
   } catch (error) {
     console.error('[inbound] mailbox check failed:', (error as { code?: string })?.code || (error instanceof Error ? error.name : 'error'));
@@ -262,6 +263,22 @@ export async function claimInboxCheck(): Promise<boolean> {
     return false;
   }
 }
+/**
+ * Which emails one check downloads: oldest first, skipping (and listing) any over MAX_MESSAGE, until MAX_BYTES_PER_CHECK.
+ * Everything after the stop point is left for the next check; the cursor only moves past what is returned, because every
+ * returned uid is lower than every uid left behind.
+ */
+export function budgetMessages<T extends { uid: number; size: number }>(sized: T[]): { small: number[]; big: T[] } {
+  const small: number[] = [], big: T[] = [];
+  let bytes = 0;
+  for (const message of [...sized].sort((a, b) => a.uid - b.uid)) {
+    if (message.size > MAX_MESSAGE) { big.push(message); continue; }
+    if (small.length && bytes + message.size > MAX_BYTES_PER_CHECK) break;
+    bytes += message.size; small.push(message.uid);
+  }
+  return { small, big };
+}
+
 export async function runClaimedInboxCheck(): Promise<void> {
   try { await checkInbox(); } catch (error) { /* logged in checkInbox; the next slot retries */ await recordServerError({ method: 'GET', route: ['inbound', 'background-check'], status: 503, error }); }
 }

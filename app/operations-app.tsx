@@ -39,13 +39,16 @@ const ENVIRONMENT_NOTE:Record<AppEnvironment,{badge?:string;note?:string}>={loca
 export default function OperationsApp({environment='local'}:{environment?:AppEnvironment}){
   const [mode,setMode]=useState<'checking'|'staff'|'owner'>('checking'),[boot,setBoot]=useState<OwnerBoot|null>(null),[epoch,setEpoch]=useState(0);
   // Division Heads and SOAs use a separate, whitelisted API: find out which app this session needs.
-  const detect=useCallback(async():Promise<'staff'|'owner'>=>{
+  // Which app, then set state once the answers are in (never synchronously in the effect below).
+  const which=useCallback(async():Promise<{mode:'staff'}|{mode:'owner';boot:OwnerBoot}>=>{
     let owner=false;
     try{owner=(await api<{scoped:boolean}>('session')).scoped;}catch{owner=false;}
-    if(owner){try{const next=await api<OwnerBoot|{scoped?:undefined}>('bootstrap');if(next.scoped){setBoot(next as OwnerBoot);setMode('owner');return 'owner';}}catch{/* not signed in */}}
-    setMode('staff');return 'staff';
+    if(owner){try{const next=await api<OwnerBoot|{scoped?:undefined}>('bootstrap');if(next.scoped)return {mode:'owner',boot:next as OwnerBoot};}catch{/* not signed in */}}
+    return {mode:'staff'};
   },[]);
-  useEffect(()=>{void detect();},[detect]);
+  const apply=useCallback((found:{mode:'staff'}|{mode:'owner';boot:OwnerBoot})=>{if(found.mode==='owner')setBoot(found.boot);setMode(found.mode);return found.mode;},[]);
+  const detect=useCallback(()=>which().then(apply),[which,apply]);
+  useEffect(()=>{void which().then(apply);},[which,apply]);
   if(mode==='checking')return <SkeletonShell label="Opening your workspace…"/>;
   if(mode==='owner'&&boot)return <OwnerApp key={boot.user.id} initial={boot} onSignedOut={()=>{setBoot(null);setMode('staff');setEpoch(n=>n+1);}}/>;
   return <StaffApp key={epoch} environment={environment} onSignedIn={detect}/>;

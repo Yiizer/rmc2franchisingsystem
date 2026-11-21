@@ -90,10 +90,9 @@ export function FileReportModal({ client, onClose, onFiled }: { client: OwnerCli
 export default function ClientPage({ id, initial, onBack, onChanged, now }: { id: string; initial?: OwnerClient; onBack: () => void; onChanged: () => void; now: number }) {
   const [fetched, setClient] = useState<OwnerClient | null>(null), [missing, setMissing] = useState(false), [error, setError] = useState(''), [fileOpen, setFileOpen] = useState(false), [focusId, setFocusId] = useState('');
   const reasonId = useId(), opener = useRef<HTMLButtonElement>(null);
-  const load = useCallback(async () => {
-    try { const r = await api<{ client: OwnerClient }>('my-clients/' + encodeURIComponent(id)); setClient(r.client); setError(''); setMissing(false); }
-    catch (e) { if ((e as { status?: number }).status === 404) setMissing(true); else setError((e as Error).message); }
-  }, [id]);
+  const load = useCallback(() => api<{ client: OwnerClient }>('my-clients/' + encodeURIComponent(id)).then(
+    r => { setClient(r.client); setError(''); setMissing(false); },
+    e => { if ((e as { status?: number }).status === 404) setMissing(true); else setError((e as Error).message); }), [id]);
   useEffect(() => { void load(); }, [load]);
   const client = fetched && (!initial || fetched.lastActivityAt >= initial.lastActivityAt) ? fetched : initial || null;
   const events = useMemo(() => client ? timeline(client) : [], [client]);
