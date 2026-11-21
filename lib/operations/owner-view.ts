@@ -3,6 +3,7 @@ import { AppError, allUsers, db, inquiries, jsonParam, emitNotice } from './data
 import { clientState, hasPendingReport, lastActivityAt, protectionDaysLeft, protectionFor, protectionExpired } from './client-rules';
 import { synchronizeInquiryIndex, matchingInquiries } from './inquiry-index';
 import { isOwnerScoped } from './permissions';
+import { recordServerError } from './problem-reports';
 import { jsonText } from './sql-dialect';
 import { getDivisionTable } from './division-table';
 import { divisionBranches, listedBranch, visibleOwnerIds } from './owner-access';
@@ -136,7 +137,7 @@ export async function claimReminderSlot(now=Date.now()):Promise<boolean>{
     return !!claimed.changes;
   }catch(error){console.error('[reminders] slot claim failed:',(error as {code?:string})?.code||'error');return false;}
 }
-export async function runClaimedReminders(){try{await staffProtectionReminders();}catch(error){console.error('[reminders] sweep failed:',(error as {code?:string})?.code||'error');}}
+export async function runClaimedReminders(){try{await staffProtectionReminders();}catch(error){console.error('[reminders] sweep failed:',(error as {code?:string})?.code||'error');await recordServerError({method:'GET',route:['reminders','background-sweep'],status:500,error});}}
 // Reminders go only to the owner of each client: the reminder id is per client and threshold, so a Division Head's load must never create
 // (and so block) the SOA's own reminder.
 const ownOnly=(user:Staff,records:InquiryRecord[])=>records.filter(record=>record.ownerId===user.id);

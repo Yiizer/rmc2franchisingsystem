@@ -12,6 +12,7 @@ import { canApproveProposal } from '@/lib/operations/permissions';
 import { api, Modal } from './operations-common';
 import { replyAddress } from '@/lib/operations/reply-address';
 import { fillTemplate, loadEmailTemplates, SaveAsTemplate, templateText, PLACEHOLDER_HINT } from './operations-email-templates';
+import { SkeletonText } from './operations-skeleton';
 
 
 
@@ -69,7 +70,7 @@ export default function RegistrationActions({record,state,user,locked,lockedReas
 
     {mode&&<Modal title={mode==='expiry'?'Request new agent after expiry':mode==='bor'?'Verify BOR and transfer client':'Decline and archive request'} onClose={()=>{if(!busy)setMode(null);}}><form className="ops-pad" onSubmit={submit}>
 
-      {mode==='bor'?<><div className="ops-message amber"><FileCheck2 size={24}/><div><b>{previous?.fields.agentName||'Loading existing agent…'} → {record.fields.agentName}</b><p>{record.fields.company}. The previous registration will move to Archives.</p></div></div><label>BOR reference<input required minLength={3} maxLength={300} value={reference} onChange={e=>setReference(e.target.value)}/></label><label>BOR document<input required type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={e=>setFile(e.target.files?.[0]||null)}/></label></>:mode==='expiry'?<p>Explain why the new agent should handle this client. Ownership stays unchanged until a supervisor approves.</p>:<p>This request will stop processing and move to Archives. Its original files and history remain available.</p>}
+      {mode==='bor'?<><div className="ops-message amber"><FileCheck2 size={24}/><div><b>{previous?.fields.agentName||<SkeletonText label="Loading existing agent" width={140}/>} → {record.fields.agentName}</b><p>{record.fields.company}. The previous registration will move to Archives.</p></div></div><label>BOR reference<input required minLength={3} maxLength={300} value={reference} onChange={e=>setReference(e.target.value)}/></label><label>BOR document<input required type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={e=>setFile(e.target.files?.[0]||null)}/></label></>:mode==='expiry'?<p>Explain why the new agent should handle this client. Ownership stays unchanged until a supervisor approves.</p>:<p>This request will stop processing and move to Archives. Its original files and history remain available.</p>}
 
       <label>{mode==='bor'?'Verification notes':mode==='expiry'?'Reason for agent change':'Reason for declining'}<textarea required minLength={10} maxLength={3000} rows={4} value={reason} onChange={e=>setReason(e.target.value)}/></label>
 

@@ -8,6 +8,7 @@ import { MONTH_NAMES, earliestStart, manilaDay, manilaDayStart, parsePeriod, per
 import { api } from './operations-common';
 import type { PdfModel } from './operations-proposal-dashboard-pdf';
 import './operations-proposal-dashboard.css';
+import { SkeletonText } from './operations-skeleton';
 
 // Monitoring (Head and Supervisors). Redesign 2026-11-08 (PO): the whole page fits one desktop screen, no page scroll.
 // Header (range, period stepper, view, export) · 5 KPI tiles · trend + busiest day · pipeline + time per employee (rows open a drill-down).
@@ -140,7 +141,7 @@ export default function ProposalDashboard({ user }: { user: Pick<Staff, 'id'> })
   return <div ref={page} className={'pd-page' + (denied || error ? ' is-state' : '')}>
     <div className="pd-head">
       <div className="pd-title"><h1>Monitoring</h1>
-        <p title={s ? `${s.label}, compared with ${compareText(s)}. Updated ${manilaTime(shown!.asOf)}, Manila time.` : undefined}>{s ? <><b>{RANGE_LABEL[s.range]} · {s.label}</b> · vs {compareText(s)} · Updated {TIME_FMT.format(new Date(shown!.asOf))} Manila time</> : denied ? 'Inquiries, proposals and team timing' : 'Loading…'}</p></div>
+        <p title={s ? `${s.label}, compared with ${compareText(s)}. Updated ${manilaTime(shown!.asOf)}, Manila time.` : undefined}>{s ? <><b>{RANGE_LABEL[s.range]} · {s.label}</b> · vs {compareText(s)} · Updated {TIME_FMT.format(new Date(shown!.asOf))} Manila time</> : denied ? 'Inquiries, proposals and team timing' : <SkeletonText label="Loading period" width={300} />}</p></div>
       {!denied && <div className="pd-actions">
         <div className="pd-segment pd-ranges" role="group" aria-label="Range">{RANGES.map(([value, label]) => <button key={value} aria-pressed={range === value} className={range === value ? 'is-active' : ''} onClick={() => select(value, key ? startOf(selection, now) : now)}>{label}</button>)}</div>
         <PeriodNav selection={selection} now={now} onSelect={start => select(range, start)} />

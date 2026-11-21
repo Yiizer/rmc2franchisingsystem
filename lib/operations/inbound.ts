@@ -7,6 +7,7 @@ import { isSafeEmail } from './mail-config';
 import { intake, intakeFields } from './service';
 import { canReviewInbound } from './permissions';
 import { ownerForEmail } from './owners';
+import { recordServerError } from './problem-reports';
 import type { InquiryRecord, Staff } from './types';
 
 // Inbound email (phase 7, lean). The test inbox is read READ-ONLY over IMAP with the same Gmail app password as
@@ -262,7 +263,7 @@ export async function claimInboxCheck(): Promise<boolean> {
   }
 }
 export async function runClaimedInboxCheck(): Promise<void> {
-  try { await checkInbox(); } catch { /* logged in checkInbox; the next slot retries */ }
+  try { await checkInbox(); } catch (error) { /* logged in checkInbox; the next slot retries */ await recordServerError({ method: 'GET', route: ['inbound', 'background-check'], status: 503, error }); }
 }
 
 export async function listInbound(user: Staff) {

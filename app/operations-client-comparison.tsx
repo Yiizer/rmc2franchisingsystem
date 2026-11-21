@@ -12,6 +12,7 @@ import { normalizeClient, protectionDaysLeft } from '@/lib/operations/client-rul
 
 import { api } from './operations-common';
 import { hasSharedMobile } from '@/lib/operations/phone';
+import { SkeletonText } from './operations-skeleton';
 
 
 
@@ -70,9 +71,9 @@ export default function ClientComparison({ record, match, onOpen, onRecheck, bus
 
       <tbody>{rows.map(row => {const unavailable=!existing;const supplied=!!row.here&&!!row.there;const same=supplied&&normalizeClient(row.here)===normalizeClient(row.there);const label=unavailable?'Loading comparison':!supplied?'Not supplied':same?'Same':'Different';return <tr key={row.label} className={row.label==='Agent'?'agent-row':same?'matched':supplied?'different':''}>
 
-        <th scope="row">{row.label}<small className={'ops-comparison-label '+(same?'same':supplied?'different':'missing')}>{['Status','Protection'].includes(row.label)?'':error?'Unavailable':(same?'✓ ':'⚠ ')+label}</small></th>
+        <th scope="row">{row.label}<small className={'ops-comparison-label '+(same?'same':supplied?'different':'missing')}>{['Status','Protection'].includes(row.label)?'':error?'Unavailable':unavailable?<SkeletonText label="Loading comparison" width={70}/>:(same?'✓ ':'⚠ ')+label}</small></th>
 
-        <td>{row.here || 'Not supplied'}</td><td>{row.there || (error ? 'Unavailable' : existing?'Not supplied':'Loading…')}</td>
+        <td>{row.here || 'Not supplied'}</td><td>{row.there || (error ? 'Unavailable' : existing?'Not supplied':<SkeletonText width={120}/>)}</td>
 
       </tr>;})}</tbody>
 

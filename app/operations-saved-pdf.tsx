@@ -6,6 +6,7 @@ import { endpoint } from './operations-common';
 import { DocumentPage } from './operations-document-editor';
 import './operations-saved-pdf.css';
 import { useProposalDetailCheck, ProposalCheckButton, ProposalCheckResults, type ProposalCheckInputs, type ProposalCheckState } from './operations-proposal-checks';
+import { SkeletonDocument } from './operations-skeleton';
 
 /** True at phone width (≤760px). Starts false so the server render and first paint match the desktop layout. */
 const PHONE_QUERY='(max-width:760px)';
@@ -43,6 +44,7 @@ export default function SavedProposalPdf({src,title,legacy=false,onCurrentLayout
     {legacy&&<div className="ops-saved-pdf-legacy" role="note"><span><b>Earlier PDF layout</b>Saved before the latest layout updates.</span>{onCurrentLayout&&<button className="ops-btn" onClick={onCurrentLayout}>Preview current layout</button>}</div>}
     <div className="ops-doc-preview ops-saved-pdf-pages" ref={viewport} role="region" aria-label="Scrollable proposal document" tabIndex={0} aria-busy={!ready&&!error}>
       <div className="ops-doc-preview-status" role="status">{error?<span role="alert">{error}<a className="ops-btn secondary" href={src} target="_blank" rel="noreferrer">Open PDF</a><button className="ops-btn secondary" onClick={()=>setRetry(value=>value+1)}>Retry preview</button></span>:ready?<><Check size={14}/>{legacy?'Earlier saved version':'Submitted version'} · {pdf?.numPages} pages</>:<><RefreshCw size={14} className="ops-spin"/>Opening saved PDF…</>}</div>
+      {!pdf&&!error&&<SkeletonDocument/>}
       {pdf&&Array.from({length:pdf.numPages},(_,index)=><DocumentPage key={index} pdf={pdf} number={index+1} width={width} zoom={zoom} onRendered={()=>{if(index===0)setReady(true);}} onError={()=>setError("The preview couldn't load. Open the PDF, or try again.")}/>)}
     </div>
   </div>;

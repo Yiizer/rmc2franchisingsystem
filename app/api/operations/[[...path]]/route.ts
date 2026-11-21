@@ -42,7 +42,7 @@ import { inquiryDetails, workspaceView } from '@/lib/operations/workspace-query'
 import path from 'node:path';
 import type { Notice, Staff } from '@/lib/operations/types';
 import { readDivisionTable, saveDivisionTable } from '@/lib/operations/division-store';
-import { listProblemReports, submitProblemReport, updateProblemReport } from '@/lib/operations/problem-reports';
+import { listProblemReports, recordServerError, submitProblemReport, updateProblemReport } from '@/lib/operations/problem-reports';
 import { bytesOrLink, openPrivateFile, resolveUploads, startUpload, sweepTransfers } from '@/lib/operations/large-files';
 import { pushSettings, queuePushForNotice, sendTestPush, removePushSubscription, savePushSubscription, sendPush, setPushMuted } from '@/lib/operations/push';
 import { setNoticeHook } from '@/lib/operations/database';
@@ -61,7 +61,11 @@ async function staff(request:NextRequest):Promise<Staff> {
   const user=(await allUsers()).find(u=>u.id===session.user_id&&u.active);if(!user)throw new AppError('This staff account is inactive.',401);return user;
 }
 function response(data:unknown,status=200){return NextResponse.json(data,{status,headers:{'Cache-Control':'no-store'}});}
-function errorResponse(error:unknown){if(error instanceof ZodError)return response({error:error.issues.map(i=>i.path.join('.')+': '+i.message).join('; ')},400);if(isStorageError(error))return response({error:error.message},error.status);if(isAppError(error)){if(error.status>=500){console.error('Operations service error',(error as {name?:string;code?:string})?.name||'Error',(error as {code?:string})?.code||'');return response({error:'We could not complete this request. Please try again. If it continues, contact your administrator.'},error.status);}return response({error:error.message},error.status);}console.error('Operations error',(error as {name?:string;code?:string})?.name||'Error',(error as {code?:string})?.code||'') /* name and code only: library errors can carry user text (security review 2026-11-13) */;return response({error:'We could not complete this request. Please try again. If it continues, contact your administrator.'},500);}
+/** Which request failed, for the App errors log and the IT Admin's alert (filled in as the handler learns it). */
+type Failing={method:'GET'|'POST';route:string[];user?:Staff};
+/** 5xx responses are logged on Problem Reports (source "server") after the response is sent; the first of each kind alerts the IT Admin. */
+function logServerFailure(error:unknown,status:number,ctx:Failing){if(status<500)return;const run=()=>recordServerError({...ctx,status,error});try{after(run);}catch{void run();}}
+function errorResponse(error:unknown,ctx:Failing){if(error instanceof ZodError)return response({error:error.issues.map(i=>i.path.join('.')+': '+i.message).join('; ')},400);if(isStorageError(error)){logServerFailure(error,error.status,ctx);return response({error:error.message},error.status);}if(isAppError(error)){if(error.status>=500){logServerFailure(error,error.status,ctx);console.error('Operations service error',(error as {name?:string;code?:string})?.name||'Error',(error as {code?:string})?.code||'');return response({error:'We could not complete this request. Please try again. If it continues, contact your administrator.'},error.status);}return response({error:error.message},error.status);}logServerFailure(error,500,ctx);console.error('Operations error',(error as {name?:string;code?:string})?.name||'Error',(error as {code?:string})?.code||'') /* name and code only: library errors can carry user text (security review 2026-11-13) */;return response({error:'We could not complete this request. Please try again. If it continues, contact your administrator.'},500);}
 /** Large files (phase 5): a 60-second signed storage link instead of the function body. The link is never cached or sent on as a referrer. */
 function signedRedirect(url:string){return new NextResponse(null,{status:302,headers:{Location:url,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});}
 /** A private file after the route's permission check: bytes when small (or on this computer), a signed link when large. Logs the access either way. */
@@ -78,12 +82,12 @@ async function ownerGet(request:NextRequest,route:string[],user:Staff):Promise<N
   if(route[2]==='proposal'){const file=await ownerProposalFile(user,route[1]);return await storedFile(user,route[1],'owner-proposal',file.storage,'application/pdf',file.name,request.nextUrl.searchParams.get('download')==='1');}
   const file=await ownerReportFile(user,route[1],route[3]);return await storedFile(user,route[1],'owner-progress-report',file.attachment.storage,file.attachment.mime,file.attachment.filename);
 }
-export async function GET(request:NextRequest,context:Context){try{
+export async function GET(request:NextRequest,context:Context){const ctx:Failing={method:'GET',route:[]};try{
   await ensureReady();
-  const route=(await context.params).path||[];
+  const route=(await context.params).path||[];ctx.route=route;
   if(route[0]==='login-options')return response({users:[]});
   if(route[0]==='inbound'&&route[1]==='cron'){if(!cronAllowed(request.headers.get('authorization')))throw new AppError('Not allowed.',401);const inbox=await checkInbox();const reminders=await staffProtectionReminders().catch(()=>-1);return response({...inbox,reminders});}
-  const user=await staff(request);
+  const user=await staff(request);ctx.user=user;
   // Which app this session needs (staff or Division Head / SOA). Reads nothing else, so it sits before the owner whitelist.
   if(route[0]==='session'&&route.length===1)return response({scoped:isOwnerScoped(user)});
   // Division Heads / SOAs: whitelist first, before any lookup.
@@ -128,14 +132,14 @@ export async function GET(request:NextRequest,context:Context){try{
     const packageId=request.nextUrl.searchParams.get('package');if(packageId&&packageId!==generated.id)throw new AppError('The prepared file changed. Reload the latest proposal.',409);
     return await storedFile(user,record.id,kind,kind==='pdf'?generated.pdf:generated.docx,kind==='pdf'?'application/pdf':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',generated.filename+'.'+kind,kind!=='pdf');}
   throw new AppError('Route not found',404);
-}catch(error){return errorResponse(error);}}
-export async function POST(request:NextRequest,context:Context){try{
+}catch(error){return errorResponse(error,ctx);}}
+export async function POST(request:NextRequest,context:Context){const ctx:Failing={method:'POST',route:[]};try{
   await ensureReady();
   const origin=request.headers.get('origin');
   if(origin){const from=new URL(origin),host=new URL(request.nextUrl.protocol+'//'+(request.headers.get('host')||request.nextUrl.host));const loopback=['localhost','127.0.0.1','[::1]'];const sameHost=from.host===host.host||(loopback.includes(from.hostname)&&loopback.includes(host.hostname)&&from.port===host.port);if(!sameHost||from.protocol!==host.protocol)throw new AppError('Use the application on the same origin.',403);}
-  const route=(await context.params).path||[];
+  const route=(await context.params).path||[];ctx.route=route;
   if(route[0]==='login'){const user=await authenticate(await request.json(),(request.headers.get('x-forwarded-for')||'').split(',')[0].trim()),token=randomBytes(32).toString('hex');await db.run('INSERT INTO sessions (token,user_id,expires) VALUES (?,?,?)',tokenHash(token),user.id,new Date(Date.now()+12*3600000).toISOString());const result=response({user});result.cookies.set('rmc2_session',token,{httpOnly:true,sameSite:'strict',secure:request.nextUrl.protocol==='https:',path:'/',maxAge:12*3600});return result;}
-  const user=await staff(request);
+  const user=await staff(request);ctx.user=user;
   if(user.mustChangePassword&&!['account-settings','logout'].includes(route[0]))throw new AppError('Change your temporary password in Settings before continuing.',403);
   // Division Heads / SOAs: whitelist first, before any lookup or write.
   if(isOwnerScoped(user)){
@@ -208,4 +212,4 @@ export async function POST(request:NextRequest,context:Context){try{
     const result=action==='request-expired-transfer'?await requestExpiredTransfer(id,user,body):action==='review-historical'?await reviewHistorical(id,user,body):action==='agent-transfer-decision'?await decideAgentTransfer(id,user,body):action==='decline'?await declineInquiry(id,user,body):action==='begin-review-edit'?await beginSupervisorEdit(id,user,body):action==='cancel-review-edit'?await cancelSupervisorEdit(id,user,body):action==='review-client'?await reviewClientRegistration(id,user,body):action==='customize'?await customize(id,user,body):action==='save'?await saveDraft(id,user,body):action==='generate'?await generate(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='submit'?await submit(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='decision'?await decide(id,user,body):action==='retry'?await retry(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='owner'?await setInquiryOwner(id,user,body):action==='request-details'?await requestDetails(id,user,body):action==='confirm-sent'?await confirmSent(id,user,body):action==='confirm-not-sent'?await confirmNotSent(id,user,body):null;
     if(!result)throw new AppError('Action not found',404);return response({inquiry:await withHistoricalHold(result)});}
   throw new AppError('Route not found',404);
-}catch(error){return errorResponse(error);}}
+}catch(error){return errorResponse(error,ctx);}}

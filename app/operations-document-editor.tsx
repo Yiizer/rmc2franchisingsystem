@@ -11,6 +11,7 @@ import { useProposalDetailCheck, ProposalCheckButton, ProposalCheckResults } fro
 import { sameProposalFields, sameProposalEdits } from '@/lib/operations/proposal-state';
 import './operations-document.css';
 import './operations-document-controls.css';
+import { SkeletonDocument } from './operations-skeleton';
 
 const slots=['proposalDate','addresseeTitle','addressee','addresseePosition','company','address','agentName','agentPhone'] as const;
 const slotLabels:Record<string,string>={proposalDate:'Proposal date',addresseeTitle:'Title',addressee:'Client / addressee',addresseePosition:'Position / designation',company:'Account name',address:'Account address',agentName:'Agent name',agentPhone:'Agent contact number'};
@@ -90,7 +91,7 @@ export default function ProposalDocumentEditor({template,fields,originalFields,e
       {customization&&customEditing&&inquiryId&&<CustomDocument zoom={zoom} key={customization.id+":"+retry} inquiryId={inquiryId} templateId={template.id} fields={JSON.parse(snapshot).fields} customization={customization} editable={editable&&!busy} onEdit={onCustomEdit||(()=>{})}/>}
       <div style={{display:customization&&customEditing?"none":undefined}} className="ops-doc-preview" ref={viewport} role="region" tabIndex={0} aria-label="Formatted proposal pages" aria-busy={updating}>
         <div className="ops-doc-preview-status" role="status">{updating?<><RefreshCw size={14} className="ops-spin"/>{pdf?'Updating preview…':'Opening template layout…'}</>:error?<span role="alert">{error}<button className="ops-link" onClick={()=>setRetry(retry+1)}>Retry preview</button></span>:<><Check size={14}/><span className="ops-doc-scroll-hint">Scroll here to read · </span>{original?'Blank template':outdated?'Preview has pending edits':useSavedPdf?'Saved PDF':'Preview updated'} · {pdf?.numPages} pages</>}</div>
-        {!pdf&&<div className="ops-doc-loading"><FileText size={32}/><p>{error?'Preview unavailable':'Preparing the proposal pages…'}</p></div>}
+        {!pdf&&(error?<div className="ops-doc-loading"><FileText size={32}/><p>Preview unavailable</p></div>:<SkeletonDocument/>)}
         {pdf&&Array.from({length:pdf.numPages},(_,index)=><DocumentPage key={index} pdf={pdf} number={index+1} width={width} zoom={zoom} onRendered={()=>{if(index===0&&activePdf.current===pdf)setRenderedPdf(pdf);}} onError={()=>setError('A proposal page could not be displayed. Retry the preview.')}/>) }
       </div></div>
     </div>

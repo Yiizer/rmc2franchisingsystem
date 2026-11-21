@@ -6,6 +6,7 @@ import { ageLabel, manilaTime } from '@/lib/operations/types';
 import type { OwnerClient, OwnerReport } from '@/lib/operations/owner-view';
 import { api, endpoint, Modal } from './operations-common';
 import { manilaDate, OwnerStatus, protectionView } from './operations-owner-chip';
+import { SkeletonPage } from './operations-skeleton';
 
 const MAX_BYTES = 7 * 1024 * 1024;
 const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
@@ -97,7 +98,7 @@ export default function ClientPage({ id, initial, onBack, onChanged, now }: { id
   const client = fetched && (!initial || fetched.lastActivityAt >= initial.lastActivityAt) ? fetched : initial || null;
   const events = useMemo(() => client ? timeline(client) : [], [client]);
   if (missing) return <NotFound onBack={onBack} />;
-  if (!client) return error ? <div className="ops-oc-page"><p className="ops-message amber" role="alert">We couldn’t load this client. Check your connection and try again. <button className="ops-btn" onClick={() => void load()}>Try again</button></p></div> : <div className="ops-oc-page" aria-busy="true"><p className="sr-only" role="status">Loading client…</p><div className="ops-skeleton" /></div>;
+  if (!client) return error ? <div className="ops-oc-page"><p className="ops-message amber" role="alert">We couldn’t load this client. Check your connection and try again. <button className="ops-btn" onClick={() => void load()}>Try again</button></p></div> : <div className="ops-oc-page"><SkeletonPage label="Loading client…" tiles={3} /></div>;
   const view = protectionView(client, now), pending = client.progressReports.some(r => r.status === 'pending');
   const active = !!client.protection && view.tone !== 'expired' && view.tone !== 'neutral';
   const since = Math.max(Date.parse(client.protection?.startedAt || '') || 0, ...client.progressReports.filter(r => r.status === 'approved').map(r => Date.parse(r.decidedAt || '') || 0));

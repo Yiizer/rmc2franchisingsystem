@@ -6,6 +6,7 @@ import { ageLabel, manilaTime } from '@/lib/operations/types';
 import type { InquiryRecord, PendingProgressReport } from '@/lib/operations/types';
 import { api, endpoint, Modal } from './operations-common';
 import './operations-report-queue.css';
+import { SkeletonList } from './operations-skeleton';
 
 const DAY = 86400000;
 const manilaDate = (value: string | number) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'Asia/Manila' }).format(new Date(value));
@@ -75,7 +76,7 @@ export default function ReportQueue({ reports, now, onRefresh, onOpenInquiry, ta
       <p className="sr-only" role="status">{announce}</p>
       {error && <p className="ops-message amber" role="alert">{error} <button className="ops-btn" onClick={() => void reload()}><RefreshCw size={14} />Try again</button></p>}
       <section ref={ref} className="ops-report-scroll" aria-label="Progress report list">
-        {loading && !reports.length ? <p role="status" className="ops-list-loading">Loading progress reports…</p>
+        {loading && !reports.length ? <SkeletonList label="Loading progress reports…" items={4} />
           : !list.length ? <div className="dir-empty"><h3>{search ? 'No reports match' : 'No progress reports waiting'}</h3><p>{search ? 'Try a different name.' : 'Reports from Division Heads and SOAs will show here for approval.'}</p></div>
             : <ul className="ops-report-list">{list.map(r => <ReportCard key={r.reportId} report={r} now={now} focused={focusId === r.reportId} onOpen={() => onOpenInquiry(r.inquiryId)} onDecide={kind => setModal({ kind, target: { inquiryId: r.inquiryId, reportId: r.reportId, client: r.company, ownerName: r.ownerName, protectionExpiresAt: r.protectionExpiresAt } })} />)}</ul>}
       </section>

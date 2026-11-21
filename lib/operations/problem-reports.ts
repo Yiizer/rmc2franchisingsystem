@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AppError, db } from './database';
 import { canSeeProblemReports } from './permissions';
+import { alertAdmins } from './app-alerts';
 import type { CrashReport, ProblemReport, ProblemReportStatus, Staff } from './types';
 
 // "Report a problem" (pilot plan 2026-11-16, item 5). Anyone signed in files a short description; the app adds the
@@ -10,6 +11,10 @@ import type { CrashReport, ProblemReport, ProblemReportStatus, Staff } from './t
 export const PROBLEM_REPORTS_PER_DAY = 30;
 /** New crash entries one person's browser can open a day (repeats of a known crash only add to its count). */
 export const CRASHES_PER_DAY = 20;
+/** New server-failure entries a day, across everyone (repeats only add to a known entry's count). */
+export const SERVER_ERRORS_PER_DAY = 50;
+/** user_id of entries the server writes itself (server failures). */
+export const SYSTEM_USER = 'system';
 const CRASH_PREFIX = 'err-';
 const STATUSES = ['new', 'in-progress', 'fixed'] as const satisfies readonly ProblemReportStatus[];
 const clean = (value: string) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u2028\u2029]/g, '').trim();
@@ -53,6 +58,7 @@ export async function submitProblemReport(user: Staff, input: unknown, userAgent
   const id = randomUUID(), at = new Date().toISOString();
   const data = { description: body.description, page: body.page || 'Unknown page', role: user.role, ...(body.inquiryId ? { inquiryId: body.inquiryId } : {}), version: appVersion(), ...(body.viewport ? { viewport: body.viewport } : {}), browser: clean(userAgent).slice(0, 300) };
   await db.run('INSERT INTO problem_reports(id,at,user_id,status,data) VALUES (?,?,?,?,?)', id, at, user.id, 'new', JSON.stringify(data));
+  await alertAdmins('New problem report', `${user.name} (${user.role}) on ${data.page}: ${body.description.slice(0, 160)}`, body.inquiryId);
   return { id, at };
 }
 
@@ -68,14 +74,52 @@ async function submitCrash(user: Staff, input: unknown, userAgent: string) {
     if (Number(recent?.n || 0) >= CRASHES_PER_DAY) throw new AppError('Too many app errors were logged today.', 429);
     const data = { kind: 'error', source: body.source, description: body.message, ...(stack ? { stack } : {}), page: body.page || 'Unknown page', role: user.role, ...(body.inquiryId ? { inquiryId: body.inquiryId } : {}), version, ...(body.viewport ? { viewport: body.viewport } : {}), browser: clean(userAgent).slice(0, 300), count: 1, lastAt: now, userIds: [user.id] };
     // Two browsers can hit the same new crash at once; the second insert is skipped (its occurrence is not counted).
-    await db.run('INSERT INTO problem_reports(id,at,user_id,status,data) VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING', id, now, user.id, 'new', JSON.stringify(data));
+    const inserted = await db.run('INSERT INTO problem_reports(id,at,user_id,status,data) VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING', id, now, user.id, 'new', JSON.stringify(data));
+    if (inserted.changes) await alertAdmins('App error', `${data.page} · ${user.role}: ${body.message.slice(0, 160)}`, body.inquiryId);
     return { id, at: now, repeat: false };
   }
   const data = JSON.parse(existing.data) as Omit<CrashReport, 'id' | 'at' | 'userId' | 'status'>;
   const reopen = existing.status === 'fixed';
   const next = { ...data, count: Number(data.count || 1) + 1, lastAt: now, userIds: [...new Set([...(data.userIds || []), user.id])].slice(0, 20), ...(body.inquiryId ? { inquiryId: body.inquiryId } : {}), ...(reopen ? { reopened: true } : {}) };
   await db.run('UPDATE problem_reports SET status=?,data=? WHERE id=?', reopen ? 'new' : existing.status, JSON.stringify(next), id);
+  if (reopen) await alertAdmins('Error happened again', `Marked fixed, then seen again: ${String(data.description || '').slice(0, 160)}`, body.inquiryId);
   return { id, at: existing.at, repeat: true };
+}
+
+export type ServerFailure = { method: string; route: string[]; status: number; error: unknown; user?: Pick<Staff, 'id' | 'role'> };
+/** The route with ids replaced, so one failing action is one entry whichever inquiry it ran on: inquiries/:id/submit. */
+export const routePattern = (route: string[]) => route.slice(0, 4).map(part => /^[a-z][a-z-]{0,30}$/.test(part) ? part : ':id').join('/') || 'root';
+/**
+ * A request that ended in a 5xx, as an "App errors" entry with source "server". Keeps the error's class name and code
+ * only, never its message (library errors can carry user text), the same as the server log. One entry per failing action
+ * per app version; the first time alerts the IT Admin. Never throws.
+ */
+export async function recordServerError(failure: ServerFailure): Promise<void> {
+  try {
+    const e = failure.error as { name?: unknown; code?: unknown } | null;
+    const name = clean(typeof e?.name === 'string' ? e.name : 'Error').slice(0, 60) || 'Error';
+    const code = clean(typeof e?.code === 'string' || typeof e?.code === 'number' ? String(e.code) : '').slice(0, 40);
+    const method = failure.method === 'POST' ? 'POST' : 'GET', route = routePattern(failure.route), version = appVersion(), now = new Date().toISOString();
+    const id = CRASH_PREFIX + createHash('sha256').update([version, 'server', method, route, name, code].join('|')).digest('hex').slice(0, 24);
+    const description = `${method} /${route} failed (${failure.status}): ${name}${code ? ' ' + code : ''}`;
+    const existing = await db.get<Row>('SELECT id,at,user_id,status,data FROM problem_reports WHERE id=?', id);
+    if (!existing) {
+      const since = new Date(Date.now() - 86400000).toISOString();
+      const recent = await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM problem_reports WHERE user_id=? AND at>? AND id>='err-' AND id<'err.'", SYSTEM_USER, since);
+      if (Number(recent?.n || 0) >= SERVER_ERRORS_PER_DAY) return;
+      const data = { kind: 'error', source: 'server', description, page: 'Server · /' + route, role: failure.user?.role || 'Server', version, browser: 'Server', count: 1, lastAt: now, userIds: failure.user ? [failure.user.id] : [] };
+      const inserted = await db.run('INSERT INTO problem_reports(id,at,user_id,status,data) VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING', id, now, SYSTEM_USER, 'new', JSON.stringify(data));
+      if (inserted.changes) await alertAdmins('Server error', description);
+      return;
+    }
+    const data = JSON.parse(existing.data) as Omit<CrashReport, 'id' | 'at' | 'userId' | 'status'>;
+    const reopen = existing.status === 'fixed';
+    const next = { ...data, count: Number(data.count || 1) + 1, lastAt: now, userIds: [...new Set([...(data.userIds || []), ...(failure.user ? [failure.user.id] : [])])].slice(0, 20), ...(reopen ? { reopened: true } : {}) };
+    await db.run('UPDATE problem_reports SET status=?,data=? WHERE id=?', reopen ? 'new' : existing.status, JSON.stringify(next), id);
+    if (reopen) await alertAdmins('Error happened again', `Marked fixed, then seen again: ${description}`);
+  } catch (error) {
+    console.error('[alerts] could not log a server error:', (error as { code?: string })?.code || (error as Error)?.name || 'error');
+  }
 }
 
 export async function listProblemReports(user: Staff): Promise<{ reports: (ProblemReport | CrashReport)[] }> {

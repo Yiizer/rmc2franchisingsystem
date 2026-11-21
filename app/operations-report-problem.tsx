@@ -7,6 +7,7 @@ import { manilaTime, type CrashReport, type ProblemReport, type ProblemReportSta
 import { api, Modal, staffName } from './operations-common';
 import { useCrashReporter } from './operations-crash-report';
 import './operations-report-problem.css';
+import { SkeletonList } from './operations-skeleton';
 
 // "Report a problem" (pilot plan 2026-11-16, item 5). The button sits in the top bar of every staff and Division Head /
 // SOA screen. Only the description is typed; the app adds the page, inquiry, role, app version, window size and browser.
@@ -42,7 +43,7 @@ const LABELS: Record<ProblemReportStatus, string> = { new: 'New', 'in-progress':
 type Filter = ProblemReportStatus | 'all' | 'errors';
 type Entry = ProblemReport | CrashReport;
 const isCrash = (report: Entry): report is CrashReport => (report as CrashReport).kind === 'error';
-const SOURCES: Record<CrashReport['source'], string> = { error: 'Uncaught error', unhandledrejection: 'Unhandled promise', render: 'Screen failed to draw' };
+const SOURCES: Record<CrashReport['source'], string> = { error: 'Uncaught error', unhandledrejection: 'Unhandled promise', render: 'Screen failed to draw', server: 'Server error' };
 
 export function ProblemReportsPage({ users }: { users: Staff[] }) {
   const [reports, setReports] = useState<Entry[] | null>(null), [error, setError] = useState(''), [filter, setFilter] = useState<Filter>('new'), [saving, setSaving] = useState('');
@@ -65,7 +66,7 @@ export function ProblemReportsPage({ users }: { users: Staff[] }) {
     <div className="ops-heading"><div><h1><LifeBuoy size={24} />Problem reports</h1><p>What staff and Division Heads reported, and errors the app logged by itself. Newest first.</p></div><button className="ops-btn" onClick={load} aria-label="Refresh problem reports"><RefreshCw size={16} />Refresh</button></div>
     <div className="ops-report-tabs" role="tablist" aria-label="Filter reports">{(['new', 'in-progress', 'fixed', 'all', 'errors'] as const).map(key => <button key={key} role="tab" aria-selected={filter === key} className={filter === key ? 'active' : ''} onClick={() => setFilter(key)}>{tabLabel(key)} <span>{counts[key]}</span></button>)}</div>
     {error ? <section className="ops-card ops-pad"><p role="alert" className="ops-message amber">{error}</p><button className="ops-btn" onClick={load}>Try again</button></section>
-      : !reports ? <div className="ops-list-loading" role="status"><RefreshCw className="ops-spin" />Loading reports…</div>
+      : !reports ? <SkeletonList label="Loading reports…" items={5} />
         : !shown.length ? <section className="ops-card ops-empty">{filter === 'errors' ? <Bug size={28} /> : <LifeBuoy size={28} />}<h3>{emptyTitle}</h3><p>{emptyText}</p></section>
           : <ul className="ops-report-list">{shown.map(report => { const crash = isCrash(report) ? report : undefined; return <li key={report.id} className={'ops-card ops-report-item status-' + report.status + (crash ? ' kind-error' : '')}>
             <div className="ops-report-main"><p className="ops-report-text">{report.description}{crash && <span className="ops-report-count" title="Times this error happened">{crash.count}×</span>}</p>

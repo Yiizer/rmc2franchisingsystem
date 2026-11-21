@@ -8,6 +8,7 @@ import type { DivisionTable } from '@/lib/operations/divisions';
 import type { Staff } from '@/lib/operations/types';
 import type { ClientListing } from '@/lib/operations/directory-model';
 import './operations-divisions.css';
+import { SkeletonSplit } from './operations-skeleton';
 
 // Head only: the divisions, the branches in each, and the other ways a place is written in old records. New inquiries,
 // account divisions and the Client Directory all use this table. Since 2026-11-13 (PO) the Head can also add and delete
@@ -74,7 +75,7 @@ export default function DivisionsEditor({ users = [] }: { users?: Staff[] }) {
   };
 
   if (loadError) return <><Heading /><p className="ops-message amber" role="alert">{loadError} <button className="ops-btn" onClick={() => void load()}><RefreshCw size={14} />Try again</button></p></>;
-  if (!draft) return <><Heading /><div className="ops-list-loading" role="status"><RefreshCw className="ops-spin" />Loading divisions…</div></>;
+  if (!draft) return <><Heading /><SkeletonSplit label="Loading divisions…" heading={false} /></>;
   const index = Math.min(selected, draft.length - 1), division = draft[index];
   const assigned = people[division.name] ?? [];
   const isNew = !savedNames.has(division.name);

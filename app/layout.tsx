@@ -3,6 +3,7 @@ import localFont from 'next/font/local';
 import './globals.css';
 import './operations.css';
 import './operations-tokens.css';
+import './operations-skeleton.css';
 import { themeScript } from './theme-script';
 
 const plex = localFont({

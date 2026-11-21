@@ -8,6 +8,7 @@ import { useDivisionNames } from './use-division-names';
 import { api, endpoint, Modal, PasswordInput } from './operations-common';
 import SavedProposalPdf from './operations-saved-pdf';
 import './operations-administration.css';
+import { SkeletonCards } from './operations-skeleton';
 
 export function CreateAccount({onRefresh}:{onRefresh:()=>Promise<void>}){
   const divisionNames=useDivisionNames();
@@ -34,7 +35,7 @@ export function AdminMonitoring(){
   const [health,setHealth]=useState<Health|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   async function check(probe=false){setBusy(true);setError('');try{setHealth(await api<Health>(probe?'monitoring-check':'monitoring',probe?{}:undefined));}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   useEffect(()=>{let active=true;void api<Health>('monitoring').then(value=>{if(active)setHealth(value);}).catch(error=>{if(active)setError((error as Error).message);});return()=>{active=false;};},[]);
-  return <><div className="ops-heading"><div><h1>Monitoring</h1><p>Service connectivity · Admin only</p></div><div className="ops-health-controls">{health&&<small>Last checked {manilaTime(health.checkedAt)}</small>}<button className="ops-btn secondary" disabled={busy} onClick={()=>check(true)}><RefreshCw size={16} className={busy?'ops-spin':''}/>{busy?'Checking services…':'Run connectivity checks'}</button></div></div>{error&&<p className="ops-message amber" role="alert">{error}</p>}{health&&<><div className="ops-health-grid">{health.services.map(service=><section className={'ops-card ops-health-card '+service.state} key={service.name}>{service.state==='healthy'?<CheckCircle2 size={25}/>:service.state==='offline'?<XCircle size={25}/>:<Server size={25}/>}<div><h2>{service.name}</h2><b>{service.state==='healthy'?'Connected':service.state==='available'?'Ready for check':service.state==='simulated'?'Test mode':'Needs attention'}</b><p>{service.detail}</p></div></section>)}</div></>}<StoredFiles/></>;
+  return <><div className="ops-heading"><div><h1>Monitoring</h1><p>Service connectivity · Admin only</p></div><div className="ops-health-controls">{health&&<small>Last checked {manilaTime(health.checkedAt)}</small>}<button className="ops-btn secondary" disabled={busy} onClick={()=>check(true)}><RefreshCw size={16} className={busy?'ops-spin':''}/>{busy?'Checking services…':'Run connectivity checks'}</button></div></div>{error&&<p className="ops-message amber" role="alert">{error}</p>}{!health&&!error&&<SkeletonCards label="Checking services…" count={4} height={120}/>}{health&&<><div className="ops-health-grid">{health.services.map(service=><section className={'ops-card ops-health-card '+service.state} key={service.name}>{service.state==='healthy'?<CheckCircle2 size={25}/>:service.state==='offline'?<XCircle size={25}/>:<Server size={25}/>}<div><h2>{service.name}</h2><b>{service.state==='healthy'?'Connected':service.state==='available'?'Ready for check':service.state==='simulated'?'Test mode':'Needs attention'}</b><p>{service.detail}</p></div></section>)}</div></>}<StoredFiles/></>;
 }
 
 type Sweep={scannedAt?:string;total:number;unused:number;ready:number;byFolder:Record<string,number>;readyAt?:string;lastDelete?:{at:string;deleted:number};deleted?:number};

@@ -3,18 +3,19 @@ import { after } from 'next/server';
 import webpush from 'web-push';
 import { z } from 'zod';
 import { AppError, db } from './database';
-import { isOwnerScoped } from './permissions';
+import { canSeeProblemReports, isOwnerScoped } from './permissions';
 import type { Staff } from './types';
 import { pushHostAllowed } from './push-hosts';
+import { isAlertTitle } from './app-alerts';
 
 // Phone notifications (Web Push, iPhone first: the app must be added to the Home Screen on iOS 16.4+).
 // Keys are our own VAPID pair from env (no third-party service). The lock screen shows the event and the client name only,
 // never amounts, contacts or attachments. Sending is fire-and-forget after the response: a slow push never blocks a request.
-export const PUSH_TYPES = ['inquiry', 'approval', 'decision', 'protection', 'handover'] as const;
+export const PUSH_TYPES = ['inquiry', 'approval', 'decision', 'protection', 'handover', 'alerts'] as const;
 export type PushType = typeof PUSH_TYPES[number];
 export const PUSH_TYPE_LABELS: Record<PushType, string> = {
   inquiry: 'New inquiries and emails', approval: 'Waiting for approval', decision: 'Decisions on your work',
-  protection: 'Protection reminders', handover: 'Handover requests and take-overs',
+  protection: 'Protection reminders', handover: 'Handover requests and take-overs', alerts: 'App errors and problem reports (IT Admin)',
 };
 
 const clean = (v?: string) => (v ?? '').trim();
@@ -27,6 +28,7 @@ export const pushConfigured = () => !!keys();
 
 /** Which notifications go to phones, by their in-app title. Anything not listed stays in-app only. */
 export function pushTypeForTitle(title: string): PushType | null {
+  if (isAlertTitle(title)) return 'alerts';
   if (/^(New inquir|Duplicate import received|Client details needed|Duplicate client|New email)/.test(title)) return 'inquiry';
   if (/awaiting approval/i.test(title)) return 'approval';
   if (/^(Progress report (approved|rejected)|Proposal approved|Proposal needs correction|Request declined|Approved reply sent|Approved email|Agent change rejected)/.test(title)) return 'decision';
@@ -45,7 +47,7 @@ const prefsKey = (user: Pick<Staff, 'id'>) => 'push:' + user.id;
 
 export async function pushSettings(user: Staff) {
   const devices = await db.all<{ id: string; label: string; created_at: string; last_used_at: string }>('SELECT id,label,created_at,last_used_at FROM push_subscriptions WHERE user_id=? ORDER BY created_at', user.id);
-  return { configured: pushConfigured(), publicKey: keys()?.publicKey || '', muted: await mutedFor(user.id), types: PUSH_TYPES.filter(type => isOwnerScoped(user) ? ['decision', 'protection'].includes(type) : type !== 'protection'), labels: PUSH_TYPE_LABELS, devices: devices.map(d => ({ id: d.id, label: d.label, createdAt: d.created_at, lastUsedAt: d.last_used_at })) };
+  return { configured: pushConfigured(), publicKey: keys()?.publicKey || '', muted: await mutedFor(user.id), types: PUSH_TYPES.filter(type => isOwnerScoped(user) ? ['decision', 'protection'].includes(type) : type === 'alerts' ? canSeeProblemReports(user) : type !== 'protection'), labels: PUSH_TYPE_LABELS, devices: devices.map(d => ({ id: d.id, label: d.label, createdAt: d.created_at, lastUsedAt: d.last_used_at })) };
 }
 export async function savePushSubscription(user: Staff, input: unknown) {
   if (!pushConfigured()) throw new AppError('Phone notifications are not set up on this server.', 503);
@@ -109,6 +111,7 @@ export function queuePushForNotice(notice: { title: string; inquiryId: string; r
   const run = async () => {
     try {
       // Lock screen: the event and the client name only.
+      if (type === 'alerts') { if (staff.length) await sendPush(staff, { title: notice.title, body: clientName, url: '/#problem-reports', type, tag: 'alerts' }); return; }
       if (staff.length) await sendPush(staff, { title: notice.title, body: client, url: '/#notifications', type, tag: notice.inquiryId });
       if (owners.length) await sendPush(owners, { title: notice.title, body: client, url: '/#my-clients/' + encodeURIComponent(notice.inquiryId), type, tag: notice.inquiryId });
     } catch (error) { console.error('[push] queue failed:', (error as Error).name); }

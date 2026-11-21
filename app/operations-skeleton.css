@@ -1,0 +1,48 @@
+/* Skeleton loading (PO 2026-11-21: the Monitoring shimmer, everywhere). One shimmer, shaped like the content that is coming.
+   Shared by every page; components in operations-skeleton.tsx. Colours are the same tokens Monitoring used, so dark mode follows. */
+.ops-skeleton{display:block;height:64px;border-radius:var(--ops-card-radius);background:linear-gradient(90deg,var(--dk-bg-eef1f6,#eef1f6) 25%,var(--dk-bg-f7f9fc,#f7f9fc) 50%,var(--dk-bg-eef1f6,#eef1f6) 75%);background-size:200% 100%;animation:ops-oc-shimmer 1.4s infinite}
+@keyframes ops-oc-shimmer{to{background-position:-200% 0}}
+/* Dark: the light-mode pair maps to near-card charcoals and disappears; mix the text colour into the card instead. */
+:root[data-theme="dark"] .ops-skeleton{background-image:linear-gradient(90deg,color-mix(in srgb,var(--ops-ink) 8%,var(--ops-surface)) 25%,color-mix(in srgb,var(--ops-ink) 15%,var(--ops-surface)) 50%,color-mix(in srgb,var(--ops-ink) 8%,var(--ops-surface)) 75%)}
+.ops-sk-wrap{display:grid;gap:12px;min-width:0}
+.ops-sk-pad{padding:16px 20px}
+.ops-sk-line{height:12px;border-radius:6px}
+.ops-sk-line.thin{height:10px}
+.ops-sk-title{height:26px;width:min(260px,60%);border-radius:var(--ops-radius)}
+.ops-sk-sub{height:12px;width:min(420px,80%);border-radius:6px}
+.ops-sk-circle{width:36px;height:36px;border-radius:50%;flex:none}
+.ops-sk-pill{height:28px;width:92px;border-radius:999px;flex:none}
+.ops-sk-inline{display:inline-block;vertical-align:middle;height:10px;width:96px;border-radius:5px}
+/* Table and list rows */
+.ops-sk-table{display:grid}
+.ops-sk-row{display:grid;grid-template-columns:var(--sk-cols);gap:20px;align-items:center;padding:18px 20px;border-bottom:1px solid var(--ops-line)}
+.ops-sk-row:last-child{border-bottom:0}
+.ops-sk-row.head{padding-block:14px}
+.ops-sk-row.head .ops-skeleton{opacity:.6}
+.ops-sk-item{display:flex;gap:14px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--ops-line)}
+.ops-sk-item:last-child{border-bottom:0}
+.ops-sk-item>div{display:grid;gap:8px;flex:1;min-width:0}
+/* Page: heading, tiles, two panels (the Monitoring layout) */
+.ops-sk-page{display:grid;gap:18px;min-width:0}
+.ops-sk-heading{display:grid;gap:10px}
+.ops-sk-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}
+.ops-sk-tiles .ops-skeleton{height:96px}
+.ops-sk-panels{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:14px}
+.ops-sk-panels .ops-skeleton{height:280px}
+/* Two panes (Divisions, an inquiry: list or form on one side, detail on the other) */
+.ops-sk-split{display:grid;grid-template-columns:minmax(220px,320px) minmax(0,1fr);gap:16px}
+.ops-sk-split>.ops-skeleton{height:420px}
+/* A document page while a PDF opens */
+.ops-sk-paper{width:min(100%,760px);aspect-ratio:1/1.294;margin:0 auto;border-radius:4px}
+.ops-sk-doc{display:grid;gap:18px;padding:18px 0}
+/* The whole app while the workspace opens: sidebar, top bar, page */
+.ops-sk-shell{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh;background:var(--ops-canvas)}
+.ops-sk-shell-nav{background:var(--dk-bg--ops-navy,var(--ops-navy));padding:24px 18px;display:grid;align-content:start;gap:14px}
+.ops-sk-shell-nav .ops-skeleton{opacity:.14;height:14px;border-radius:6px}
+.ops-sk-shell-nav .ops-skeleton.brand{height:30px;width:70%;margin-bottom:18px}
+.ops-sk-shell-top{height:66px;border-bottom:1px solid var(--ops-line);background:var(--ops-surface);display:flex;align-items:center;justify-content:space-between;padding:0 28px;gap:12px}
+.ops-sk-shell-top>div{display:flex;gap:10px}
+.ops-sk-shell-main{padding:24px clamp(16px,4vw,56px);max-width:1440px;width:100%;margin:0 auto}
+@media(max-width:900px){.ops-sk-panels{grid-template-columns:minmax(0,1fr)}.ops-sk-split{grid-template-columns:minmax(0,1fr)}.ops-sk-split>.ops-skeleton:first-child{height:120px}}
+@media(max-width:760px){.ops-sk-shell{grid-template-columns:minmax(0,1fr)}.ops-sk-shell-nav{display:none}.ops-sk-shell-top{padding:0 16px}.ops-sk-row{gap:12px;padding:14px 16px}.ops-sk-row>.ops-skeleton:nth-child(n+4){display:none}.ops-sk-row{grid-template-columns:var(--sk-cols-narrow,1.4fr 1fr .8fr)}}
+@media(prefers-reduced-motion:reduce){.ops-skeleton{animation:none}}

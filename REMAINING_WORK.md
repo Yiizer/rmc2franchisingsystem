@@ -77,6 +77,14 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] After 30 days, pause the TEST Supabase project, delete or transfer `rmc2-preview` and `rmc2-converter`, and revoke the yiizer17 Gmail app password.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); a "Create inquiry from this email" button for emails with no attachment; font mapping (Arial → Liberation Sans); fix or retire the old tests `test-directory-model` and `test-workspace-advisors`; remove the leftover AI CSS.
 
+## Error alerts and skeleton loading (2026-11-21, not committed yet)
+
+- **Error alerts to the IT Admin** (in-app and phone; details and the reasons it is not email in TEAM_DECISIONS.md 2026-11-21). Server 5xx failures are now logged on Problem Reports too. New `scripts/test-app-alerts.mjs` 8/8.
+- **Skeleton loading on every loading screen**, from the Monitoring shimmer; dark mode made visible.
+- Checked locally on a `next start` build (light, dark, 375 px): the alerts arrive with a red icon and open Problem Reports; skeletons on Requests, Inquiries, Client Directory, Notifications, Monitoring and Problem Reports; no sideways scroll. The full-app skeleton could not be seen locally (the workspace opens too fast) and was checked by its styles.
+- Tests: test-app-alerts 8/8, problem-reports 11/11, push-endpoint, roles-scoping 30/30, inbound safety, retention and create, protection reminders, division-team 9/9, soa-branch 7/7. `tsc`, theme check and `next build` pass. Lint: the 37 existing react-hooks errors, none in the changed lines. Not run on Postgres (`test-pg-http`) or online.
+- [ ] **IT Admin:** turn on phone notifications on their phone (Settings) to get alerts there.
+
 ## SOA branches, Division Head sees the division, light mode by default (2026-11-19; commit `34227e3`, live on deployment `rmc2-preview-4xejpeu6r`, aliased to rmc2-test)
 
 - One branch per SOA (Add SOA, My team: set or change, "Branch not set" nudge). An SOA's inquiry takes their account's branch; a Division Head picks a branch.
