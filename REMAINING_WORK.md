@@ -78,7 +78,7 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
-## Finishing the build (2026-11-21, not committed yet)
+## Finishing the build (2026-11-21; commit `a11e45d`, live on deployment `rmc2-preview-3e7wkupj5`, aliased to rmc2-test)
 
 - **Inbox byte cap (security L2):** one check downloads at most 40 MB, oldest first; the rest waits for the next check and no email is skipped (`budgetMessages` in `lib/operations/inbound.ts`). New `scripts/test-inbound-budget.mjs` 4/4.
 - **Temporary-password accounts:** their workspace was already empty; their page loads no longer start the inbox check, reminder sweep or upload cleanup. New `scripts/test-temporary-password.mjs` 2/2.
@@ -88,7 +88,8 @@ production must be fully working by Tuesday 24 Nov.
 - **Already done before, the list was stale:** font mapping (converter `fonts-rmc2.conf`, commit `42cae43`, live since 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 - **Checked:** `tsc`, lint (0 errors), theme check, `next build`. 42 of 43 standalone tests pass; `test-pg-http` needs the local Postgres runner (not installed). `test-proposal-document` passes with `RMC2_OFFICE_EXECUTABLE` set from `.env.local` (a plain `node` run does not load it). Headless Edge on a local build: open, start handling, choose a template, preview (one request, text layer drawn), edit → "pending edits" → Update preview (one more request) → Prepare PDF → "Saved PDF". Browser pane: Divisions, Client Directory panel (tab resets on a new client), Notifications.
 - **Postgres (throwaway local PostgreSQL 17 via `pg-local.mjs`, never the TEST database):** all 13 migrations in runbook order; new `scripts/test-pg-alerts.mjs` 5/5 (alerts once per error, only the IT Admin, reopen alerts, the hourly cap with the "C" collation); `test-pg-http` 21/21; `test-pg-concurrency` 16/16. `test-pg-security` not run: it needs the live TEST admin connection, and roles and policies did not change.
-- [ ] Not run: anything online (after commit and deploy), real phones.
+- Online read-only smoke check (signed out): home 200, manifest 200; bootstrap, my-team, problem-reports and workspace 401; the skeleton CSS is served and the removed AI CSS is gone. No sign-ins were run on the beta.
+- [ ] Not run: signed-in checks online, real phones.
 
 ## Error alerts and skeleton loading (2026-11-21; commit `b37b280`, live on deployment `rmc2-preview-9zkeiztxi`, aliased to rmc2-test)
 
