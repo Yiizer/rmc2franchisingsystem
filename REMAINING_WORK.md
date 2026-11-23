@@ -78,6 +78,16 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## Presentation demo for Division Heads and SOAs (2026-11-23, PO: "for a while because they'll show it to users")
+
+- **PO choice:** one shared pair, the sample Division Head (`divisionhead@rmc2.local`) and SOA (`soa@rmc2.local`), both Division 4. Passwords are in the git-ignored `test-results/online-credentials/CREDENTIALS.txt`. Presenters open TEST through the shareable link (`SHARE-LINK.txt`).
+- **Seeded on TEST** with `scripts/demo-division-online.mjs` (new: add-only, TEST-only, skips a company already there). The SOA's branch is set to Antipolo. 10 fictional records, `INQ-2026-00293`–`00302`:
+  - **Division Head's own:** Harbor Point Hotel (Sent, progress report approved), Rizal Coastal Foods (Sent, 30 days, file a report live), Summit Ridge Academy (Sent, 4 days left), Golden Harvest Agri Coop (submitted in the app, Received).
+  - **SOA's:** Pacific Crest Builders (Sent, report waiting for approval), Meridian Packaging (Sent, 5 days left), Bluewater Fisheries (Preparing proposal), Evergreen Valley Resort (Proposal under review), Sunrise Cooperative (submitted in the app, Received), and Rizal Coastal Foods again ("Already protected", because the Division Head protects it).
+  - Checked through the API: the Division Head's My Clients lists 10 (own + the SOA's), the SOA's lists 6. All 10 match the fictional rules of `move-to-production.mjs` and `clear-test-inquiries-online.mjs`, so they never reach production. 6 approval emails went to the staging redirect inbox.
+- **Not checked:** the screens in a browser while signed in (no sign-in was run in the browser).
+- [ ] **When the presentations are over:** remove them with `clear-test-inquiries-online.mjs` (PO go-ahead).
+
 ## Finishing the build (2026-11-21; commit `a11e45d`, live on deployment `rmc2-preview-3e7wkupj5`, aliased to rmc2-test)
 
 - **Inbox byte cap (security L2):** one check downloads at most 40 MB, oldest first; the rest waits for the next check and no email is skipped (`budgetMessages` in `lib/operations/inbound.ts`). New `scripts/test-inbound-budget.mjs` 4/4.

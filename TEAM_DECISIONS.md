@@ -446,3 +446,9 @@ Format: **Decision** — why — where it applies.
   - **Limit:** if the database itself is down, the failure cannot be logged or alerted; Vercel's logs still have it.
 - **Security scan (/security-review on `phase-4-postgres`, 2026-11-21):** no findings at confidence 8+. Below the bar: production must set `RMC2_DATABASE_CA` and `RMC2_DATABASE_SSL=verify-full`, already step C of the runbook.
 - **Skeleton loading everywhere (PO: the Monitoring shimmer "all around our system").** One shared shimmer (`app/operations-skeleton.css`, components in `app/operations-skeleton.tsx`) shaped like what is coming: the app shell while the workspace opens, table rows for inquiry lists, the directory and submitted workbooks, list rows for notifications, requests, problem and progress reports, two panes for Divisions and an opening inquiry, page shapes for proposal PDFs, and inline bars for single values. Light mode keeps Monitoring's exact colours; dark mode mixes the text colour into the card so the shimmer stays visible (it nearly disappeared before, Monitoring included). Reduced-motion turns the shimmer off. Small "Saving…/Checking…" button states stay as they are.
+
+## 2026-11-23: presentation demo for Division Heads and SOAs (PO)
+
+- Division Heads and SOAs will present the app to users for a while. **PO choice: one shared demo pair** (the sample Division Head and SOA, Division 4), not one pair per division.
+- The demo lives on **TEST only**; production never gets demo data. `scripts/demo-division-online.mjs` adds fictional clients in every state those two roles show. It is add-only and skips companies already there, so it never touches real beta records.
+- Every demo record uses an `@agents.example.test` or `@rmc2.local` agent address, so the move script and the clean-up script treat it as fictional. Remove them with `clear-test-inquiries-online.mjs` once the presentations are over.
