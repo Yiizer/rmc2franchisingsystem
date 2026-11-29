@@ -50,7 +50,7 @@ const excel = async (company, sender, extra) => service.intake(cryssa, new File(
   assert.equal(await t.status(manual(cryssa, ok, { ownerId: cryssa.id })), 422, 'an Employee cannot be the owner');
   assert.equal(await t.status(manual(head, ok)), 403, 'the Head imports nothing (same rule as intake)');
   assert.equal(await t.status(manual(t.user('zeo'), ok)), 403);
-  assert.equal(await t.status(manual(admin, { ...ok, company: 'Admin Typed Co' })), 200, 'Admin may import, like intake');
+  assert.equal(await t.status(manual(admin, { ...ok, company: 'Admin Typed Co' })), 403, 'the IT Admin imports nothing (cut off from the workflow)');
   assert.deepEqual([...forms.MANUAL_FIELD_KEYS].sort(), ['addressee', 'addresseePosition', 'address', 'agentEmail', 'agentName', 'agentPhone', 'branch', 'company', 'contactEmail', 'contactName', 'contactPhone', 'contactPosition', 'dental', 'dependentAges', 'dependents', 'employeeAges', 'employees', 'existingProvider', 'hospitals', 'industry', 'payment', 'requestDate', 'requestedPlan', 'sector'].sort());
   const owned = await manual(cryssa, { ...values('Owner Chosen Co'), agentEmail: 'a@example.com' }, { ownerId: soa.id });
   assert.equal(owned.ownerId, soa.id); assert.equal(owned.ownerAgent.email, soa.email);
@@ -93,7 +93,7 @@ const excel = async (company, sender, extra) => service.intake(cryssa, new File(
   const files = (await db.all('SELECT data FROM inquiries')).map(row => JSON.parse(row.data).source.storage).filter(Boolean);
   assert.equal(new Set(files).size, files.length, 'no two inquiries share an attachment');
   // the key belongs to the user: another user with the same key creates their own
-  const other = await service.intakeFields(admin, { ...body, fields: { ...body.fields, company: 'Idem Admin Co' } });
+  const other = await service.intakeFields(t.user('jefferson'), { ...body, fields: { ...body.fields, company: 'Idem Admin Co' } });
   assert.notEqual(other.id, one.id);
   // after 24 hours the key is free again
   await db.run('UPDATE settings SET data=? WHERE key=?', JSON.stringify({ inquiryId: one.id, at: new Date(Date.now() - 25 * 3600000).toISOString() }), 'intake_key:' + cryssa.id + ':' + body.idempotencyKey);

@@ -82,31 +82,33 @@ await check('failed -> retry -> uncertain blocks retry, then confirmSent matrix'
   assert.equal(r.status, 'Approved — email failed'); assert.equal(r.mailFailure.code, 'NETWORK');
   behavior = fail('TIMEOUT', true); r = await retry(id);
   assert.equal(r.status, 'Approved — sending'); assert.equal(r.mailUncertain, true); assert.equal(r.mailFailure, undefined); assert.equal(await outbox(id), 'uncertain');
+  const unclear = (await db.all('SELECT data FROM notifications')).map(r => JSON.parse(r.data)).filter(n => n.title === 'Delivery unclear' && n.inquiryId === id); assert.equal(unclear.length, 1); assert.ok(unclear[0].recipientIds.includes('emerson') && !unclear[0].recipientIds.includes('admin'));
   const calls = sends.length; await status(() => retry(id), 409); assert.equal(sends.length, calls, 'uncertain must never resend');
   const rev = (await inquiry(id)).revision;
-  /* Rule (permissions.ts canConfirmDelivery, since 2026-11-06): Admin and Head may confirm; a Supervisor (even an approver) and an Employee may not. */
+  /* Rule (permissions.ts canConfirmDelivery, since 2026-11-06): only the Head may confirm (the IT Admin no longer can); a Supervisor (even an approver) and an Employee may not. */
+  await status(async () => svc.confirmSent(id, admin, { revision: rev, reason: 'checked the inbox ok' }), 403);
   await status(async () => svc.confirmSent(id, zeo, { revision: rev, reason: 'checked the inbox ok' }), 403);
   await status(async () => svc.confirmSent(id, emp, { revision: rev, reason: 'checked the inbox ok' }), 403);
-  await rejectsZod(() => svc.confirmSent(id, admin, { revision: rev, reason: 'short' }));
-  await status(async () => svc.confirmSent(id, admin, { revision: rev - 1, reason: 'checked the inbox ok' }), 409);
+  await rejectsZod(() => svc.confirmSent(id, emerson, { revision: rev, reason: 'short' }));
+  await status(async () => svc.confirmSent(id, emerson, { revision: rev - 1, reason: 'checked the inbox ok' }), 409);
   const sentOnly = await fresh(); behavior = null; await approve(sentOnly);
-  await status(async () => svc.confirmSent(sentOnly, admin, { revision: (await inquiry(sentOnly)).revision, reason: 'not uncertain at all' }), 409);
-  const c = await svc.confirmSent(id, admin, { revision: rev, reason: 'Verified in the test inbox' });
+  await status(async () => svc.confirmSent(sentOnly, emerson, { revision: (await inquiry(sentOnly)).revision, reason: 'not uncertain at all' }), 409);
+  const c = await svc.confirmSent(id, emerson, { revision: rev, reason: 'Verified in the test inbox' });
   assert.equal(c.status, 'Sent'); const d = c.submissions[0].delivery; assert.equal(d.confirmedManually, true); assert.equal(d.mode, 'smtp-redirected'); assert.equal(d.redirectedTo, 'te•••@example.test'); assert.ok(c.protection); assert.equal(c.mailUncertain, undefined); assert.equal(await outbox(id), 'sent');
   assert.ok(c.history.at(-1).action.startsWith('Manually confirmed — not verified by SMTP'));
-  await status(async () => svc.confirmNotSent(id, admin, { revision: c.revision, reason: 'already confirmed sent' }), 409);
+  await status(async () => svc.confirmNotSent(id, emerson, { revision: c.revision, reason: 'already confirmed sent' }), 409);
 });
 await check('confirmNotSent matrix and failed -> retry -> uncertain -> not sent -> retry -> Sent', async () => {
   const id = await fresh(); behavior = fail('NETWORK'); await approve(id);
   behavior = fail('TIMEOUT', true); await retry(id);
   const rev = (await inquiry(id)).revision;
   await status(async () => svc.confirmNotSent(id, zeo, { revision: rev, reason: 'it never arrived' }), 403);
-  await rejectsZod(() => svc.confirmNotSent(id, admin, { revision: rev, reason: 'no' }));
+  await rejectsZod(() => svc.confirmNotSent(id, emerson, { revision: rev, reason: 'no' }));
   const other = await fresh(); behavior = fail('NETWORK'); await approve(other);
-  await status(async () => svc.confirmNotSent(other, admin, { revision: (await inquiry(other)).revision, reason: 'not uncertain at all' }), 409);
-  const n = await svc.confirmNotSent(id, admin, { revision: rev, reason: 'Nothing arrived in the inbox' });
+  await status(async () => svc.confirmNotSent(other, emerson, { revision: (await inquiry(other)).revision, reason: 'not uncertain at all' }), 409);
+  const n = await svc.confirmNotSent(id, emerson, { revision: rev, reason: 'Nothing arrived in the inbox' });
   assert.equal(n.status, 'Approved — email failed'); assert.equal(n.mailUncertain, false); assert.equal(await outbox(id), 'failed'); assert.ok(!n.protection);
-  assert.ok(n.history.at(-1).action.startsWith('Admin confirmed the email was NOT received — resend allowed (duplicate risk acknowledged)'));
+  assert.ok(n.history.at(-1).action.startsWith('The Head confirmed the email was NOT received — resend allowed (duplicate risk acknowledged)'));
   behavior = null; const r = await retry(id); assert.equal(r.status, 'Sent'); assert.ok(r.protection);
 });
 await check('recoverStuckMail turns a stale sending row into uncertain (and keeps the status confirmable)', async () => {
@@ -119,7 +121,7 @@ await check('recoverStuckMail turns a stale sending row into uncertain (and keep
   // first Retry after recovery must give the uncertain answer, not a revision conflict
   const e = await status(() => svc.retry(id, emerson, r.revision + 0), 409); assert.match(e.message, /unknown|changed/);
   const e2 = await status(async () => svc.retry(id, emerson, (await inquiry(id)).revision), 409); assert.match(e2.message, /unknown/);
-  const c = await svc.confirmSent(id, admin, { revision: (await inquiry(id)).revision, reason: 'Seen in the test inbox' }); assert.equal(c.status, 'Sent'); assert.equal(c.submissions[0].delivery.mode, 'local-test');
+  const c = await svc.confirmSent(id, emerson, { revision: (await inquiry(id)).revision, reason: 'Seen in the test inbox' }); assert.equal(c.status, 'Sent'); assert.equal(c.submissions[0].delivery.mode, 'local-test');
 });
 await check('caps: 5 per hour boundary, 20 per day boundary, old rows pruned, failures count', async () => {
   setEnv(smtpEnv); await db.exec('DELETE FROM mail_sends'); // SQLite-only test; the table is created by openDatabase now

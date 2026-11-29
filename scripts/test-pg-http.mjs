@@ -26,7 +26,7 @@ const pgmod = await import('file:///' + require.resolve('postgres').replace(/\\/
 const postgres = pgmod.default ?? pgmod;
 const sql = postgres(databaseUrl(), { ssl: pgSsl(), max: 4, prepare: false, connect_timeout: 15, onnotice: () => {}, idle_timeout: 10 });
 const who = ['admin', 'cryssa', 'jefferson', 'judy', 'emerson', 'zeo'];
-const pw = passwordFor('admin'); // the admin's own password (used as "current password" for sensitive account changes)
+const pw = passwordFor('emerson'); // the Head's own password (used as "current password" for sensitive account changes)
 const loginAll = async () => { for (const id of who) { const r = await A.login(id); assert.equal(r.status, 200, 'login ' + id + ' ' + r.status); B.sessions[id] = A.sessions[id]; } };
 await loginAll();
 const sides = [A, B];
@@ -244,7 +244,7 @@ if (wants('T8')) {
   await check('T8 snapshot endpoints under a concurrent two-table writer for 14 s (both instances): bootstrap and workspace never show a notice newer/older than the inquiry revision', async () => {
     const rec = await newInquiry('QA-PG T8b torn ' + run);
     const id = rec.id, baseRevision = Number((await sql`select revision from inquiries where id=${id}`)[0].revision);
-    const baseTotal = (await A.call('admin', 'workspace?view=Notifications', undefined, 200)).value.noticePagination.total;
+    const baseTotal = (await A.call('emerson', 'workspace?view=Notifications', undefined, 200)).value.noticePagination.total;
     let stop = false, writes = 0;
     const stats = { bootstrap: { n: 0, torn: 0, sample: '' }, workspace: { n: 0, torn: 0, sample: '' }, rawAuto: { n: 0, torn: 0 }, rawSnapshot: { n: 0, torn: 0 } };
     const writer = (async () => {
@@ -252,19 +252,19 @@ if (wants('T8')) {
         await sql.begin(async tx => {
           const [r] = await tx`update inquiries set revision=revision+1, data=jsonb_set(data,'{revision}',to_jsonb(revision+1)) where id=${id} returning revision`;
           const k = r.revision - baseRevision;
-          await tx`insert into notifications(id,data) values (${'qa-torn-' + run + '-' + k}, ${sql.json({ id: 'qa-torn-' + run + '-' + k, inquiryId: id, title: 'qa-torn', message: 'k=' + k, at: new Date().toISOString(), recipientIds: ['admin'], readBy: [] })})`;
+          await tx`insert into notifications(id,data) values (${'qa-torn-' + run + '-' + k}, ${sql.json({ id: 'qa-torn-' + run + '-' + k, inquiryId: id, title: 'qa-torn', message: 'k=' + k, at: new Date().toISOString(), recipientIds: ['emerson'], readBy: [] })})`;
         });
         writes++; await sleep(40);
       }
     })();
     const reader = c => (async () => { while (!stop) {
-      const b = (await c.call('admin', 'bootstrap', undefined, 200)).value;
+      const b = (await c.call('emerson', 'bootstrap', undefined, 200)).value;
       const r = b.inquiries.find(x => x.id === id); const ks = b.notifications.filter(n => n.inquiryId === id && n.title === 'qa-torn').map(n => Number(n.message.slice(2)));
       const maxK = ks.length ? Math.max(...ks) : 0; stats.bootstrap.n++;
       if (maxK !== r.revision - baseRevision) { stats.bootstrap.torn++; stats.bootstrap.sample ||= `rev ${r.revision - baseRevision} vs notice ${maxK}`; }
     } })();
     const readerW = c => (async () => { while (!stop) {
-      const w = (await c.call('admin', 'workspace?view=Notifications', undefined, 200)).value;
+      const w = (await c.call('emerson', 'workspace?view=Notifications', undefined, 200)).value;
       const ks = w.notifications.filter(n => n.inquiryId === id && n.title === 'qa-torn').map(n => Number(n.message.slice(2)));
       const maxK = ks.length ? Math.max(...ks) : 0; stats.workspace.n++;
       if (maxK !== w.noticePagination.total - baseTotal) { stats.workspace.torn++; stats.workspace.sample ||= `total-base ${w.noticePagination.total - baseTotal} vs list ${maxK}`; }
@@ -289,18 +289,18 @@ if (wants('T10')) {
   const again = (c, who, w, view = 'Inquiries') => poll(c, who, view, `&cursor=${w.cursor}&metadataVersion=${encodeURIComponent(w.metadataVersion)}`);
   let w0;
   await check('T10 instance B: first poll, then the same cursor answers unchanged:true (shared deployment id => same cursor space)', async () => {
-    w0 = await poll(B, 'admin');
+    w0 = await poll(B, 'emerson');
     assert.ok(w0.cursor && w0.metadataVersion);
-    const same = await again(B, 'admin', w0); assert.equal(same.unchanged, true);
-    const cross = await again(A, 'admin', w0); assert.equal(cross.unchanged, true, 'instance A accepts the cursor B issued (same deployment id, same database stamps)');
+    const same = await again(B, 'emerson', w0); assert.equal(same.unchanged, true);
+    const cross = await again(A, 'emerson', w0); assert.equal(cross.unchanged, true, 'instance A accepts the cursor B issued (same deployment id, same database stamps)');
   });
   let created;
   await check('T10 a write on A (new inquiry) is in B\'s very next poll; the old cursor is no longer "unchanged"; the new one is', async () => {
     created = await newInquiry('QA-PG T10 cache ' + run);
-    const next = await again(B, 'admin', w0);
+    const next = await again(B, 'emerson', w0);
     assert.ok(!next.unchanged, 'B must not answer unchanged after A wrote');
     assert.ok(next.inquiries.some(r => r.id === created.id), 'B lists the inquiry A just created');
-    const settled = await again(B, 'admin', next); assert.equal(settled.unchanged, true, 'quiet again -> unchanged');
+    const settled = await again(B, 'emerson', next); assert.equal(settled.unchanged, true, 'quiet again -> unchanged');
     w0 = next;
   });
   await check('T10 20 alternating writes on A / reads on B: every write is visible at the next poll (zero staleness)', async () => {
@@ -308,8 +308,8 @@ if (wants('T10')) {
     let record = (await A.call('cryssa', `inquiries/${created.id}`, undefined, 200)).value.inquiry; const stale = [];
     for (let i = 0; i < 20; i++) {
       record = (await A.call('cryssa', `inquiries/${record.id}/save`, { revision: record.revision, fields: { ...record.fields, branch: 'Br' + i }, templateId: '', notes: 'n' + i, email: record.email, emailOverrides: record.emailOverrides }, 200)).value.inquiry;
-      const w = await poll(B, 'admin', 'Inquiries'); const row = w.inquiries.find(r => r.id === record.id);
-      const d = (await B.call('admin', `inquiries/${record.id}`, undefined, 200)).value.inquiry;
+      const w = await poll(B, 'emerson', 'Inquiries'); const row = w.inquiries.find(r => r.id === record.id);
+      const d = (await B.call('emerson', `inquiries/${record.id}`, undefined, 200)).value.inquiry;
       if (row?.revision !== record.revision || d.revision !== record.revision || d.fields.branch !== 'Br' + i) stale.push(`${i}: list ${row?.revision} detail ${d.revision} expected ${record.revision}`);
     }
     await A.call('cryssa', `inquiries/${record.id}/activity`, { tab, action: 'leave' }, 200);
@@ -328,15 +328,15 @@ if (wants('T10')) {
     assert.deepEqual(dup.map(r => r.id), []);
   });
   await check('T10 metadata change on A (staff list) invalidates B\'s metadataVersion and ships the new users', async () => {
-    const wm = await poll(B, 'admin'); const m1 = wm.metadataVersion;
+    const wm = await poll(B, 'emerson'); const m1 = wm.metadataVersion;
     // Since the roles restructure the Head manages accounts and re-enters their password for role changes.
     await A.call('emerson', 'users', { id: 'jefferson', active: true, role: 'Employee', canApprove: false, currentPassword: passwordFor('emerson') }, 200);
     B.sessions.jefferson = (await A.login('jefferson')) && A.sessions.jefferson;
-    const next = await again(B, 'admin', wm);
+    const next = await again(B, 'emerson', wm);
     assert.ok(!next.unchanged); assert.notEqual(next.metadataVersion, m1); assert.ok(Array.isArray(next.users) && next.users.length >= 6);
   });
   await check('T10 jsonb quirk: key order of stored fields is normalised (record it) and the app does not depend on it for the fingerprint', async () => {
-    const api = (await A.call('admin', `inquiries/${created.id}`, undefined, 200)).value.inquiry;
+    const api = (await A.call('emerson', `inquiries/${created.id}`, undefined, 200)).value.inquiry;
     const fromDb = (await sql`select data->'fields' as f from inquiries where id=${created.id}`)[0].f;
     const apiKeys = Object.keys(api.fields), createKeys = Object.keys(created.fields);
     const sortedByLen = [...apiKeys].sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
@@ -357,7 +357,7 @@ if (wants('T10')) {
     const results = {}, bad = [];
     const probe = async (name, make) => { try { const r = await make(); const text = await r.text(); results[name] = r.status; if (r.status >= 500) bad.push(`${name}=${r.status}`); } catch (e) { results[name] = 'ERR ' + e.message; bad.push(name); } };
     const fresh = async label => { const rec = await newInquiry(`QA-PG T10 nul ${label} ${run}`); await startHandling(A, rec.id, 'cryssa', randomUUID()); return rec; };
-    await probe('create-account name+position', () => A.raw('admin', 'create-account', { name: 'QA Nul\u0000 Person', username: 'qa.nul.' + run, email: `qa.nul.${run}@rmc2.local`, role: 'Employee', position: 'Tester\u0000', canApprove: false, currentPassword: pw }));
+    await probe('create-account name+position', () => A.raw('emerson', 'create-account', { name: 'QA Nul\u0000 Person', username: 'qa.nul.' + run, email: `qa.nul.${run}@rmc2.local`, role: 'Employee', position: 'Tester\u0000', canApprove: false, currentPassword: pw }));
     { const rec = await fresh('details'); await probe('request-details body', () => A.raw('cryssa', `inquiries/${rec.id}/request-details`, { revision: rec.revision, body: 'Please send\u0000 the ages' })); }
     { const rec = await fresh('decline'); await probe('decline reason', () => A.raw('cryssa', `inquiries/${rec.id}/decline`, { revision: rec.revision, reason: 'Not eligible\u0000 for this plan' })); }
     { const rec = await fresh('recheck'); await probe('review-client note', () => A.raw('cryssa', `inquiries/${rec.id}/review-client`, { revision: rec.revision, action: 'recheck', note: 'checked\u0000 again' })); }

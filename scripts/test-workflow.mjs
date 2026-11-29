@@ -21,7 +21,8 @@ const sampleBytes=await call('cryssa','sample-form');const fixture=new ExcelJS.W
 let record=(await call('cryssa','intake',form,201)).inquiry;
 ok('Real Excel workbook parsed',record.fields.company===identity&&record.source.cells.length>30);
 ok('Agent reply recipient remains separate',record.fields.agentEmail==='agent.workflow@example.com'&&record.fields.contactEmail==='school.contact@example.com');
-for(const person of original.users.filter(p=>sessions[p.id])){const current=await state(person.id);ok(person.id+' received new inquiry notice',current.notifications.some(n=>n.inquiryId===record.id&&n.title==='New inquiry'));}
+await call('admin','bootstrap',undefined,403);ok('The IT Admin cannot load the workspace (client data is out of reach)');
+for(const person of original.users.filter(p=>sessions[p.id]&&p.role!=='Admin')){const current=await state(person.id);ok(person.id+' received new inquiry notice',current.notifications.some(n=>n.inquiryId===record.id&&n.title==='New inquiry'));}
 ok('Viewing does not record a handler',(await state('cryssa')).inquiries.find(r=>r.id===record.id).handledBy.length===0);
 const staleCopy=record;
 record=await save('cryssa',record,{fields:{...record.fields,company:identity+' revised',employeeAges:''},templateId:'d024'});

@@ -24,18 +24,22 @@ export const canSeeIntegrations = (user: Pick<Staff, 'role'>) => is(user, 'Admin
 export const canSeeProblemReports = (user: Pick<Staff, 'role'>) => is(user, 'Admin'); // Admin only since 2026-11-13 (PO: not the Head)
 /** Take a lock (inquiry handling) away from a colleague. */
 export const canTakeOver = (user: Pick<Staff, 'role'>) => is(user, 'Head', 'Supervisor');
-export const canSeeAllInquiries = (user: Pick<Staff, 'role'>) => is(user, 'Head', 'Supervisor', 'Employee', 'Admin');
+export const canSeeAllInquiries = (user: Pick<Staff, 'role'>) => is(user, 'Head', 'Supervisor', 'Employee');
 /** Division Heads and SOAs see only the clients they own, through a separate, whitelisted API. */
 export const isOwnerScoped = (user: Pick<Staff, 'role'>) => is(user, 'DivisionHead', 'SOA');
 /** Manual import of an agent form by staff (the Head and Supervisors review and approve instead). Owner-scoped users submit their own through the same intake. */
-export const canImportInquiry = (user: Pick<Staff, 'role'>) => is(user, 'Employee', 'Admin');
+export const canImportInquiry = (user: Pick<Staff, 'role'>) => is(user, 'Employee');
 export const canSubmitOwnInquiry = (user: Pick<Staff, 'role'>) => isOwnerScoped(user);
 /** Read the Requests (incoming email) page. */
-export const canReviewInbound = (user: Pick<Staff, 'role'>) => canPrepareProposal(user) || is(user, 'Admin');
+export const canReviewInbound = (user: Pick<Staff, 'role'>) => canPrepareProposal(user);
+/** The IT Admin may trigger an inbox check (it reads no email) but never reviews Requests. */
+export const canRunInboxCheck = (user: Pick<Staff, 'role'>) => canReviewInbound(user) || is(user, 'Admin');
+/** The IT console (health, logs, tools). The Admin reaches no client data; see itRouteAllowed in scope-guard.ts. */
+export const canSeeItConsole = (user: Pick<Staff, 'role'>) => is(user, 'Admin');
 /** Link an inquiry to a Division Head / SOA after the fact. */
 export const canSetInquiryOwner = (user: Pick<Staff, 'role'>) => canPrepareProposal(user);
 /** Record that a mail with an unknown outcome did or did not arrive. */
-export const canConfirmDelivery = (user: Pick<Staff, 'role'>) => is(user, 'Admin', 'Head');
+export const canConfirmDelivery = (user: Pick<Staff, 'role'>) => is(user, 'Head');
 /** Decide a pending agent change / historical agent change (same people who approve proposals). */
 export const canDecideAgentChange = canApproveProposal;
 /** Roles that can never be approvers. */

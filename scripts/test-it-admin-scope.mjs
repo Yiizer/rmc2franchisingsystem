@@ -1,0 +1,79 @@
+// IT console task 3: the IT Admin is cut off from the workflow (route whitelist), and the Head confirms unclear deliveries.
+// Local only: isolated SQLite under test-results/, no network, no mailbox.
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { register } from 'tsx/esm/api';
+import { setup } from './feedback-harness.mjs';
+
+const t = await setup('it-admin-scope');
+const [guard, perm, service] = await Promise.all(['scope-guard', 'permissions', 'service'].map(t.load));
+// push.ts imports next/server (not loadable from the transpiled copy), so read its mapping straight from source through tsx.
+register();
+const push = await import(pathToFileURL(path.resolve('lib/operations/push.ts')).href);
+const admin = t.user('admin'), head = t.user('emerson'), cryssa = t.user('cryssa');
+
+// 1. Route whitelist
+for (const r of [['workspace'], ['bootstrap'], ['inquiries', 'INQ-1'], ['file', 'INQ-1', 'pdf'], ['directory'], ['inbound'], ['form-preview', 'INQ-1'], ['source', 't1'], ['template-history'], ['it'], ['it', 'a', 'b'], ['it', 'x'.repeat(41)], []])
+  assert.equal(guard.itRouteAllowed('GET', r), false, 'GET ' + r.join('/'));
+for (const r of [['it', 'overview'], ['monitoring'], ['session'], ['push'], ['stored-files'], ['problem-reports'], ['it', 'x'.repeat(40)]])
+  assert.equal(guard.itRouteAllowed('GET', r), true, 'GET ' + r.join('/'));
+for (const r of [['inquiries', 'INQ-1', 'confirm-sent'], ['intake'], ['users'], ['create-account'], ['divisions'], ['inbound'], ['inbound', 'INQ-1', 'import'], ['inbound', 'check', 'x'], ['problem-reports', '1'], ['problem-reports', '1', 'other'], ['uploads', 'start'], ['it', 'overview'], ['my-clients', 'x', 'progress-report']])
+  assert.equal(guard.itRouteAllowed('POST', r), false, 'POST ' + r.join('/'));
+for (const r of [['reset-password'], ['unlock-account'], ['inbound', 'check'], ['logout'], ['account-settings'], ['notifications'], ['problem-reports'], ['problem-reports', 'abc', 'status'], ['push', 'subscribe'], ['push', 'unsubscribe'], ['push', 'mute'], ['push', 'test'], ['monitoring-check'], ['stored-files', 'scan'], ['stored-files', 'delete']])
+  assert.equal(guard.itRouteAllowed('POST', r), true, 'POST ' + r.join('/'));
+t.pass('itRouteAllowed: workflow routes denied, console and own-account routes allowed, no wildcards');
+
+assert.throws(() => guard.assertItAdminRoute(admin, 'GET', ['bootstrap']), e => e.status === 403 && e.message === 'Your account cannot use this part of the workspace.');
+assert.throws(() => guard.assertItAdminRoute(admin, 'POST', ['inquiries', 'INQ-1', 'confirm-sent']), e => e.status === 403);
+for (const who of [head, cryssa]) { guard.assertItAdminRoute(who, 'GET', ['bootstrap']); guard.assertItAdminRoute(who, 'POST', ['intake']); }
+guard.assertItAdminRoute(admin, 'GET', ['it', 'overview']);
+t.pass('assertItAdminRoute answers 403 for the Admin and leaves every other role alone');
+
+// 2. Permissions
+assert.equal(perm.canConfirmDelivery(admin), false); assert.equal(perm.canConfirmDelivery(head), true);
+assert.equal(perm.canSeeAllInquiries(admin), false); assert.equal(perm.canImportInquiry(admin), false); assert.equal(perm.canReviewInbound(admin), false);
+assert.equal(perm.canSeeItConsole(admin), true); assert.equal(perm.canSeeItConsole(head), false);
+assert.equal(perm.canRunInboxCheck(admin), true); assert.equal(perm.canRunInboxCheck(cryssa), true); assert.equal(perm.canRunInboxCheck(t.user('division-head')), false);
+t.pass('Admin loses inquiry, import, Requests and delivery rights; keeps inbox check and the console');
+
+// 3. Uncertain delivery: Head confirms, Admin cannot, Head is notified in-app only
+const inquiryId = (await t.db.all('SELECT id FROM inquiries ORDER BY id'))[0].id;
+const r = await t.get(inquiryId), revision0 = r.revision;
+r.status = 'Approved — email failed';
+r.submissions = [{ version: 1, at: new Date().toISOString(), submittedBy: 'cryssa', fields: { ...r.fields }, email: { to: 'agent@client.test', subject: 'P', body: 'B' }, emailOverrides: [], generated: { pdf: 'files/x.pdf', filename: 'P' }, notes: '', warnings: [], decision: { action: 'approve', by: 'emerson', at: new Date().toISOString(), note: '', flags: [] } }];
+await t.database.persist(r, revision0);
+await t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)', 'stuck-1', inquiryId, 1, 'proposal', 'sending', JSON.stringify({ sendingAt: new Date(Date.now() - 600000).toISOString(), mode: 'local-test' }));
+await service.recoverStuckMail();
+const after = await t.get(inquiryId);
+assert.equal(after.mailUncertain, true);
+const notices = (await t.db.all('SELECT data FROM notifications')).map(row => JSON.parse(row.data)).filter(n => n.title === 'Delivery unclear');
+const activeHeads = t.users.filter(u => u.active && u.role === 'Head').map(u => u.id);
+assert.ok(activeHeads.length >= 1);
+assert.equal(notices.length, 1);
+assert.deepEqual([...notices[0].recipientIds].sort(), [...activeHeads].sort());
+assert.equal(notices[0].inquiryId, inquiryId); assert.equal(notices[0].message, 'Check the Sent folder, then confirm.');
+assert.ok(!notices[0].recipientIds.includes('admin'));
+assert.equal(push.pushTypeForTitle('Delivery unclear'), null);
+await service.recoverStuckMail(); // already uncertain: no second notice
+assert.equal((await t.db.all('SELECT data FROM notifications')).filter(row => JSON.parse(row.data).title === 'Delivery unclear').length, 1);
+t.pass('recoverStuckMail notifies every active Head once ("Delivery unclear", linked to the inquiry); the Admin gets none; no phone push type');
+
+const rev = after.revision, body = { revision: rev, reason: 'Seen in the Sent folder' };
+assert.equal(await t.status(service.confirmSent(inquiryId, admin, body)), 403);
+assert.equal(await t.status(service.confirmNotSent(inquiryId, admin, body)), 403);
+assert.equal(await t.status(service.confirmSent(inquiryId, head, body)), 200);
+t.pass('confirmSent: the Admin gets 403, the Head 200');
+
+// 4. A role change is honoured on the next request (the user is re-read from the database per request)
+await t.db.run("UPDATE users SET data=? WHERE id='admin'", JSON.stringify({ ...admin, role: 'Head' }));
+const reread = (await t.database.allUsers()).find(u => u.id === 'admin');
+assert.equal(reread.role, 'Head');
+guard.assertItAdminRoute(reread, 'GET', ['bootstrap']);
+assert.equal(perm.canConfirmDelivery(reread), true);
+await t.db.run("UPDATE users SET data=? WHERE id='admin'", JSON.stringify({ ...admin, role: 'Admin' }));
+const back = (await t.database.allUsers()).find(u => u.id === 'admin');
+assert.equal(back.role, 'Admin');
+assert.throws(() => guard.assertItAdminRoute(back, 'GET', ['bootstrap']), e => e.status === 403);
+t.pass('A role change Admin -> Head in the database is checked against the Head rules at once, and back');
+console.log('Passed ' + t.checks.length + ' checks');

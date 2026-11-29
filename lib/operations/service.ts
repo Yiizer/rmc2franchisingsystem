@@ -178,6 +178,10 @@ export async function reserveSend(config:MailConfig,kind:string,outboxId:string)
     await db.run('INSERT INTO mail_sends (id,at,kind,outbox_id) VALUES (?,?,?,?)',randomUUID(),new Date(now).toISOString(),kind,outboxId);});
 }
 /** Rows stuck in `sending` (crash, lost process) cannot be known to have sent: mark them uncertain, never retry automatically. */
+/** In-app only (no phone push: 'Delivery unclear' has no push type). Every active Head, never the IT Admin. */
+async function noticeDeliveryUnclear(record:InquiryRecord){
+  await notify(record,'Delivery unclear','Check the Sent folder, then confirm.',(await allUsers()).filter(u=>u.active&&canConfirmDelivery(u)).map(u=>u.id));
+}
 export async function recoverStuckMail(){
   const cutoff=new Date(Date.now()-STALE_SENDING_MS).toISOString();
   const rows=await db.all(`SELECT id,inquiry_id,version,kind FROM outbox WHERE status='sending' AND COALESCE(${jsonText(db,'data','sendingAt')},'')<?`,cutoff) as {id:string;inquiry_id:string;version:number;kind:string}[];
@@ -186,13 +190,13 @@ export async function recoverStuckMail(){
     if(row.kind!=='proposal')return;
     const record=await inquiry(row.inquiry_id),revision=record.revision;if(record.submissions.find(s=>s.version===row.version)?.delivery)return;
     const at=new Date().toISOString();record.mailUncertain=true;record.status='Approved — sending';delete record.mailFailure;record.updatedAt=at;record.revision++;
-    record.history.push({id:randomUUID(),at,actorId:'system',actor:'System',action:'Approved email delivery was interrupted — outcome unknown. An administrator must confirm it after checking the mailbox.'});await persist(record,revision);
+    record.history.push({id:randomUUID(),at,actorId:'system',actor:'System',action:'Approved email delivery was interrupted — outcome unknown. The Head must confirm it after checking the mailbox.'});await persist(record,revision);await noticeDeliveryUnclear(record);
   });
 }
 async function claimOutbox(rowId:string,config:MailConfig){
   if((await db.run(`UPDATE outbox SET status='sending',data=${jsonMerge(db,'data',['sendingAt','mode','redirectedTo'])} WHERE id=? AND status IN ('ready','failed')`,new Date().toISOString(),attemptMode(config),maskedRedirect(config),rowId)).changes===1)return;
   const status=(await db.get('SELECT status FROM outbox WHERE id=?',rowId) as {status:string}|undefined)?.status;
-  if(status==='uncertain')throw new AppError('The outcome of this email is unknown. Check the mailbox, then ask an administrator to confirm it. It is not retried automatically to avoid a duplicate.',409);
+  if(status==='uncertain')throw new AppError('The outcome of this email is unknown. Check the mailbox, then ask the Head to confirm it. It is not retried automatically to avoid a duplicate.',409);
   if(status==='sent')throw new AppError('This approved reply was already sent.',409);
   throw new AppError('This approved reply is already being delivered.',409);
 }
@@ -202,10 +206,11 @@ async function recordFailure(id:string,version:number,user:Staff,rowId:string,fa
     const row=await db.get('SELECT data FROM outbox WHERE id=?',rowId) as {data:string};
     if(latest?.delivery)return;
     const at=new Date().toISOString();
-    if(failure.uncertain){record.mailUncertain=true;record.status='Approved — sending';delete record.mailFailure;audit(record,user,'Approved email outcome is unknown: '+failure.safeReason+' Not retried automatically; an administrator must confirm after checking the mailbox.');}
+    if(failure.uncertain){record.mailUncertain=true;record.status='Approved — sending';delete record.mailFailure;audit(record,user,'Approved email outcome is unknown: '+failure.safeReason+' Not retried automatically; the Head must confirm after checking the mailbox.');}
     else{record.status='Approved — email failed';record.mailFailure={code:failure.code,safeReason:failure.safeReason,at};delete record.mailUncertain;audit(record,user,'Approved email could not be delivered: '+failure.safeReason);}
     await persist(record,revision);
     await db.run('UPDATE outbox SET status=?,data=? WHERE id=?',failure.uncertain?'uncertain':'failed',JSON.stringify({...JSON.parse(row.data),error:failure.safeReason}),rowId);
+    if(failure.uncertain)await noticeDeliveryUnclear(record);
     if(latest)await notify(record,failure.uncertain?'Approved email outcome unknown':'Approved email needs attention',failure.safeReason,[latest.submittedBy]);
   });
 }
@@ -243,7 +248,7 @@ async function deliver(id:string,version:number,user:Staff,fail=false) {
     await transaction(async()=>{const record=await lockedInquiry(id),revision=record.revision,latest=record.submissions.find(s=>s.version===version);if(!latest||latest.decision?.action!=='approve')throw new AppError('No approval exists for this package.',409);if(latest.delivery)return;startClientProtection(record,new Date().toISOString(),'proposal',latest.fields);latest.delivery={id:row.id,at:result.at,mode:result.mode,file,sentBy:user.id,...(masked?{redirectedTo:masked}:{})};record.status='Sent';delete record.mailFailure;delete record.mailUncertain;delete record.mailDryRun;audit(record,user,'Approved proposal v'+version+' '+text.audit);await persist(record,revision);await db.run('UPDATE outbox SET status=?,data=? WHERE id=?','sent',JSON.stringify({...JSON.parse((await db.get('SELECT data FROM outbox WHERE id=?',row.id) as {data:string}).data),file,error:''}),row.id);await notify(record,text.notice,`${config.mode==='local'?latest.email.to:'Agent'} · proposal v${version}. ${text.detail}`,[latest.submittedBy]);});
   }catch{
     // The message left (or was prepared) but we could not record it. Never auto-retry: that could send twice.
-    await recordFailure(id,version,user,row.id,{code:'UNKNOWN',safeReason:'The email was sent but the result could not be saved. Check the mailbox, then ask an administrator to confirm it.',uncertain:!result.dryRun});
+    await recordFailure(id,version,user,row.id,{code:'UNKNOWN',safeReason:'The email was sent but the result could not be saved. Check the mailbox, then ask the Head to confirm it.',uncertain:!result.dryRun});
   }
 }
 export async function retry(id:string,user:Staff,revision:number) {
@@ -254,7 +259,7 @@ export async function retry(id:string,user:Staff,revision:number) {
   await assertClientReady(record);await deliver(id,record.submissions.at(-1)!.version,user);return await inquiry(id);
 }
 const confirmInput=z.object({revision:z.number().int(),reason:z.string().trim().min(10).max(1000)});
-const needAdmin=(user:Staff)=>{if(!canConfirmDelivery(user))throw new AppError('Only an administrator or the Head can confirm a delivery.',403);};
+const needAdmin=(user:Staff)=>{if(!canConfirmDelivery(user))throw new AppError('Only the Head can confirm a delivery.',403);};
 const UNCERTAIN_STATUSES=['Approved — sending','Approved — email failed'];
 async function uncertainRow(id:string,record:InquiryRecord){
   const latest=record.submissions.at(-1);
@@ -262,7 +267,7 @@ async function uncertainRow(id:string,record:InquiryRecord){
   if(!latest||!row||!record.mailUncertain||!UNCERTAIN_STATUSES.includes(record.status)||latest.delivery)throw new AppError('Only an approved reply with an unknown outcome can be confirmed.',409);
   return {latest,row};
 }
-/** Admin-only: records that a message whose outcome was unknown did arrive. Not verified by SMTP. */
+/** Head-only: records that a message whose outcome was unknown did arrive. Not verified by SMTP. */
 export async function confirmSent(id:string,user:Staff,input:unknown) {
   needAdmin(user);const body=confirmInput.parse(input);
   await recoverStuckMail();
@@ -277,11 +282,11 @@ export async function confirmSent(id:string,user:Staff,input:unknown) {
     record.status='Sent';delete record.mailUncertain;delete record.mailFailure;delete record.mailDryRun;
     audit(record,user,'Manually confirmed — not verified by SMTP. Reason: '+body.reason);await persist(record,body.revision);
     await db.run('UPDATE outbox SET status=?,data=? WHERE id=?','sent',JSON.stringify({...data,error:''}),row.id);
-    await notify(record,'Approved reply confirmed manually',`Proposal v${latest.version} was confirmed as sent by an administrator (not verified by the mail server).`,[latest.submittedBy]);
+    await notify(record,'Approved reply confirmed manually',`Proposal v${latest.version} was confirmed as sent by the Head (not verified by the mail server).`,[latest.submittedBy]);
     return record;
   });
 }
-/** Admin-only: the unknown outcome turned out to be a non-delivery. Re-opens Retry; the duplicate risk is acknowledged in the audit. */
+/** Head-only: the unknown outcome turned out to be a non-delivery. Re-opens Retry; the duplicate risk is acknowledged in the audit. */
 export async function confirmNotSent(id:string,user:Staff,input:unknown) {
   needAdmin(user);const body=confirmInput.parse(input);
   await recoverStuckMail();
@@ -290,10 +295,10 @@ export async function confirmNotSent(id:string,user:Staff,input:unknown) {
     const {latest,row}=await uncertainRow(id,record);
     const at=new Date().toISOString();
     record.mailUncertain=false;record.status='Approved — email failed';
-    record.mailFailure={code:'NOT_RECEIVED',safeReason:'An administrator confirmed the email was not received. It can be resent.',at};
-    audit(record,user,'Admin confirmed the email was NOT received — resend allowed (duplicate risk acknowledged). Reason: '+body.reason);await persist(record,body.revision);
+    record.mailFailure={code:'NOT_RECEIVED',safeReason:'The Head confirmed the email was not received. It can be resent.',at};
+    audit(record,user,'The Head confirmed the email was NOT received — resend allowed (duplicate risk acknowledged). Reason: '+body.reason);await persist(record,body.revision);
     await db.run('UPDATE outbox SET status=?,data=? WHERE id=?','failed',JSON.stringify({...JSON.parse(row.data),error:record.mailFailure.safeReason}),row.id);
-    await notify(record,'Approved email can be resent',`Proposal v${latest.version}: an administrator confirmed the email was not received.`,[latest.submittedBy]);
+    await notify(record,'Approved email can be resent',`Proposal v${latest.version}: the Head confirmed the email was not received.`,[latest.submittedBy]);
     return record;
   });
 }
@@ -344,7 +349,7 @@ const OWNER_DAILY_INTAKE=20;
 export async function intake(user:Staff,file:File,sender:string,options:{ownerId?:string|null;origin?:'email'|'upload'|'manual';idempotencyKey?:string;fromAddress?:string}={}) {
   // A Division Head / SOA submits their own client: it goes through the same intake and duplicate checks and is owned by them.
   const scoped=isOwnerScoped(user);
-  if(!scoped&&!canImportInquiry(user))throw new AppError('Use an employee or admin account to import an inquiry.',403);
+  if(!scoped&&!canImportInquiry(user))throw new AppError('Use an employee account to import an inquiry.',403);
   if(scoped)sender=user.email;
   const replay=options.idempotencyKey?await replayedIntake(options.idempotencyKey):undefined;if(replay)return replay;
   // Division Heads / SOAs reach the form parsers directly: cap their submissions per day. Checked early (cheap refusal) and again under a per-user lock in the creating transaction, so parallel requests cannot all pass.
@@ -423,7 +428,7 @@ const manualFieldsSchema=z.object({
 export async function intakeFields(user:Staff,input:unknown,fromEmail?:{fromAddress:string}){
   const body=manualFieldsSchema.parse(input),scoped=isOwnerScoped(user);
   const {agentEmail,...cells}=body.fields;
-  if(!scoped&&!canImportInquiry(user))throw new AppError('Use an employee or admin account to import an inquiry.',403);
+  if(!scoped&&!canImportInquiry(user))throw new AppError('Use an employee account to import an inquiry.',403);
   if(!scoped&&!isSafeEmail((agentEmail||'').trim()))throw new AppError('Enter a valid agent email: replies go to this address.',400);
   const company=cells.company.trim().replace(/[\\/:*?"<>|\r\n]+/g,' ').slice(0,80).replace(/[\s.]+$/,'').trim()||'Account';
   const bytes=await sampleForm({...cells,sector:cells.sector||'Private'});

@@ -1,7 +1,7 @@
 import {clientDirectory,directoryClient,directoryRecord,editDirectoryRecord} from '@/lib/operations/directory-clients';
 import { directory, historicalDetail, historicalMatches, reviewHistorical, withHistoricalHold } from '@/lib/operations/historical';
 import { authenticate, createAccount, resetPassword, unlockAccount, updateAccount, updateOwnAccount } from '@/lib/operations/accounts';
-import { assertOwnerScopedRoute } from '@/lib/operations/scope-guard';
+import { assertItAdminRoute, assertOwnerScopedRoute } from '@/lib/operations/scope-guard';
 import { canManageTemplates, isOwnerScoped } from '@/lib/operations/permissions';
 import { claimReminderSlot, runClaimedReminders, staffProtectionReminders, listOwnerClients, ownerBootstrap, ownerClient, ownerIntakeResult, ownerProposalFile, ownerReportFile } from '@/lib/operations/owner-view';
 import { setInquiryOwner } from '@/lib/operations/owners';
@@ -48,7 +48,7 @@ import { bytesOrLink, openPrivateFile, resolveUploads, startUpload, sweepTransfe
 import { pushSettings, queuePushForNotice, sendTestPush, removePushSubscription, savePushSubscription, sendPush, setPushMuted } from '@/lib/operations/push';
 import { setNoticeHook } from '@/lib/operations/database';
 import { setInboxHook } from '@/lib/operations/inbound';
-import { canReviewInbound } from '@/lib/operations/permissions';
+import { canReviewInbound, canRunInboxCheck } from '@/lib/operations/permissions';
 // Phone notifications: every saved in-app notice, and emails waiting on Requests, also go to subscribed phones.
 setNoticeHook(queuePushForNotice);
 setInboxHook(async waiting=>{const people=(await allUsers()).filter(person=>person.active&&canReviewInbound(person)).map(person=>person.id);await sendPush(people,{title:'New email on Requests',body:waiting+' email'+(waiting===1?'':'s')+' waiting',url:'/#requests',type:'inquiry'});});
@@ -89,6 +89,8 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
   if(route[0]==='login-options')return response({users:[]});
   if(route[0]==='inbound'&&route[1]==='cron'){if(!cronAllowed(request.headers.get('authorization')))throw new AppError('Not allowed.',401);await runHealthSample();const inbox=await checkInbox();const reminders=await staffProtectionReminders().catch(()=>-1);return response({...inbox,reminders});}
   const user=await staff(request);ctx.user=user;
+  // The IT Admin: whitelist first, before any lookup (session is on it, so it can still pick the console).
+  assertItAdminRoute(user,'GET',route);
   // Which app this session needs (staff or Division Head / SOA). Reads nothing else, so it sits before the owner whitelist.
   if(route[0]==='session'&&route.length===1)return response({scoped:isOwnerScoped(user)});
   // Division Heads / SOAs: whitelist first, before any lookup.
@@ -142,6 +144,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
   const route=(await context.params).path||[];ctx.route=route;
   if(route[0]==='login'){const user=await authenticate(await request.json(),(request.headers.get('x-forwarded-for')||'').split(',')[0].trim()),token=randomBytes(32).toString('hex');await db.run('INSERT INTO sessions (token,user_id,expires) VALUES (?,?,?)',tokenHash(token),user.id,new Date(Date.now()+12*3600000).toISOString());const result=response({user});result.cookies.set('rmc2_session',token,{httpOnly:true,sameSite:'strict',secure:request.nextUrl.protocol==='https:',path:'/',maxAge:12*3600});return result;}
   const user=await staff(request);ctx.user=user;
+  assertItAdminRoute(user,'POST',route);
   if(user.mustChangePassword&&!['account-settings','logout'].includes(route[0]))throw new AppError('Change your temporary password in Settings before continuing.',403);
   // Division Heads / SOAs: whitelist first, before any lookup or write.
   if(isOwnerScoped(user)){
@@ -149,7 +152,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     if(route[0]==='my-clients'){const form=await resolveUploads(user,await request.formData()),file=form.get('file');const text=(name:string)=>{const value=form.get(name);return typeof value==='string'&&value.trim()?value:undefined;};await addProgressReport(route[1],user,{requestId:text('requestId'),sentAt:text('sentAt'),summary:form.get('summary'),reference:form.get('reference')},file instanceof File?file:undefined);return response({client:await ownerClient(user,route[1])},201);}
   }
   if(route[0]==='uploads'&&route[1]==='start'&&route.length===2)return response(await startUpload(user,await request.json()));
-  if(route[0]==='inbound'&&route[1]==='check'){await listInbound(user);return response(await checkInbox());}
+  if(route[0]==='inbound'&&route[1]==='check'){if(!canRunInboxCheck(user))throw new AppError('Your role cannot review incoming email.',403);return response(await checkInbox());}
   if(route[0]==='inbound'&&route[1]&&route[2]==='import'){const body=z.object({index:z.number().int().min(0).max(50)}).parse(await request.json());return response({inquiry:await importInbound(user,route[1],body.index)},201);}
   if(route[0]==='inbound'&&route[1]&&route[2]==='create'&&route.length===3)return response({inquiry:await createFromInbound(user,route[1],await request.json())},201);
   if(route[0]==='inbound'&&route[1]&&route[2]==='dismiss'){await dismissInbound(user,route[1]);return response({ok:true});}

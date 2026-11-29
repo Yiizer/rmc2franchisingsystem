@@ -1,5 +1,5 @@
 import { AppError } from './errors';
-import { isOwnerScoped } from './permissions';
+import { canSeeItConsole, isOwnerScoped } from './permissions';
 import type { Staff } from './types';
 
 // Division Heads and SOAs may call ONLY these routes (whitelist). Everything else, including every route added in the future, answers 403 for them
@@ -27,4 +27,28 @@ export function ownerRouteAllowed(method:'GET'|'POST',route:string[]):boolean{
 }
 export function assertOwnerScopedRoute(user:Pick<Staff,'role'>,method:'GET'|'POST',route:string[]){
   if(isOwnerScoped(user)&&!ownerRouteAllowed(method,route))throw new AppError('Your account cannot use this part of the workspace.',403);
+}
+
+// The IT Admin may call ONLY these routes (whitelist), so no client data is reachable even by a crafted request. Everything else, including every
+// route added in the future, answers 403 before any lookup. The route handler calls assertItAdminRoute right after sign-in (GET and POST).
+//   GET   session | push | monitoring | stored-files | problem-reports | it/:view (one segment, <= 40 chars; handlers arrive in later tasks)
+//   POST  logout | account-settings | notifications | problem-reports | problem-reports/:id/status | push/subscribe|unsubscribe|mute|test
+//         monitoring-check | stored-files/scan|delete | reset-password | unlock-account | inbound/check (inbox check only; it returns no email)
+// "bootstrap" is deliberately absent: it carries every inquiry. The old Admin workspace therefore does not load; the console has its own it/bootstrap.
+export function itRouteAllowed(method:'GET'|'POST',route:string[]):boolean{
+  const [a,b,c]=route;
+  if(method==='GET'){
+    if(route.length===1)return ['session','push','monitoring','stored-files','problem-reports'].includes(a);
+    return route.length===2&&a==='it'&&!!b&&b.length<=40;
+  }
+  if(route.length===1)return ['logout','account-settings','notifications','problem-reports','monitoring-check','reset-password','unlock-account'].includes(a);
+  if(route.length===2){
+    if(a==='push')return ['subscribe','unsubscribe','mute','test'].includes(b);
+    if(a==='stored-files')return ['scan','delete'].includes(b);
+    return a==='inbound'&&b==='check';
+  }
+  return route.length===3&&a==='problem-reports'&&segment(b)&&c==='status';
+}
+export function assertItAdminRoute(user:Pick<Staff,'role'>,method:'GET'|'POST',route:string[]){
+  if(canSeeItConsole(user)&&!itRouteAllowed(method,route))throw new AppError('Your account cannot use this part of the workspace.',403);
 }
