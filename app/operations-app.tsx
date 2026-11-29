@@ -31,30 +31,33 @@ import { useOperationsWorkspace } from './use-operations-workspace';
 import { ThemeToggle, useTheme } from './operations-theme';
 import { AccountSettings } from './operations-settings';
 import { SkeletonShell, SkeletonSplit } from './operations-skeleton';
+import ItConsoleApp from './it-console-app';
 
 
 const inquiryHashId=(hash:string)=>/^#inquiry\/([A-Za-z0-9-]{1,40})$/.exec(hash)?.[1]||'';
 export type AppEnvironment='local'|'test'|'live';
 const ENVIRONMENT_NOTE:Record<AppEnvironment,{badge?:string;note?:string}>={local:{badge:'LOCAL TEST ENVIRONMENT',note:'Local testing · Email stays on this computer.'},test:{badge:'TEST VERSION',note:'Test version · Email goes to the test inbox, never to agents.'},live:{}};
 export default function OperationsApp({environment='local'}:{environment?:AppEnvironment}){
-  const [mode,setMode]=useState<'checking'|'staff'|'owner'>('checking'),[boot,setBoot]=useState<OwnerBoot|null>(null),[epoch,setEpoch]=useState(0);
-  // Division Heads and SOAs use a separate, whitelisted API: find out which app this session needs.
+  const [mode,setMode]=useState<'checking'|'staff'|'owner'|'console'>('checking'),[boot,setBoot]=useState<OwnerBoot|null>(null),[epoch,setEpoch]=useState(0);
+  // Division Heads and SOAs use a separate, whitelisted API, and the IT Admin gets the IT console: find out which app this session needs.
   // Which app, then set state once the answers are in (never synchronously in the effect below).
-  const which=useCallback(async():Promise<{mode:'staff'}|{mode:'owner';boot:OwnerBoot}>=>{
-    let owner=false;
-    try{owner=(await api<{scoped:boolean}>('session')).scoped;}catch{owner=false;}
+  const which=useCallback(async():Promise<{mode:'staff'|'console'}|{mode:'owner';boot:OwnerBoot}>=>{
+    let owner=false,itConsole=false;
+    try{const session=await api<{scoped:boolean;console?:boolean}>('session');owner=session.scoped;itConsole=!!session.console;}catch{owner=false;}
+    if(itConsole)return {mode:'console'};
     if(owner){try{const next=await api<OwnerBoot|{scoped?:undefined}>('bootstrap');if(next.scoped)return {mode:'owner',boot:next as OwnerBoot};}catch{/* not signed in */}}
     return {mode:'staff'};
   },[]);
-  const apply=useCallback((found:{mode:'staff'}|{mode:'owner';boot:OwnerBoot})=>{if(found.mode==='owner')setBoot(found.boot);setMode(found.mode);return found.mode;},[]);
+  const apply=useCallback((found:{mode:'staff'|'console'}|{mode:'owner';boot:OwnerBoot})=>{if(found.mode==='owner')setBoot(found.boot);setMode(found.mode);return found.mode;},[]);
   const detect=useCallback(()=>which().then(apply),[which,apply]);
   useEffect(()=>{void which().then(apply);},[which,apply]);
   if(mode==='checking')return <SkeletonShell label="Opening your workspace…"/>;
+  if(mode==='console')return <ItConsoleApp environment={environment} onSignedOut={()=>{setMode('staff');setEpoch(n=>n+1);}}/>;
   if(mode==='owner'&&boot)return <OwnerApp key={boot.user.id} initial={boot} onSignedOut={()=>{setBoot(null);setMode('staff');setEpoch(n=>n+1);}}/>;
   return <StaffApp key={epoch} environment={environment} onSignedIn={detect}/>;
 }
 
-function StaffApp({onSignedIn,environment}:{onSignedIn:()=>Promise<'staff'|'owner'>;environment:AppEnvironment}){
+function StaffApp({onSignedIn,environment}:{onSignedIn:()=>Promise<'staff'|'owner'|'console'>;environment:AppEnvironment}){
   const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[loginError,setLoginError]=useState(''),[busy,setBusy]=useState(false),[requestedPage,setPage]=useState('Dashboard'),[selected,setSelected]=useState(''),[filter,setFilter]=useState('All statuses'),[search,setSearch]=useState(''),[division,setDivision]=useState('All divisions'),[intakeOpen,setIntakeOpen]=useState(false),[upload,setUpload]=useState<File|null>(null),[sender,setSender]=useState(''),[now,setNow]=useState(()=>Date.now());
   const [noticeOpen,setNoticeOpen]=useState(false);const closeNotices=useCallback(()=>setNoticeOpen(false),[]);
   const [searchQuery,setSearchQuery]=useState(''),[listPage,setListPage]=useState(1),[noticePage,setNoticePage]=useState(1),[sort,setSort]=useState<ListSort>('newest');
@@ -76,7 +79,7 @@ function StaffApp({onSignedIn,environment}:{onSignedIn:()=>Promise<'staff'|'owne
   const openRelated=async(id:string)=>{try{const result=await api<{inquiry:InquiryRecord}>('inquiries/'+encodeURIComponent(id));return await open(result.inquiry);}catch(error){toast.error((error as Error).message);}};
   useEffect(()=>{openRef.current=openRelated;});
   useEffect(()=>{readyRef.current=!!data;if(data&&pendingInquiry.current){const id=pendingInquiry.current;pendingInquiry.current='';void openRef.current(id).then(opened=>{if(!opened)void go('Dashboard','All statuses',true);});}},[data]);
-  async function login(event:React.FormEvent){event.preventDefault();setBusy(true);setLoginError('');try{await api('login',{email,password});setPassword('');if(await onSignedIn()==='owner')return;const id=inquiryHashId(window.location.hash);if(id)pendingInquiry.current=id;await refresh();if(!id)go(hashPage(window.location.hash));}catch(error){setLoginError((error as Error).message);}finally{setBusy(false);}}
+  async function login(event:React.FormEvent){event.preventDefault();setBusy(true);setLoginError('');try{await api('login',{email,password});setPassword('');if(await onSignedIn()!=='staff')return;const id=inquiryHashId(window.location.hash);if(id)pendingInquiry.current=id;await refresh();if(!id)go(hashPage(window.location.hash));}catch(error){setLoginError((error as Error).message);}finally{setBusy(false);}}
   const [importOwner,setImportOwner]=useState<string|null>(null);
   async function importForm(event:React.FormEvent){event.preventDefault();if(!upload)return;setBusy(true);const form=new FormData();form.append('file',upload);form.append('sender',sender);if(importOwner)form.append('ownerId',importOwner);try{const result=await api<{inquiry:InquiryRecord}>('intake',form);await afterCreate(result.inquiry);}catch(error){toast.error((error as Error).message);}finally{setBusy(false);}}
   async function afterCreate(inquiry:InquiryRecord){await refresh();setIntakeOpen(false);setUpload(null);setImportOwner(null);void open(inquiry);toast[inquiry.closure||inquiry.clientReview?.state==='duplicate'?'warning':'success'](inquiry.closure?'Request declined and archived: previous registration expired.':inquiry.clientReview?.state==='duplicate'?'Duplicate client flagged. Processing is on hold.':'Inquiry created. Client checking is active.');}

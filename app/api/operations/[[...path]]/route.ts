@@ -92,8 +92,8 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
   const user=await staff(request);ctx.user=user;
   // The IT Admin: whitelist first, before any lookup (session is on it, so it can still pick the console).
   assertItAdminRoute(user,'GET',route);
-  // Which app this session needs (staff or Division Head / SOA). Reads nothing else, so it sits before the owner whitelist.
-  if(route[0]==='session'&&route.length===1)return response({scoped:isOwnerScoped(user)});
+  // Which app this session needs (staff, Division Head / SOA, or the IT console). Reads nothing else, so it sits before the owner whitelist.
+  if(route[0]==='session'&&route.length===1)return response({scoped:isOwnerScoped(user),console:canSeeItConsole(user)});
   // Division Heads / SOAs: whitelist first, before any lookup.
   if(isOwnerScoped(user)){assertOwnerScopedRoute(user,'GET',route);const scoped=await ownerGet(request,route,user);if(scoped)return scoped;}
   // A temporary-password session only needs its own Settings page; the workspace still loads, empty (the app reads the user from it).
