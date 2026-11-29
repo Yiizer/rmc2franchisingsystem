@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { BellRing, BellOff, Share, PlusSquare, Smartphone, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { api } from './operations-common';
+import { useItApi } from './it-console-api';
 
 // Account settings → Phone notifications. iPhone first: Safari only allows push for an app added to the Home Screen
 // (iOS 16.4+), so outside the installed app we show the steps instead of a button that cannot work.
@@ -21,10 +21,11 @@ const when = (iso: string) => iso ? new Date(iso).toLocaleString('en-US', { time
 export default function PhoneNotifications() {
   const [settings, setSettings] = useState<Settings | null>(null), [support, setSupport] = useState<Support>('checking');
   const [endpoint, setEndpoint] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const request = useItApi(); // the plain api() outside the IT console; inside it, a 401 signs the Admin out
   useEffect(() => {
     let alive = true;
     void (async () => {
-      try { const data = await api<Settings>('push'); if (alive) setSettings(data); } catch (e) { if (alive) setError((e as Error).message); }
+      try { const data = await request<Settings>('push'); if (alive) setSettings(data); } catch (e) { if (alive) setError((e as Error).message); }
       const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
       if (!supported) { if (alive) setSupport(isIos() && !standalone() ? 'install' : 'unsupported'); return; }
       if (Notification.permission === 'denied') { if (alive) setSupport('blocked'); return; }
@@ -35,7 +36,7 @@ export default function PhoneNotifications() {
       } catch { if (alive) setSupport('unsupported'); }
     })();
     return () => { alive = false; };
-  }, []);
+  }, [request]);
   const thisDeviceOn = !!endpoint && !!settings?.devices.length;
   async function turnOn() {
     if (!settings?.publicKey) return; setBusy(true); setError('');
@@ -45,7 +46,7 @@ export default function PhoneNotifications() {
       const registration = await navigator.serviceWorker.ready;
       const subscription = (await registration.pushManager.getSubscription()) || await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(settings.publicKey) });
       const json = subscription.toJSON();
-      setSettings(await api<Settings>('push/subscribe', { endpoint: json.endpoint, keys: json.keys, label: deviceLabel() }));
+      setSettings(await request<Settings>('push/subscribe', { endpoint: json.endpoint, keys: json.keys, label: deviceLabel() }));
       setEndpoint(subscription.endpoint); toast.success('Phone notifications are on for this device.');
     } catch (e) { setError((e as Error).message || 'Could not turn on notifications.'); }
     finally { setBusy(false); }
@@ -54,17 +55,17 @@ export default function PhoneNotifications() {
     setBusy(true); setError('');
     try {
       const registration = await navigator.serviceWorker.ready, subscription = await registration.pushManager.getSubscription();
-      if (subscription) { setSettings(await api<Settings>('push/unsubscribe', { endpoint: subscription.endpoint })); await subscription.unsubscribe(); }
+      if (subscription) { setSettings(await request<Settings>('push/unsubscribe', { endpoint: subscription.endpoint })); await subscription.unsubscribe(); }
       setEndpoint(''); toast.success('Phone notifications are off for this device.');
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
-  async function sendTest() { setBusy(true); try { await api('push/test', {}); toast.success('Test sent. It should arrive on your phone in a few seconds.'); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); } }
-  async function removeDevice(id: string) { try { setSettings(await api<Settings>('push/unsubscribe', { id })); } catch (e) { toast.error((e as Error).message); } }
+  async function sendTest() { setBusy(true); try { await request('push/test', {}); toast.success('Test sent. It should arrive on your phone in a few seconds.'); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); } }
+  async function removeDevice(id: string) { try { setSettings(await request<Settings>('push/unsubscribe', { id })); } catch (e) { toast.error((e as Error).message); } }
   async function toggle(type: string, on: boolean) {
     if (!settings) return;
     const muted = on ? settings.muted.filter(t => t !== type) : [...settings.muted, type];
-    try { setSettings(await api<Settings>('push/mute', { muted })); } catch (e) { toast.error((e as Error).message); }
+    try { setSettings(await request<Settings>('push/mute', { muted })); } catch (e) { toast.error((e as Error).message); }
   }
   return <section className="ops-card ops-phone-notifications" aria-labelledby="phone-notifications-title">
     <div className="ops-pad">

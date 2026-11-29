@@ -1,0 +1,10 @@
+'use client';
+import { Settings2 } from 'lucide-react';
+import type { WorkspaceData } from '@/lib/operations/types';
+
+// Its own file so the staff app and the IT console can both use it without importing each other.
+/** The Integrations page (read-only): the service list and how email is set up. Used by the staff app and the IT console;
+ * in the console (`inConsole`) the console draws the heading and no test-inbox address is shown. */
+export function IntegrationsPanel({mail,integrations,inConsole=false}:{mail?:WorkspaceData['mail'];integrations:Record<string,string>;inConsole?:boolean}){
+  return <>{!inConsole&&<div className="ops-heading"><div><h1>Integrations</h1><p>{mail?.mode==='smtp'?(mail.env==='production'?'Live email is active. Approved replies go to real agents.':'Test email is active. Nothing reaches real agents.'):'Local testing is active. Live services can be connected after workflow validation.'}</p></div></div>}<section className="ops-card"><div className="ops-service-list">{Object.entries(integrations).map(([label,value])=><div key={label}><Settings2 size={18}/><b>{label}</b><span>{value}</span></div>)}</div><div className="ops-pad">{mail?.mode==='smtp'?<><p><b>Email:</b> {inConsole?(mail.env==='production'?'Live email':'Test email'):mail.label||'Gmail'} · {mail.env==='production'?'live':mail.env==='staging'?'test (staging)':'test'} mode{mail.dryRun?' · dry run, nothing is sent':''}.</p>{mail.env!=='production'&&<p>Test mode: every email goes to {(!inConsole&&mail.redirectedTo)||'the test inbox'}, never to the agent. The .eml copy is still available in the history.</p>}{mail.env==='production'&&<p>Approved replies are emailed to the agent’s address. If delivery cannot be confirmed, check the sending account’s Sent folder before retrying.</p>}{mail.warning&&<p className="ops-message amber">{mail.warning}</p>}</>:<p>Approving a proposal saves the finished reply and PDF in the local test mailbox. The .eml file is available in its history.</p>}<p>Staff credentials and approval permissions are checked by the server. Database records and attachments survive a server restart.</p></div></section></>;
+}

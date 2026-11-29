@@ -20,7 +20,12 @@ export function ItSearch({ onGo, labels }: { onGo: Go; labels: Record<ItScreen, 
   const q = text.trim();
 
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); input.current?.focus(); input.current?.select(); setOpen(true); } };
+    const key = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 'k') return;
+      e.preventDefault();
+      if (document.querySelector('[aria-modal="true"]')) return; // a dialog is open: focus stays in it
+      input.current?.focus(); input.current?.select(); setOpen(true);
+    };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, []);
@@ -31,18 +36,20 @@ export function ItSearch({ onGo, labels }: { onGo: Go; labels: Record<ItScreen, 
       try {
         const found = await itApi<ItSearchView>('it/search?q=' + encodeURIComponent(q));
         if (!alive) return;
-        if (enterWaiting.current === q && found.results.length) {
-          enterWaiting.current = ''; setOpen(false); setText(''); setResult(null); input.current?.blur();
+        const entered = enterWaiting.current === q;
+        enterWaiting.current = ''; // answered: an Enter waits for this search only, with or without results
+        if (entered && found.results.length) {
+          setOpen(false); setText(''); setResult(null); input.current?.blur();
           goRef.current(found.results[0].screen, found.results[0].ref); return;
         }
         setResult({ q, rows: found.results }); setActive(-1);
-      } catch (error) { if (alive) setResult({ q, error: (error as Error).message }); }
+      } catch (error) { if (alive) { enterWaiting.current = ''; setResult({ q, error: (error as Error).message }); } }
     }, 250);
     return () => { alive = false; clearTimeout(timer); };
   }, [q, itApi]);
   useEffect(() => {
     if (!open) return;
-    const click = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const click = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) { enterWaiting.current = ''; setOpen(false); } };
     document.addEventListener('pointerdown', click);
     return () => document.removeEventListener('pointerdown', click);
   }, [open]);
@@ -52,7 +59,7 @@ export function ItSearch({ onGo, labels }: { onGo: Go; labels: Record<ItScreen, 
   function close() { setOpen(false); setText(''); setResult(null); input.current?.blur(); }
   const pick = (row: Row) => { close(); onGo(row.screen, row.ref); };
   function onKey(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key === 'Escape') { e.preventDefault(); if (open && q.length >= 2) setOpen(false); else close(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); enterWaiting.current = ''; if (open && q.length >= 2) setOpen(false); else close(); return; }
     if (e.key === 'Enter') {
       e.preventDefault();
       if (rows.length) pick(rows[Math.max(0, active)]);

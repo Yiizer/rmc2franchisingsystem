@@ -4,29 +4,14 @@ import { RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ItAttention, ItCell, ItHourCount, ItLatestError, ItOverview, ItServiceName, ItServiceRow, ProblemReportStatus } from '@/lib/operations/types';
 import { useItApi } from './it-console-api';
+import { HOUR, MANILA, cellStart, clock, manilaDay, plural, ticks, when } from './it-console-format';
 import type { ItGo } from './it-console-shell';
 
 // System health (spec "Screens" 1, mockup v3): one screen at desktop size. GET it/overview; refreshes every 60 s while the tab is visible.
-const HOUR = 3600000, DAY = 86400000, MANILA = 8 * HOUR, REFRESH = 60000;
+const REFRESH = 60000;
 const ORDER: ItServiceName[] = ['inbox', 'database', 'storage', 'pdf', 'email', 'push'];
 const LABELS: Record<ItServiceName, string> = { inbox: 'Inbox check', database: 'Database', storage: 'File storage', pdf: 'PDF converter', email: 'Outgoing email', push: 'Phone alerts' };
 const STATUS: Record<ProblemReportStatus, { label: string; tone: string }> = { new: { label: 'New', tone: 'new' }, 'in-progress': { label: 'Being fixed', tone: 'prog' }, fixed: { label: 'Fixed', tone: 'done' } };
-
-const clockFmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Manila' });
-const weekdayFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: 'Asia/Manila' });
-const dateFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Manila' });
-const clock = (ms: number) => clockFmt.format(new Date(ms));
-const manilaDay = (ms: number) => Math.floor((ms + MANILA) / DAY);
-/** Manila time relative to the server's check time: "10:52", "Yesterday 16:20", "Fri 09:15", "21 Nov 09:15". `short` drops the time on older days. */
-function when(iso: string, now: number, short = false) {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return '';
-  const days = manilaDay(now) - manilaDay(ms), time = clock(ms);
-  if (days <= 0) return time;
-  const day = days === 1 ? 'Yesterday' : days < 7 ? weekdayFmt.format(new Date(ms)) : dateFmt.format(new Date(ms));
-  return short ? day : day + ' ' + time;
-}
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 type Load = { data?: ItOverview; error?: string; failedAt?: number };
 
@@ -113,8 +98,7 @@ function Card({ title, note, link, className = '', children }: { title: string; 
 }
 const Bar = ({ w, h = 10 }: { w: number | string; h?: number }) => <span className="it-sk" aria-hidden="true" style={{ width: w, height: h }} />;
 
-/** The 24 hours behind a service's strip, oldest first: cell i covers [H-23+i, H-22+i), H the start of the checked hour. */
-const cellStart = (now: number, i: number) => Math.floor(now / HOUR) * HOUR - (23 - i) * HOUR;
+/** A service's strip: cell i covers [H-23+i, H-22+i), H the start of the checked hour (cellStart). */
 const NOUN: Record<ItServiceName, [string, string]> = { inbox: ['check', 'checks'], database: ['check', 'checks'], storage: ['check', 'checks'], pdf: ['PDF', 'PDFs'], email: ['email', 'emails'], push: ['alert', 'alerts'] };
 /** "3 checks, 1 failed" from one hour's counts; an hour with no rows says why it is coloured. */
 function hourText(service: ItServiceName, cell: ItCell, count?: ItHourCount) {
@@ -153,12 +137,6 @@ function Services({ rows, now, busy, onInbox, onGo }: { rows?: ItServiceRow[]; n
   </Card>;
 }
 
-/** Round gridlines: 0/2/4/6 up to 6 errors an hour, else three equal steps of 1, 2 or 5 x 10^n. */
-function ticks(max: number) {
-  if (max <= 6) return [0, 2, 4, 6];
-  const raw = max / 3, power = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(f => f * power).find(s => s >= raw) || raw;
-  return [0, step, step * 2, step * 3];
-}
 const X0 = 24, X1 = 636, BASE = 112, TOP = 18, SLOT = (X1 - X0) / 24, BAR = 17;
 function ErrorsChart({ errors, now, onGo }: { errors?: ItOverview['errors']; now: number; onGo: ItGo }) {
   const perHour = errors?.perHour || Array<number>(24).fill(0), scale = ticks(Math.max(0, ...perHour)), top = scale[3];

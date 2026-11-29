@@ -266,7 +266,7 @@
 .it-app .it-embed .ops-card{border:1px solid var(--it-line);border-radius:10px;box-shadow:none;background:var(--it-surface)}
 .it-app .it-embed .ops-pad{padding:12px 14px}
 .it-app .it-embed .ops-card .ops-pad>h2{font-size:13px;line-height:18px;font-weight:600;color:var(--it-ink);margin:0 0 4px}
-.it-app .it-embed .ops-card .ops-pad>p{font-size:13px;line-height:18px;color:var(--it-muted-text);margin:0 0 8px}
+.it-app .it-embed .ops-card .ops-pad>p:not(.ops-message){font-size:13px;line-height:18px;color:var(--it-muted-text);margin:0 0 8px}
 .it-app .it-embed .ops-btn{min-height:30px;height:30px;padding:0 12px;border-radius:7px;font-weight:500}
 .it-app .it-embed .ops-btn:not(.primary):not(.danger){border-color:var(--it-control-line);color:var(--it-ink);background:var(--it-surface)}
 .it-app .it-embed .ops-btn:not(.primary):not(.danger):hover:not(:disabled){background:var(--it-btn-hover-bg);border-color:var(--it-control-hover-line)}

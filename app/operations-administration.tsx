@@ -42,12 +42,12 @@ export function AdminMonitoring(){
 type Sweep={scannedAt?:string;total:number;unused:number;ready:number;byFolder:Record<string,number>;readyAt?:string;lastDelete?:{at:string;deleted:number};deleted?:number};
 export type SweepView=Sweep;
 /** Unused stored files: scan, wait 24 hours, then delete only what is still unused (lib/operations/file-sweep.ts).
- * Also the IT console's Storage & files screen: `onChange` hands it each answer, `inConsole` leaves out the counts line it shows itself.
+ * Also the IT console's Storage & files screen: `onChange` hands it each answer, `inConsole` leaves out the counts line it shows itself, and a new `refreshKey` reads the state again.
  * Requests go through useItApi(): the plain api() in the staff app, the console's sign-out-on-401 helper inside the console. */
-export function StoredFiles({onChange,inConsole=false}:{onChange?:(sweep:Sweep)=>void;inConsole?:boolean}={}){
+export function StoredFiles({onChange,inConsole=false,refreshKey}:{onChange?:(sweep:Sweep)=>void;inConsole?:boolean;refreshKey?:number}={}){
   const request=useItApi(),changed=useRef(onChange);useEffect(()=>{changed.current=onChange;});
   const [sweep,setSweep]=useState<Sweep|null>(null),[busy,setBusy]=useState(''),[error,setError]=useState(''),[confirm,setConfirm]=useState(false);
-  useEffect(()=>{let active=true;void request<Sweep>('stored-files').then(value=>{if(active){setSweep(value);changed.current?.(value);}}).catch(e=>{if(active)setError((e as Error).message);});return()=>{active=false;};},[request]);
+  useEffect(()=>{let active=true;void request<Sweep>('stored-files').then(value=>{if(active){setSweep(value);setError('');changed.current?.(value);}}).catch(e=>{if(active)setError((e as Error).message);});return()=>{active=false;};},[request,refreshKey]);
   async function run(kind:'scan'|'delete'){setBusy(kind);setError('');try{const result=await request<Sweep>('stored-files/'+kind,{});setSweep(result);changed.current?.(result);if(kind==='delete')toast.success(result.deleted+' unused '+(result.deleted===1?'file':'files')+' deleted.');}catch(e){setError((e as Error).message);}finally{setBusy('');setConfirm(false);}}
   const folders=sweep?Object.entries(sweep.byFolder).sort((a,b)=>b[1]-a[1]):[];
   return <section className="ops-card" aria-labelledby="stored-files-title"><div className="ops-pad">

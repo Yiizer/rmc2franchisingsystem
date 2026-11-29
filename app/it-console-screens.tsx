@@ -4,32 +4,17 @@ import { LockOpen, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ItActivity, ItEmails, ItEmailStatus, ItInbox, ItScreen, ItSessions, ItSignins, MailStatus, Staff } from '@/lib/operations/types';
 import { useItApi } from './it-console-api';
+import { HOUR, MANILA, cellStart, clock, plural, ticks, when } from './it-console-format';
 import { ROLE_LABEL } from './operations-accounts';
 import { StoredFiles, type SweepView } from './operations-administration';
-import { IntegrationsPanel } from './operations-app';
+import { IntegrationsPanel } from './operations-integrations';
 
 // The IT console's detail screens (spec 2026-11-29 "Screens" 4-9 and 11). Each list screen: the screen name, one grey line about
 // the data, then the table on the sheet. Loading shows grey bars at the real size, a failed load keeps what was on screen and
 // says when it was last updated. No screen shows an email recipient, subject or body, a client or a company name.
-const HOUR = 3600000, DAY = 86400000, MANILA = 8 * HOUR;
 type Go = (screen: ItScreen, ref?: string) => void;
 
-const clockFmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Manila' });
-const weekdayFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: 'Asia/Manila' });
-const dateFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Manila' });
 const dayFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-export const clock = (ms: number) => clockFmt.format(new Date(ms));
-const manilaDay = (ms: number) => Math.floor((ms + MANILA) / DAY);
-/** Manila time relative to `now`: "10:52", "Yesterday 16:20", "Fri 09:15", "21 Nov 09:15". */
-export function when(iso: string | undefined, now: number) {
-  const ms = Date.parse(iso || '');
-  if (!Number.isFinite(ms)) return '';
-  const days = manilaDay(now) - manilaDay(ms), time = clock(ms);
-  if (days === 0) return time;
-  if (days < 0) return (days === -1 ? 'Tomorrow' : dateFmt.format(new Date(ms))) + ' ' + time;
-  return (days === 1 ? 'Yesterday' : days < 7 ? weekdayFmt.format(new Date(ms)) : dateFmt.format(new Date(ms))) + ' ' + time;
-}
-const plural = (n: number, word: string, many = word + 's') => `${n} ${n === 1 ? word : many}`;
 const Bar = ({ w, h = 10 }: { w: number | string; h?: number }) => <span className="it-sk" aria-hidden="true" style={{ width: w, height: h }} />;
 
 // ---- Shared pieces ----
@@ -99,14 +84,6 @@ function Card({ title, note, link, className = '', children }: { title: string; 
   </section>;
 }
 
-/** Round gridlines: 0/2/4/6 up to 6 an hour, else three equal steps of 1, 2 or 5 x 10^n. */
-function ticks(max: number) {
-  if (max <= 6) return [0, 2, 4, 6];
-  const raw = max / 3, power = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(f => f * power).find(s => s >= raw) || raw;
-  return [0, step, step * 2, step * 3];
-}
-/** Start of hour i of the 24 behind a view loaded at `at` (oldest first), as the server counts them. */
-const cellStart = (at: number, i: number) => Math.floor(at / HOUR) * HOUR - (23 - i) * HOUR;
 const X0 = 24, X1 = 636, BASE = 104, TOP = 10, SLOT = (X1 - X0) / 24, BAR = 17;
 /** Per-hour bars for the last 24 hours, ok in the data hue with failures stacked on top in red. */
 function HourBars({ perHour, at, noun }: { perHour?: { ok: number; failed: number }[]; at: number; noun: [string, string] }) {
@@ -213,8 +190,10 @@ function Tile({ label, value, sub, bad = false }: { label: string; value?: strin
 
 // ---- 6. Sign-ins & security ----
 
-/** The IT Admin may unlock anyone but the Head and other Admins (server rule in lib/operations/accounts.ts). */
-const canUnlock = (person?: Staff) => !!person && person.role !== 'Head' && person.role !== 'Admin';
+/** The IT Admin may unlock anyone but the Head and other Admins (server rule in lib/operations/accounts.ts). A locked row
+ * carries no role, and `users` (every staff account, inactive ones too) is read when the console opens, so an account made
+ * since then is not in it: it gets the button and the server applies the rule. */
+const canUnlock = (person?: Staff) => person?.role !== 'Head' && person?.role !== 'Admin';
 export function ItSigninsScreen({ users, onGo }: { users: Staff[]; onGo: Go }) {
   const view = useView<ItSignins>('it/signins'), { data } = view, itApi = useItApi();
   const [unlocking, setUnlocking] = useState('');
@@ -283,13 +262,15 @@ type Health = { checkedAt: string; services: { name: string; state: 'healthy' | 
 const STATE_WORD: Record<Health['services'][number]['state'], { label: string; tone: string }> = { healthy: { label: 'Working', tone: 'ok' }, available: { label: 'Ready', tone: 'ok' }, simulated: { label: 'Test mode', tone: 'warn' }, offline: { label: 'Not working', tone: 'bad' } };
 export function ItStorageScreen() {
   const view = useView<Health>('monitoring'), { data } = view;
+  // Refresh (and Retry) reload both the storage check and the unused-files block below.
+  const [refreshKey, setRefreshKey] = useState(0), both = { ...view, reload: async () => { setRefreshKey(n => n + 1); await view.reload(); } };
   const [{ sweep, at }, setSweep] = useState<{ sweep?: SweepView; at: number }>({ at: 0 });
   const onSweep = useCallback((next: SweepView) => setSweep({ sweep: next, at: Date.now() }), []);
   const storage = data?.services.find(service => /storage/i.test(service.name)), state = storage ? STATE_WORD[storage.state] : undefined;
   const folders = sweep ? Object.entries(sweep.byFolder).sort((a, b) => b[1] - a[1]) : [];
   return <div className="it-page it-storage" aria-busy={!data && !view.error}>
-    <PageHead title="Storage & files" what="file storage" view={view} lead="Where forms, PDFs and attachments are kept. Files that no record uses can be cleared after a 24-hour wait." />
-    {!data && view.error ? <LoadError what="file storage" view={view} /> : <div className="it-tiles">
+    <PageHead title="Storage & files" what="file storage" view={both} lead="Where forms, PDFs and attachments are kept. Files that no record uses can be cleared after a 24-hour wait." />
+    {!data && view.error ? <LoadError what="file storage" view={both} /> : <div className="it-tiles">
       <Tile label="File storage" bad={state?.tone === 'bad'} value={state ? state.label : data ? 'Not checked' : undefined} sub={storage?.detail} />
       <Tile label="Stored files" value={sweep ? sweep.scannedAt ? String(sweep.total) : 'Not scanned' : undefined} sub={sweep ? sweep.scannedAt ? 'at the last scan, ' + when(sweep.scannedAt, at) : 'Scan to count them' : undefined} />
       <Tile label="Unused files" value={sweep ? sweep.scannedAt ? String(sweep.unused) : '–' : undefined} sub={sweep ? !sweep.scannedAt ? 'Scan to find them' : sweep.ready ? `${sweep.ready} can be deleted now` : sweep.unused ? 'waiting out the 24 hours' : 'nothing to clear' : undefined} />
@@ -299,7 +280,7 @@ export function ItStorageScreen() {
       <table className="it-table it-list"><thead><tr><th scope="col">Folder</th><th scope="col" className="is-num">Unused files</th></tr></thead>
         <tbody>{folders.map(([folder, count]) => <tr key={folder}><td>{folder}</td><td className="is-num">{count}</td></tr>)}</tbody></table>
     </section>}
-    <div className="ops-app it-embed"><StoredFiles onChange={onSweep} inConsole /></div>
+    <div className="ops-app it-embed"><StoredFiles onChange={onSweep} inConsole refreshKey={refreshKey} /></div>
   </div>;
 }
 

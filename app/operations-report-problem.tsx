@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { manilaTime, type CrashReport, type ProblemReport, type ProblemReportStatus, type Staff } from '@/lib/operations/types';
 import { Modal, staffName } from './operations-common';
 import { useItApi } from './it-console-api';
-import { clock, when } from './it-console-screens';
+import { clock, when } from './it-console-format';
 import { useCrashReporter } from './operations-crash-report';
 import './operations-report-problem.css';
 import { SkeletonList } from './operations-skeleton';
