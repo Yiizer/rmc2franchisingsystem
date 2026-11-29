@@ -1,11 +1,12 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, KeyRound, LockOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Staff } from '@/lib/operations/types';
 import { useDivisionNames } from './use-division-names';
 import { canManageAccounts, canResetPassword, isOwnerScoped } from '@/lib/operations/permissions';
 import { api, initials, Modal, PasswordInput } from './operations-common';
+import { useItApi } from './it-console-api';
 import { CreateAccount } from './operations-administration';
 import './operations-report-queue.css';
 
@@ -15,9 +16,10 @@ const approver = (role: Staff['role']) => role === 'Head' || role === 'Superviso
 
 function ResetPassword({ target, onClose }: { target: Staff; onClose: () => void }) {
   const [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [done, setDone] = useState<{ user: Staff; temporaryPassword: string } | null>(null);
+  const request = useItApi(); // the plain api() outside the IT console
   async function submit(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError('');
-    try { setDone(await api<{ user: Staff; temporaryPassword: string }>('reset-password', { userId: target.id, currentPassword: password })); setPassword(''); }
+    try { setDone(await request<{ user: Staff; temporaryPassword: string }>('reset-password', { userId: target.id, currentPassword: password })); setPassword(''); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   return <Modal title={'Reset password for ' + target.name + '?'} onClose={() => { if (!busy) onClose(); }}>{done
@@ -26,8 +28,8 @@ function ResetPassword({ target, onClose }: { target: Staff; onClose: () => void
 }
 
 function useUnlock() {
-  const [busy, setBusy] = useState('');
-  return { busy, unlock: async (person: Staff) => { setBusy(person.id); try { await api('unlock-account', { userId: person.id }); toast.success('Sign-in unlocked for ' + person.name); } catch (e) { toast.error((e as Error).message); } finally { setBusy(''); } } };
+  const [busy, setBusy] = useState(''), request = useItApi();
+  return { busy, unlock: async (person: Staff) => { setBusy(person.id); try { await request('unlock-account', { userId: person.id }); toast.success('Sign-in unlocked for ' + person.name); } catch (e) { toast.error((e as Error).message); } finally { setBusy(''); } } };
 }
 
 /** Head: edit role, division, phone, status. */
@@ -61,8 +63,26 @@ function UserEditor({ person, me, onRefresh, onReset }: { person: Staff; me: Sta
   </div>;
 }
 
-/** Admin: read-only list with Reset password and Unlock. The server lets an Admin reset Employee accounts only and unlock anyone except the Head and other Admins. */
-function AdminRow({ person, onReset }: { person: Staff; onReset: (p: Staff) => void }) {
+/** Admin (the IT console's Accounts screen): one table row per account with Reset password and Unlock, shown only where the
+ * server allows them: an Admin resets Employee accounts only and unlocks anyone except the Head and other Admins. */
+function AdminRow({ person, onReset, focus }: { person: Staff; onReset: (p: Staff) => void; focus?: boolean }) {
+  const { busy, unlock } = useUnlock(), row = useRef<HTMLTableRowElement>(null);
+  const canReset = person.role === 'Employee', canUnlock = person.role !== 'Head' && person.role !== 'Admin';
+  useEffect(() => { if (focus) row.current?.scrollIntoView({ block: 'center' }); }, [focus]);
+  return <tr ref={row} data-row={person.id} className={focus ? 'is-focus' : undefined}>
+    <td><span className="it-person"><span className="it-avatar" aria-hidden="true">{initials(person.name)}</span><b>{person.name}</b></span></td>
+    <td className="it-none">{person.username || person.id}</td>
+    <td>{ROLE_LABEL[person.role]}{person.division ? ' · ' + person.division : ''}</td>
+    <td className={person.active ? undefined : 'it-none'}>{person.active ? 'Active' : 'Inactive'}</td>
+    <td className="it-act"><span className="it-row-actions">
+      {canReset && <button type="button" className="it-btn is-sm" aria-label={'Reset password for ' + person.name} onClick={() => onReset(person)}><KeyRound aria-hidden="true" />Reset password</button>}
+      {canUnlock && <button type="button" className="it-btn is-sm" disabled={busy === person.id} aria-label={'Unlock ' + person.name} onClick={() => void unlock(person)}><LockOpen aria-hidden="true" />{busy === person.id ? 'Unlocking…' : 'Unlock'}</button>}
+    </span></td>
+  </tr>;
+}
+
+/** Admin outside the IT console: read-only list with Reset password and Unlock. The server lets an Admin reset Employee accounts only and unlock anyone except the Head and other Admins. */
+function StaffAdminRow({ person, onReset }: { person: Staff; onReset: (p: Staff) => void }) {
   const { busy, unlock } = useUnlock();
   const canReset = person.role === 'Employee', canUnlock = person.role !== 'Head' && person.role !== 'Admin';
   return <div className="ops-user-row"><span className="ops-avatar">{initials(person.name)}</span>
@@ -75,10 +95,20 @@ function AdminRow({ person, onReset }: { person: Staff; onReset: (p: Staff) => v
   </div>;
 }
 
-export default function UsersAndRoles({ user, users, onRefresh }: { user: Staff; users: Staff[]; onRefresh: () => Promise<void> }) {
+/** `inConsole` (the IT console's Accounts screen, an Admin): a console table, the line about the Head's notice, `focus` marks one account. */
+export default function UsersAndRoles({ user, users, onRefresh, inConsole = false, focus }: { user: Staff; users: Staff[]; onRefresh: () => Promise<void>; inConsole?: boolean; focus?: string }) {
   const [reset, setReset] = useState<Staff | null>(null);
   const head = canManageAccounts(user), list = head ? users.filter(p => p.role !== 'Admin') : users;
+  if (inConsole && !head) return <div className="it-page">
+    <div className="it-titlerow"><h1>Accounts</h1></div>
+    <p className="it-lead">Reset an Employee&apos;s password or unlock an account in an emergency; role changes are made by the Head. The Head is told about every password reset.</p>
+    <div className="it-scroll-x"><table className="it-table it-list" aria-label="Accounts">
+      <thead><tr><th scope="col">Name</th><th scope="col">Username</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+      <tbody>{list.map(p => <AdminRow key={p.id} person={p} onReset={setReset} focus={p.id === focus} />)}</tbody>
+    </table></div>
+    {reset && <ResetPassword target={reset} onClose={() => setReset(null)} />}
+  </div>;
   return <><div className="ops-heading"><div><h1>Users &amp; roles</h1><p>{head ? 'Create accounts and set roles. Admin accounts are managed by IT.' : 'Reset a password or unlock an account in an emergency. Role changes are made by the Head.'}</p></div>{head && <CreateAccount onRefresh={onRefresh} />}</div>
-    <section className="ops-card ops-admin-users" aria-label="Accounts">{list.map(p => head ? <UserEditor key={p.id + p.role + p.active + (p.division || '') + (p.phone || '')} person={p} me={user} onRefresh={onRefresh} onReset={setReset} /> : <AdminRow key={p.id} person={p} onReset={setReset} />)}</section>
+    <section className="ops-card ops-admin-users" aria-label="Accounts">{list.map(p => head ? <UserEditor key={p.id + p.role + p.active + (p.division || '') + (p.phone || '')} person={p} me={user} onRefresh={onRefresh} onReset={setReset} /> : <StaffAdminRow key={p.id} person={p} onReset={setReset} />)}</section>
     {reset && <ResetPassword target={reset} onClose={() => setReset(null)} />}</>;
 }

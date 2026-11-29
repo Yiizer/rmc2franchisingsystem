@@ -1,4 +1,4 @@
-// IT console shell and System health overview (plan 2026-11-29, Task 5). Needs the dev server (npm run dev) and a Chromium-based
+// IT console shell, System health overview and detail screens with search (plan 2026-11-29, Tasks 5 and 6). Needs the dev server (npm run dev) and a Chromium-based
 // browser: set RMC2_BROWSER_EXECUTABLE to its path. Screenshots go to test-results/it-console-*.png.
 import { chromium } from 'playwright-core';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -18,6 +18,7 @@ async function account(name, heading, viewport = { width: 1440, height: 860 }) {
   return { context, page };
 }
 const loaded = page => page.locator('.it-overview[aria-busy="false"]').waitFor();
+const starts = (text, end = '') => new RegExp('^' + text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + end);
 const named = (page, name) => page.getByRole('link', { name, exact: true }).or(page.getByRole('button', { name, exact: true }));
 try {
   const admin = await account('admin', 'System health'); const page = admin.page;
@@ -37,6 +38,43 @@ try {
   pass('Refresh reloads the overview');
   await page.getByRole('link', { name: /^Errors/ }).click(); await page.getByRole('heading', { name: 'Errors', exact: true }).waitFor();
   await page.getByRole('link', { name: 'System health', exact: true }).click(); await loaded(page);
+  // Task 6: every sidebar item opens a screen whose h1 is its label, and each list screen finishes loading without an error.
+  const screens = ['Errors', 'Problem reports', 'Emails', 'Inbox check', 'Sign-ins & security', 'Who is signed in', 'Storage & files', 'Activity log', 'Accounts', 'Integrations'];
+  for (const label of screens) {
+    await page.locator('.it-nav').filter({ hasText: starts(label) }).click();
+    await page.locator('.it-sheet h1').filter({ hasText: starts(label, '$') }).waitFor();
+    await page.waitForFunction(() => !document.querySelector('.it-sheet [aria-busy="true"]'));
+    assert.equal(await page.locator('.it-sheet .it-load-error').count(), 0, label + ' must load without an error');
+    await page.screenshot({ path: 'test-results/it-console-' + label.toLowerCase().replace(/[^a-z]+/g, '-') + '.png' });
+  }
+  pass('Each sidebar item opens a screen whose heading is its label');
+  await page.locator('.it-nav').filter({ hasText: /^Emails/ }).click(); await page.locator('.it-emails[aria-busy="false"]').waitFor();
+  assert.ok(!(await page.locator('.it-sheet').innerText()).includes('@'), 'Emails must show no email address');
+  pass('Emails shows no email address');
+  // An app error logged the way the crash reporter does, then found with Cmd/Ctrl+K by its ID.
+  const message = 'Browser test error ' + Date.now();
+  const errorId = await page.evaluate(async text => {
+    const sent = await fetch('/api/operations/problem-reports', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'error', source: 'error', message: text, stack: 'Error: ' + text + '\n    at test (it-console-browser.mjs:1:1)', page: 'IT console · test' }) });
+    if (!sent.ok) throw new Error('could not log a test error: ' + sent.status);
+    const { reports } = await (await fetch('/api/operations/problem-reports', { cache: 'no-store' })).json();
+    return reports.find(report => report.description === text)?.id;
+  }, message);
+  assert.match(errorId || '', /^err-/);
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
+  await page.getByRole('combobox', { name: /^Search/ }).pressSequentially(errorId.slice(0, 16));
+  await page.getByRole('option').first().waitFor();
+  await page.keyboard.press('Enter');
+  await page.locator('.it-sheet h1').filter({ hasText: /^Errors$/ }).waitFor();
+  await page.locator('.it-sheet tr.is-focus').filter({ hasText: errorId }).waitFor();
+  pass('Cmd/Ctrl+K, an error ID and Enter open Errors on that error');
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K'); await page.keyboard.type('zz');
+  await page.keyboard.press('Escape'); assert.equal(await page.locator('.it-search-pop').count(), 0, 'Escape closes the search');
+  pass('Escape closes the search');
+  await page.locator('.it-nav').filter({ hasText: /^Inbox check/ }).click(); await page.locator('.it-inbox[aria-busy="false"]').waitFor();
+  await page.getByRole('button', { name: 'Check now', exact: true }).click();
+  await page.locator('.it-inbox-result').waitFor();
+  assert.equal(await page.locator('.it-inbox-result.is-bad').count(), 0, 'Check now must return without an error');
+  pass('Inbox check: Check now returns without an error');
   await page.getByRole('button', { name: /^Account menu/ }).click(); await page.getByRole('menuitem', { name: 'Settings' }).click();
   await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
   pass('Sidebar navigation and the account menu open their screens');

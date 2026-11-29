@@ -1,9 +1,9 @@
 'use client';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Activity, CircleAlert, Database, Inbox, KeyRound, LogOut, Mail, Menu, MessageSquare, Plug, ScrollText, Search, Settings2, ShieldCheck, Users, X, type LucideIcon } from 'lucide-react';
-import type { ItScreen, ItSearch, MailStatus, Staff } from '@/lib/operations/types';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Activity, CircleAlert, Database, Inbox, KeyRound, LogOut, Mail, Menu, MessageSquare, Plug, ScrollText, Settings2, ShieldCheck, Users, X, type LucideIcon } from 'lucide-react';
+import type { ItScreen, MailStatus, Staff } from '@/lib/operations/types';
 import { initials } from './operations-common';
-import { useItApi } from './it-console-api';
+import { ItSearch } from './it-console-search';
 import { mailBadge } from './operations-shell';
 import { ReportProblemButton } from './operations-report-problem';
 import { ThemeToggle } from './operations-theme';
@@ -96,7 +96,7 @@ export default function ItConsoleShell({ user, screen, counts, onGo, onSignOut, 
     </aside>
     <header className="it-top">
       <button ref={menuButton} type="button" className="ops-icon it-menu-button" aria-label={menu ? 'Close menu' : 'Open menu'} aria-expanded={menu} aria-controls="it-nav" onClick={() => setMenu(open => !open)}>{menu ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}</button>
-      {limited ? <span className="it-top-title">Settings</span> : <ConsoleSearch onGo={go} />}
+      {limited ? <span className="it-top-title">Settings</span> : <ItSearch onGo={go} labels={SCREEN_LABELS} />}
       <div className="it-top-tools">
         {chip && <span className="it-env it-env-top" title={chip.title}>{chip.label}</span>}
         <ReportProblemButton page={'IT console · ' + SCREEN_LABELS[screen]} />
@@ -109,61 +109,4 @@ export default function ItConsoleShell({ user, screen, counts, onGo, onSignOut, 
 
 function Mark() {
   return <span className="it-mark" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16"><path d="M2 12 L5.5 7 L8.5 9.5 L14 3" /></svg></span>;
-}
-
-/** Top-bar search (Cmd/Ctrl+K): error IDs, staff names and usernames, outbox ids and inquiry reference numbers. Results open a console screen. */
-function ConsoleSearch({ onGo }: { onGo: ItGo }) {
-  const [text, setText] = useState(''), [open, setOpen] = useState(false), [active, setActive] = useState(-1);
-  const [result, setResult] = useState<{ q: string; rows?: ItSearch['results']; error?: string } | null>(null);
-  const input = useRef<HTMLInputElement>(null), box = useRef<HTMLDivElement>(null), list = useId(), itApi = useItApi();
-  const q = text.trim();
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); input.current?.focus(); input.current?.select(); } };
-    document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
-  }, []);
-  useEffect(() => {
-    if (q.length < 2) return;
-    let alive = true;
-    const timer = setTimeout(async () => {
-      try { const found = await itApi<ItSearch>('it/search?q=' + encodeURIComponent(q)); if (alive) { setResult({ q, rows: found.results }); setActive(-1); } }
-      catch (error) { if (alive) setResult({ q, error: (error as Error).message }); }
-    }, 250);
-    return () => { alive = false; clearTimeout(timer); };
-  }, [q, itApi]);
-  useEffect(() => {
-    if (!open) return;
-    const click = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener('pointerdown', click);
-    return () => document.removeEventListener('pointerdown', click);
-  }, [open]);
-  const current = result && result.q === q ? result : null, rows = current?.rows || [];
-  const shown = open && q.length >= 2;
-  const pick = (row: ItSearch['results'][number]) => { setOpen(false); setText(''); input.current?.blur(); onGo(row.screen, row.ref); };
-  function onKey(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key === 'Escape') { if (open) { e.preventDefault(); setOpen(false); } else setText(''); return; }
-    if (!rows.length) return;
-    if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive(i => (i + 1) % rows.length); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(i => (i <= 0 ? rows.length : i) - 1); }
-    else if (e.key === 'Enter') { e.preventDefault(); pick(rows[Math.max(0, active)]); }
-  }
-  return <div ref={box} className="it-search" role="search">
-    <Search aria-hidden="true" />
-    <input ref={input} type="search" role="combobox" aria-label="Search errors, emails, accounts or an error ID" aria-expanded={shown} aria-controls={list} aria-autocomplete="list"
-      aria-activedescendant={shown && active >= 0 && rows[active] ? list + '-' + active : undefined}
-      placeholder="Search errors, emails, accounts or an error ID" value={text} maxLength={80} autoComplete="off" spellCheck={false}
-      onChange={e => { setText(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onKeyDown={onKey} />
-    <kbd aria-hidden="true">⌘K</kbd>
-    {shown && <div className="it-search-pop">
-      {!current ? <p className="it-search-note" role="status">Searching…</p>
-        : current.error ? <p className="it-search-note is-bad" role="alert">Couldn&apos;t search. {current.error}</p>
-          : !rows.length ? <p className="it-search-note" role="status">No matches for “{q}”.</p>
-            : <ul id={list} role="listbox" aria-label="Search results">
-              {rows.map((row, i) => <li key={row.screen + row.ref + i} id={list + '-' + i} role="option" aria-selected={i === active} className={i === active ? 'is-active' : ''}
-                onPointerDown={e => e.preventDefault()} onClick={() => pick(row)} onPointerEnter={() => setActive(i)}>
-                <b>{row.label}</b><small>{SCREEN_LABELS[row.screen]}</small>
-              </li>)}
-            </ul>}
-    </div>}
-  </div>;
 }

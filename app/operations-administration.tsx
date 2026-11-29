@@ -1,11 +1,12 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Download, Plus, RefreshCw, Server, Upload, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import type { CatalogTemplate, Staff } from '@/lib/operations/types';
 import { manilaTime } from '@/lib/operations/types';
 import { useDivisionNames } from './use-division-names';
 import { api, endpoint, Modal, PasswordInput } from './operations-common';
+import { useItApi } from './it-console-api';
 import SavedProposalPdf from './operations-saved-pdf';
 import './operations-administration.css';
 import { SkeletonCards } from './operations-skeleton';
@@ -39,17 +40,21 @@ export function AdminMonitoring(){
 }
 
 type Sweep={scannedAt?:string;total:number;unused:number;ready:number;byFolder:Record<string,number>;readyAt?:string;lastDelete?:{at:string;deleted:number};deleted?:number};
-/** Unused stored files: scan, wait 24 hours, then delete only what is still unused (lib/operations/file-sweep.ts). */
-function StoredFiles(){
+export type SweepView=Sweep;
+/** Unused stored files: scan, wait 24 hours, then delete only what is still unused (lib/operations/file-sweep.ts).
+ * Also the IT console's Storage & files screen: `onChange` hands it each answer, `inConsole` leaves out the counts line it shows itself.
+ * Requests go through useItApi(): the plain api() in the staff app, the console's sign-out-on-401 helper inside the console. */
+export function StoredFiles({onChange,inConsole=false}:{onChange?:(sweep:Sweep)=>void;inConsole?:boolean}={}){
+  const request=useItApi(),changed=useRef(onChange);useEffect(()=>{changed.current=onChange;});
   const [sweep,setSweep]=useState<Sweep|null>(null),[busy,setBusy]=useState(''),[error,setError]=useState(''),[confirm,setConfirm]=useState(false);
-  useEffect(()=>{let active=true;void api<Sweep>('stored-files').then(value=>{if(active)setSweep(value);}).catch(e=>{if(active)setError((e as Error).message);});return()=>{active=false;};},[]);
-  async function run(kind:'scan'|'delete'){setBusy(kind);setError('');try{const result=await api<Sweep>('stored-files/'+kind,{});setSweep(result);if(kind==='delete')toast.success(result.deleted+' unused '+(result.deleted===1?'file':'files')+' deleted.');}catch(e){setError((e as Error).message);}finally{setBusy('');setConfirm(false);}}
+  useEffect(()=>{let active=true;void request<Sweep>('stored-files').then(value=>{if(active){setSweep(value);changed.current?.(value);}}).catch(e=>{if(active)setError((e as Error).message);});return()=>{active=false;};},[request]);
+  async function run(kind:'scan'|'delete'){setBusy(kind);setError('');try{const result=await request<Sweep>('stored-files/'+kind,{});setSweep(result);changed.current?.(result);if(kind==='delete')toast.success(result.deleted+' unused '+(result.deleted===1?'file':'files')+' deleted.');}catch(e){setError((e as Error).message);}finally{setBusy('');setConfirm(false);}}
   const folders=sweep?Object.entries(sweep.byFolder).sort((a,b)=>b[1]-a[1]):[];
   return <section className="ops-card" aria-labelledby="stored-files-title"><div className="ops-pad">
     <h2 id="stored-files-title">Unused stored files</h2>
     <p>Files that no record points to, for example left over when an upload stopped part-way. A file is deleted only if a scan at least 24 hours earlier also found it unused, and it is still unused when you delete.</p>
     {error&&<p className="ops-message amber" role="alert">{error}</p>}
-    {sweep?.scannedAt?<p><b>{sweep.unused}</b> of {sweep.total} stored files unused · scanned {manilaTime(sweep.scannedAt)}{folders.length>0&&<> · {folders.map(([folder,count])=>folder+' '+count).join(', ')}</>}</p>:<p>Not scanned yet.</p>}
+    {inConsole?null:sweep?.scannedAt?<p><b>{sweep.unused}</b> of {sweep.total} stored files unused · scanned {manilaTime(sweep.scannedAt)}{folders.length>0&&<> · {folders.map(([folder,count])=>folder+' '+count).join(', ')}</>}</p>:<p>Not scanned yet.</p>}
     {sweep&&sweep.unused>0&&<p>{sweep.ready>0?<>{sweep.ready} can be deleted now.</>:sweep.readyAt?<>They can be deleted from {manilaTime(sweep.readyAt)}, if they are still unused then.</>:null}</p>}
     {sweep?.lastDelete&&<p className="ops-muted">Last deleted: {sweep.lastDelete.deleted} on {manilaTime(sweep.lastDelete.at)}.</p>}
     <div className="ops-actions"><button className="ops-btn secondary" disabled={!!busy} onClick={()=>run('scan')}><RefreshCw size={16} className={busy==='scan'?'ops-spin':''}/>{busy==='scan'?'Scanning…':'Scan stored files'}</button>{sweep&&sweep.ready>0&&<button className="ops-btn danger" disabled={!!busy} onClick={()=>setConfirm(true)}>Delete {sweep.ready} unused {sweep.ready===1?'file':'files'}…</button>}</div>

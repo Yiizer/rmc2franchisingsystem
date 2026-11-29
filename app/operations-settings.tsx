@@ -3,7 +3,8 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { BellRing, KeyRound, Mail, ShieldCheck, UserRound, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Staff } from '@/lib/operations/types';
-import { api, initials, PasswordInput } from './operations-common';
+import { initials, PasswordInput } from './operations-common';
+import { useItApi } from './it-console-api';
 import PhoneNotifications from './operations-phone-notifications';
 import { EmailTemplatesSettings, canUseEmailTemplates } from './operations-email-templates';
 import './operations-settings.css';
@@ -75,12 +76,13 @@ function Row({ label, help, htmlFor, children }: { label: string; help?: string;
   </div>;
 }
 
-/** Both forms use the same "account-settings" call, which needs the current password and signs every session out. */
+/** Both forms use the same "account-settings" call, which needs the current password and signs every session out.
+ * useItApi() is the plain api() in the staff app; in the IT console it signs out on a 401 (a wrong password answers 403). */
 function useAccountSave(onSignedOut: () => void) {
-  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), request = useItApi();
   async function save(body: { username: string; currentPassword: string; password?: string }, done: string) {
     setBusy(true); setError('');
-    try { await api('account-settings', body); toast.success(done); onSignedOut(); }
+    try { await request('account-settings', body); toast.success(done); onSignedOut(); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }

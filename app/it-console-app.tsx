@@ -8,6 +8,9 @@ import { AccountSettings } from './operations-settings';
 import type { AppEnvironment } from './operations-app';
 import ItConsoleShell, { SCREEN_LABELS, type ItCounts } from './it-console-shell';
 import { ItOverviewScreen } from './it-console-overview';
+import { ItActivityScreen, ItEmailsScreen, ItInboxScreen, ItIntegrationsScreen, ItSessionsScreen, ItSigninsScreen, ItStorageScreen } from './it-console-screens';
+import { ProblemReportsPage } from './operations-report-problem';
+import UsersAndRoles from './operations-accounts';
 import './it-console.css';
 
 // The IT Admin's app (spec 2026-11-29 "Screens"). It loads only from GET it/bootstrap: the franchising bootstrap and workspace
@@ -77,14 +80,25 @@ export default function ItConsoleApp({ onSignedOut, environment = 'local' }: { o
       : <p className="sr-only" role="status">Opening the IT console…</p>}</main>
   </div>;
 
-  const { user, mail } = boot.data;
-  const screen: ItScreen = limited ? 'settings' : target.screen;
+  const { user, users, mail } = boot.data;
+  const screen: ItScreen = limited ? 'settings' : target.screen, ref = limited ? undefined : target.ref;
+  // A search result or link can open the screen it is already on with another row: the key starts that screen afresh.
+  const key = screen + ':' + (ref || '');
   return <ItApiContext.Provider value={itApi}>
     <Toaster position="top-right" theme={theme} />
     <ItConsoleShell user={user} screen={screen} counts={counts} onGo={go} onSignOut={() => void signOut()} mail={mail} environment={environment} limited={limited}>
       {screen === 'overview' && <ItOverviewScreen onGo={go} />}
+      {screen === 'errors' && <ProblemReportsPage key={key} users={users} kind="error" focus={ref} onChanged={() => void loadCounts()} />}
+      {screen === 'reports' && <ProblemReportsPage key={key} users={users} kind="report" focus={ref} onChanged={() => void loadCounts()} />}
+      {screen === 'emails' && <ItEmailsScreen key={key} focus={ref} />}
+      {screen === 'inbox' && <ItInboxScreen />}
+      {screen === 'signins' && <ItSigninsScreen users={users} onGo={go} />}
+      {screen === 'sessions' && <ItSessionsScreen />}
+      {screen === 'storage' && <ItStorageScreen />}
+      {screen === 'activity' && <ItActivityScreen />}
+      {screen === 'accounts' && <div key={key} className="ops-app it-embed"><UsersAndRoles user={user} users={users} onRefresh={loadBoot} inConsole focus={ref} /></div>}
+      {screen === 'integrations' && <ItIntegrationsScreen mail={mail} />}
       {screen === 'settings' && <div className="ops-app it-embed"><AccountSettings user={user} onSignedOut={leave} /></div>}
-      {screen !== 'overview' && screen !== 'settings' && <div className="it-placeholder"><h1>{SCREEN_LABELS[screen]}</h1><p>This part of the console is not ready yet. System health shows the current state of every service.</p><button type="button" className="it-btn" onClick={() => go('overview')}>Open System health</button></div>}
     </ItConsoleShell>
   </ItApiContext.Provider>;
 }
