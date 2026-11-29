@@ -62,6 +62,22 @@ await log({ service: 'email', ok: true, ms: 800, ref: 'ob-sent', at: iso(-9) });
 assert.notEqual((await con.itOverview(admin, NOW)).services.find(s => s.service === 'email').state, 'bad');
 t.pass('a failed email is bad until a later send for the same inquiry succeeds');
 
+// 4b. Unclear delivery makes email at least warn (attention item stays)
+await t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)', 'ob-unclear', inq, 101, 'proposal', 'uncertain', JSON.stringify({ id: 'ob-unclear', createdAt: iso(-5), error: '' }));
+o = await con.itOverview(admin, NOW);
+assert.notEqual(o.services.find(s => s.service === 'email').state, 'ok'); assert.equal(o.services.find(s => s.service === 'email').state, 'warn');
+assert.ok(o.attention.some(a => a.screen === 'emails' && /deliver/.test(a.title)));
+t.pass('an unclear outbox row makes the email row warn and keeps its attention item');
+
+// 4c. Inbox Missed: app in use in the last 30 minutes, no ok inbox row in that time
+await log({ service: 'database', ok: true, ms: 2, at: iso(-10) });
+let ib0 = (await con.itOverview(admin, NOW)).services.find(s => s.service === 'inbox');
+assert.equal(ib0.state, 'bad'); assert.equal(ib0.now, 'Missed'); assert.equal(ib0.action, 'run-inbox');
+await log({ service: 'inbox', ok: true, ms: 30, at: iso(-5) });
+ib0 = (await con.itOverview(admin, NOW)).services.find(s => s.service === 'inbox');
+assert.equal(ib0.state, 'ok');
+t.pass('inbox is Missed (bad) when the app was in use for 30 minutes without an ok check, and ok after one');
+
 // 5. Errors per hour, kinds, spike label
 const mk = (id, message, status = 'new') => t.db.run('INSERT INTO problem_reports(id,at,user_id,status,data) VALUES (?,?,?,?,?)', id, iso(-200), 'cryssa', status,
   JSON.stringify({ kind: 'error', source: 'error', description: message, page: 'Dashboard', role: 'Employee', version: 'local', browser: 'x', count: 1, lastAt: iso(-200), userIds: ['cryssa'] }));
@@ -100,10 +116,10 @@ for (const view of [o, await con.itEmails(admin, NOW), await con.itInbox(admin, 
   assert.ok(!text.includes('Secret Client Corp') && !text.includes('Dear Agent'));
 }
 const emails = await con.itEmails(admin, NOW);
-assert.deepEqual(emails.rows.map(r => r.id).sort(), ['ob-sent', 'ob-wait']);
+assert.deepEqual(emails.rows.map(r => r.id).sort(), ['ob-sent', 'ob-unclear', 'ob-wait']);
 assert.equal(emails.rows.find(r => r.id === 'ob-wait').status, 'failed'); assert.equal(emails.rows.find(r => r.id === 'ob-wait').reference, inq);
 assert.equal(emails.rows.find(r => r.id === 'ob-sent').status, 'sent');
-assert.equal(emails.counts.sent, 1); assert.equal(emails.counts.failed, 1);
+assert.equal(emails.counts.sent, 1); assert.equal(emails.counts.failed, 1); assert.equal(emails.counts.unclear, 1);
 t.pass('no response holds an @, a client name, or email text; emails list status and inquiry reference only');
 
 // 9. Signins, sessions, activity, inbox, search
@@ -134,6 +150,7 @@ const notice = (id, title, recipientIds) => t.db.run('INSERT INTO notifications(
 await notice('n1', 'App error', ['admin']); await notice('n2', 'Proposal approved', ['admin', 'emerson']); await notice('n3', 'Server error', ['emerson']);
 const boot = await con.itBootstrap(admin);
 assert.deepEqual(boot.notices.map(n => n.id), ['n1']);
+assert.ok(!/pass(?!wordChange)|hash|salt|token|secret/i.test(JSON.stringify(Object.keys(boot.user).concat(...boot.users.map(u => Object.keys(u))).filter(k => k !== 'mustChangePassword'))), 'no credential fields');
 assert.equal(boot.user.id, 'admin'); assert.ok(Array.isArray(boot.users) && boot.mail && boot.mail.mode);
 t.pass('bootstrap lists only alert-title notices for the Admin');
 

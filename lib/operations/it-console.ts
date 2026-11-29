@@ -76,19 +76,25 @@ async function serviceRows(rows: HealthRow[], now: number): Promise<ItServiceRow
       for (const r of mine) { const i = cellIndex(r.at, now); if (i >= 0 && r.ok) worked[i]++; }
       cells = cells.map((cell, i) => samples[i] >= 2 && !worked[i] ? 'bad' : cell);
       row = { ...row, cells };
+      // Missed: the app was in use in the last 30 minutes (any database sample) and no inbox check worked in that time.
+      const recent = now - 1800000;
+      if (by('database').some(r => Date.parse(r.at) >= recent && Date.parse(r.at) <= now) && !mine.some(r => r.ok && Date.parse(r.at) >= recent))
+        row = { ...row, state: 'bad', now: 'Missed', detail: 'The app was in use and no inbox check worked in the last 30 minutes' };
       if (row.state !== 'ok') row.action = 'run-inbox';
     }
     if (service === 'email') {
-      const boxes = await outboxRows(since24, true), nowIso = new Date(now).toISOString();
+      const boxes = await outboxRows(new Date(now - 7 * DAY).toISOString(), true), nowIso = new Date(now).toISOString();
       const sentAt = new Map<string, number>(), lastRow = new Map<string, number>();
       for (const r of mine) if (r.ref) lastRow.set(r.ref, Date.parse(r.at));
       const when = (box: OutboxRow) => lastRow.get(box.id) ?? Date.parse(box.createdAt || nowIso);
       for (const box of boxes) if (box.status === 'sent') sentAt.set(box.inquiry, Math.max(sentAt.get(box.inquiry) ?? 0, when(box)));
       const waiting = boxes.filter(box => box.status === 'waiting' && now - Date.parse(box.waitingSince || nowIso) > WAIT_LIMIT);
       const failed = boxes.filter(box => box.status === 'failed' && when(box) >= dayAgo && (sentAt.get(box.inquiry) ?? 0) <= when(box));
+      const unclear = boxes.filter(box => box.status === 'unclear');
       for (const box of waiting) { const i = cellIndex(box.waitingSince, now); if (i >= 0) cells[i] = raise(cells[i], 'warn'); }
       if (failed.length) row = { service, cells, state: 'bad', now: 'Email is failing', detail: `${failed.length} email${failed.length === 1 ? '' : 's'} failed in the last 24 hours and ${failed.length === 1 ? 'was' : 'were'} not sent again`, action: 'view-emails' };
       else if (waiting.length) row = { service, cells, state: 'warn', now: 'Email is slow', detail: `${waiting.length} waiting over 15 minutes, the oldest ${ago(Math.min(...waiting.map(box => Date.parse(box.waitingSince))), now)}`, action: 'view-emails' };
+      else if (unclear.length) row = { service, cells, state: 'warn', now: 'Delivery unclear', detail: `${unclear.length} email${unclear.length === 1 ? '' : 's'} may not have been delivered; the Head confirms after checking the Sent folder`, action: 'view-emails' };
       else row = { service, cells, ...(mine.length || boxes.length ? { state: 'ok' as const, now: 'Working', detail: `${mine.filter(r => r.ok).length} sent in the last 24 hours` } : generic(service, mine, now)) };
     }
     out.push(row);
@@ -111,7 +117,7 @@ async function kindRows(rows: HealthRow[]) {
   return [...counts].map(([id, count]) => ({ id, count, message: info.get(id)?.message || 'Error no longer on file', status: info.get(id)?.status })).sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
 }
 
-/** Only when the biggest hour is at least 3 and at least 3x the usual (median of the other hours with errors). */
+/** A spike needs the largest hour to be at least 3 AND at least 3x the usual, where usual = the median (lower middle) of the OTHER hours that had errors (0 if none). */
 async function findSpike(perHour: number[], rows: HealthRow[], now: number) {
   const peak = Math.max(...perHour);
   if (peak < 3) return undefined;
@@ -274,5 +280,7 @@ export async function itBootstrap(user: Staff): Promise<ItBootstrap> {
   const allowed = new Set<string>(ALERT_TITLES);
   const notices = (await db.all<{ data: string }>('SELECT data FROM notifications')).map(row => JSON.parse(row.data) as Notice)
     .filter(notice => allowed.has(notice.title) && notice.recipientIds.includes(user.id)).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100);
-  return { user, users: await allUsers(), notices, mail: mailStatus() };
+  // Password hashes live in their own column, never in the staff JSON; strip any credential-like field anyway.
+  const clean = (person: Staff): Staff => Object.fromEntries(Object.entries(person).filter(([key]) => !/pass|hash|salt|token|secret/i.test(key) || key === 'mustChangePassword')) as Staff;
+  return { user: clean(user), users: (await allUsers()).map(clean), notices, mail: mailStatus() };
 }
