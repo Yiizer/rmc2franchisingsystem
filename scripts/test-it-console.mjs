@@ -145,6 +145,22 @@ assert.deepEqual((await con.itSearch(admin, 'x')).results, []);
 assert.ok((await con.itSearch(admin, '%')).results.length <= 10);
 t.pass('sign-ins, sessions (no tokens), activity, inbox and search answer');
 
+// 9b. Review round 1: free text, malformed rows, unknown statuses, totals vs rows shown
+const nasty = `Cannot read 'Acme Corp' of "Juan Dela Cruz" 09171234567 mail juan@acme.test\nstack line two`;
+await mk('err-nasty', nasty);
+await t.db.run('INSERT INTO problem_reports(id,at,user_id,status,data) VALUES (?,?,?,?,?)', 'err-broken', iso(-1), 'cryssa', 'new', '{not json');
+await log({ service: 'error', ok: false, ref: 'err-nasty', at: iso(-3) });
+await t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)', 'ob-odd', inq, 150, 'proposal', 'cancelled', JSON.stringify({ createdAt: iso(-2) }));
+const texts = JSON.stringify([await con.itOverview(admin, NOW), await con.itSearch(admin, 'err-n'), await con.itSearch(admin, 'err-broken')]);
+for (const bad of ['Acme Corp', 'Juan Dela Cruz', '09171234567', 'juan@', 'acme.test', 'stack line two']) assert.ok(!texts.includes(bad), bad);
+assert.ok((await con.itOverview(admin, NOW)).errors.kinds.some(k => k.message === 'Cannot read \'…\' of "…" # mail [email]'), 'quotes, digits and address replaced; first line only');
+assert.ok(!(await con.itEmails(admin, NOW)).rows.some(r => r.id === 'ob-odd'), 'unknown status skipped');
+for (let i = 0; i < 230; i++) await t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)', 'bulk-' + i, inq, 1000 + i, 'proposal', 'sent', JSON.stringify({ createdAt: iso(-100 - i) }));
+const big = await con.itEmails(admin, NOW);
+assert.equal(big.rows.length, 200);
+assert.equal(Object.values(big.counts).reduce((a, b) => a + b, 0), 200, 'counts sum to the rows shown');
+t.pass('free text is hardened, malformed reports do not break views, unknown outbox statuses are skipped, email totals match the 200 rows shown');
+
 // 10. Bootstrap: only alert titles reach the Admin
 const notice = (id, title, recipientIds) => t.db.run('INSERT INTO notifications(id,data) VALUES (?,?)', id, JSON.stringify({ id, inquiryId: '', title, message: 'm', at: iso(-1), recipientIds, readBy: [] }));
 await notice('n1', 'App error', ['admin']); await notice('n2', 'Proposal approved', ['admin', 'emerson']); await notice('n3', 'Server error', ['emerson']);

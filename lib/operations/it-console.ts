@@ -16,7 +16,12 @@ const LABELS: Record<ItServiceName, string> = { inbox: 'Inbox check', database: 
 const SCREENS: Record<ItServiceName, ItScreen> = { inbox: 'inbox', database: 'storage', storage: 'storage', pdf: 'integrations', email: 'emails', push: 'integrations' };
 
 function guard(user: Staff) { if (!canSeeItConsole(user)) throw new AppError('Only the IT Admin can use the IT console.', 403); }
-const redact = (text: string, max = 200) => String(text || '').replace(/\S+@\S+/g, '[email]').slice(0, max);
+const maskEmail = (text: string, max = 300) => String(text || '').replace(/\S+@\S+/g, '[email]').slice(0, max);
+/** Free text from browsers and servers (error messages, page names): first line only, quoted parts and long digit runs removed
+ * (they can hold names, phone numbers or form values), email addresses masked, 160 characters at most. */
+const redact = (text: unknown, max = 160) => maskEmail(String(text ?? '').split(/\r?\n/)[0]
+  .replace(/"[^"]*"/g, '"…"').replace(/'[^']*'/g, "'…'").replace(/`[^`]*`/g, '`…`').replace(/\d{6,}/g, '#'), 10000).slice(0, Math.min(max, 160));
+const parseData = (text: string): Record<string, unknown> => { try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {}; } catch { return {}; } };
 const hourStart = (now: number) => Math.floor(now / HOUR) * HOUR;
 const windowStart = (now: number) => hourStart(now) - 23 * HOUR;
 const cellIndex = (at: string, now: number) => { const i = Math.floor((Date.parse(at) - windowStart(now)) / HOUR); return i >= 0 && i < 24 ? i : -1; };
@@ -37,17 +42,19 @@ const raise = (cell: ItCell, to: ItCell): ItCell => cell === 'bad' || (cell === 
 type Names = Map<string, Staff>;
 const nameOf = (names: Names, id: string) => names.get(id)?.name || id;
 
+const OUTBOX_STATUS: Record<string, ItEmailStatus | undefined> = { sent: 'sent', ready: 'waiting', sending: 'waiting', failed: 'failed', uncertain: 'unclear' };
 type OutboxRow = { id: string; inquiry: string; kind: string; status: ItEmailStatus; createdAt: string; waitingSince: string };
 async function outboxRows(since: string, includeWaiting: boolean): Promise<OutboxRow[]> {
   const created = jsonText(db, 'data', 'createdAt');
   const rows = await db.all<{ id: string; inquiry_id: string; kind: string; status: string; data: string }>(
     `SELECT id,inquiry_id,kind,status,data FROM outbox WHERE ${includeWaiting ? "status IN ('ready','sending') OR " : ''}COALESCE(${created},'')>=? ORDER BY COALESCE(${created},'') DESC LIMIT 1000`, since);
-  return rows.map(row => {
+  return rows.flatMap(row => {
     let data: { createdAt?: string; sendingAt?: string } = {};
     try { data = JSON.parse(row.data) || {}; } catch { /* a malformed row still lists */ }
-    const status: ItEmailStatus = row.status === 'sent' ? 'sent' : row.status === 'uncertain' ? 'unclear' : row.status === 'ready' || row.status === 'sending' ? 'waiting' : 'failed';
+    const status = OUTBOX_STATUS[row.status];
+    if (!status) return []; // a status this console does not know is skipped, not called a failure
     const createdAt = data.createdAt || '';
-    return { id: row.id, inquiry: row.inquiry_id, kind: row.kind, status, createdAt, waitingSince: data.sendingAt || createdAt };
+    return [{ id: row.id, inquiry: row.inquiry_id, kind: row.kind, status, createdAt, waitingSince: data.sendingAt || createdAt }];
   });
 }
 
@@ -110,8 +117,7 @@ async function kindRows(rows: HealthRow[]) {
   for (let i = 0; i < ids.length; i += 50) {
     const part = ids.slice(i, i + 50);
     for (const row of await db.all<{ id: string; status: string; data: string }>(`SELECT id,status,data FROM problem_reports WHERE id IN (${part.map(() => '?').join(',')})`, ...part)) {
-      let description = ''; try { description = JSON.parse(row.data).description; } catch { /* keep empty */ }
-      info.set(row.id, { message: redact(description), status: row.status as ProblemReportStatus });
+      info.set(row.id, { message: redact(parseData(row.data).description), status: row.status as ProblemReportStatus });
     }
   }
   return [...counts].map(([id, count]) => ({ id, count, message: info.get(id)?.message || 'Error no longer on file', status: info.get(id)?.status })).sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
@@ -158,7 +164,7 @@ export async function itOverview(user: Staff, now = Date.now()): Promise<ItOverv
   const spike = await findSpike(perHour, rows, now);
 
   const latest = (await db.all<{ id: string; status: string; data: string }>("SELECT id,status,data FROM problem_reports WHERE id>='err-' AND id<'err.' ORDER BY at DESC LIMIT 50"))
-    .map((row): ItLatestError => { const d = JSON.parse(row.data) || {}; return { id: row.id, message: redact(d.description), page: redact(d.page, 80), count: Number(d.count || 1), lastAt: d.lastAt || '', status: row.status as ProblemReportStatus }; })
+    .map((row): ItLatestError => { const d = parseData(row.data); return { id: row.id, message: redact(d.description), page: redact(d.page, 80), count: Number(d.count || 1), lastAt: String(d.lastAt || ''), status: row.status as ProblemReportStatus }; })
     .sort((a, b) => b.lastAt.localeCompare(a.lastAt)).slice(0, 5);
 
   const today = rows.filter(row => Date.parse(row.at) >= dayStart);
@@ -190,7 +196,7 @@ export async function itOverview(user: Staff, now = Date.now()): Promise<ItOverv
       emailsSent: count('email', row => row.ok), emailsFailed: count('email', row => !row.ok),
       pdfsMade: count('pdf', row => row.ok), pdfsFailed: count('pdf', row => !row.ok),
     },
-    activity: events.map(event => ({ at: event.at, actor: nameOf(names, event.actor_id), action: redact(event.action, 300) })),
+    activity: events.map(event => ({ at: event.at, actor: nameOf(names, event.actor_id), action: maskEmail(event.action) })),
   };
 }
 
@@ -201,12 +207,13 @@ export async function itEmails(user: Staff, now = Date.now()): Promise<ItEmails>
   const byRef = new Map<string, HealthRow[]>();
   for (const row of rows) if (row.ref) byRef.set(row.ref, [...(byRef.get(row.ref) || []), row]);
   const counts: ItEmails['counts'] = { sent: 0, waiting: 0, failed: 0, unclear: 0 };
-  const list = boxes.map(box => {
+  // Slice first, then count: the totals are the sum of the rows shown.
+  const list = boxes.slice(0, 200).map(box => {
     const tries = byRef.get(box.id) || [], last = tries[tries.length - 1];
     counts[box.status]++;
     return { id: box.id, kind: box.kind, reference: box.inquiry, status: box.status, attempts: tries.length, code: last && !last.ok ? last.code : null, createdAt: box.createdAt, updatedAt: last?.at || box.waitingSince || box.createdAt };
   });
-  return { rows: list.slice(0, 200), counts };
+  return { rows: list, counts };
 }
 
 export async function itInbox(user: Staff, now = Date.now()): Promise<ItInbox> {
@@ -256,7 +263,7 @@ export async function itActivity(user: Staff, _now = Date.now()): Promise<ItActi
   guard(user);
   const names = await staffMap();
   const rows = await db.all<{ at: string; actor_id: string; action: string }>('SELECT at,actor_id,action FROM security_events ORDER BY at DESC LIMIT 200');
-  return { rows: rows.map(row => ({ at: row.at, actorId: row.actor_id, actor: nameOf(names, row.actor_id), action: redact(row.action, 300) })) };
+  return { rows: rows.map(row => ({ at: row.at, actorId: row.actor_id, actor: nameOf(names, row.actor_id), action: maskEmail(row.action) })) };
 }
 
 /** Error ids, staff names and usernames, outbox ids and inquiry reference numbers. At most 10, nothing else. */
@@ -267,7 +274,7 @@ export async function itSearch(user: Staff, q: string): Promise<ItSearch> {
   const like = '%' + text.replace(/[\\%_]/g, '\\$&') + '%';
   const results: ItSearch['results'] = [];
   for (const row of await db.all<{ id: string; data: string }>("SELECT id,data FROM problem_reports WHERE id>='err-' AND id<'err.' AND LOWER(id) LIKE ? ESCAPE '\\' ORDER BY at DESC LIMIT 5", like))
-    results.push({ screen: 'errors', ref: row.id, label: redact(JSON.parse(row.data)?.description || row.id, 80) });
+    results.push({ screen: 'errors', ref: row.id, label: redact(parseData(row.data).description || row.id, 80) });
   for (const person of await allUsers()) if ([person.name, person.username || '', person.id].some(value => value.toLowerCase().includes(text))) results.push({ screen: 'accounts', ref: person.id, label: person.name });
   for (const row of await db.all<{ id: string; inquiry_id: string }>("SELECT id,inquiry_id FROM outbox WHERE LOWER(id) LIKE ? ESCAPE '\\' OR LOWER(inquiry_id) LIKE ? ESCAPE '\\' ORDER BY id LIMIT 5", like, like))
     results.push({ screen: 'emails', ref: row.id, label: `Email for ${row.inquiry_id}` });
