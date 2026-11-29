@@ -147,3 +147,27 @@ export type ProblemReport = { id: string; at: string; userId: string; status: Pr
 /** An app crash logged automatically (pilot plan item 6). Same table and list as reports; repeats of one crash add to `count`. */
 export type CrashSource = 'error' | 'unhandledrejection' | 'render' | 'server';
 export type CrashReport = ProblemReport & { kind: 'error'; source: CrashSource; stack?: string; count: number; lastAt: string; userIds: string[]; reopened?: boolean };
+
+// ---- IT console (GET it/<view>, IT Admin only). No view carries an email address, an email subject or body, a client name or form content. ----
+export type ItCell = 'ok' | 'warn' | 'bad' | 'none';
+export type ItScreen = 'overview' | 'errors' | 'reports' | 'emails' | 'inbox' | 'signins' | 'sessions' | 'storage' | 'activity' | 'accounts' | 'integrations' | 'settings';
+export type ItServiceName = 'inbox' | 'database' | 'storage' | 'pdf' | 'email' | 'push';
+export type ItServiceRow = { service: ItServiceName; state: 'ok' | 'warn' | 'bad' | 'unknown'; now: string; detail: string; cells: ItCell[]; action?: 'run-inbox' | 'view-emails' };
+export type ItLatestError = { id: string; message: string; page: string; count: number; lastAt: string; status: ProblemReportStatus };
+export type ItAttention = { tone: 'bad' | 'warn'; title: string; detail: string; screen: ItScreen; ref?: string; action: string };
+/** errors.perHour: 24 counts, oldest first, same hours as the cells. spike.hour is the index into perHour. */
+export type ItOverview = {
+  checkedAt: string; verdict: { problems: number; first?: string }; services: ItServiceRow[];
+  errors: { total: number; perHour: number[]; kinds: { id: string; message: string; count: number }[]; spike?: { hour: number; label: string } };
+  latestErrors: ItLatestError[]; attention: ItAttention[];
+  today: { signedIn: number; activeAccounts: number; wrongPasswords: number; locked: number; emailsSent: number; emailsFailed: number; pdfsMade: number; pdfsFailed: number };
+  activity: { at: string; actor: string; action: string }[];
+};
+export type ItEmailStatus = 'sent' | 'waiting' | 'failed' | 'unclear';
+export type ItEmails = { rows: { id: string; kind: string; reference: string; status: ItEmailStatus; attempts: number; code: string | null; createdAt: string; updatedAt: string }[]; counts: Record<ItEmailStatus, number> };
+export type ItInbox = { lastOk?: string; lastFailure?: { at: string; code: string }; perHour: { ok: number; failed: number }[]; addedPerDay: { day: string; added: number; imported: number }[] };
+export type ItSignins = { perHour: { ok: number; failed: number }[]; locked: { id: string; name: string; until: string }[]; failures: { id: string; name: string; count: number; lastAt: string }[] };
+export type ItSessions = { rows: { id: string; name: string; role: StaffRole; sessions: number; lastSignIn?: string; expires: string }[] };
+export type ItActivity = { rows: { at: string; actorId: string; actor: string; action: string }[] };
+export type ItSearch = { results: { screen: ItScreen; ref: string; label: string }[] };
+export type ItBootstrap = { user: Staff; users: Staff[]; notices: Notice[]; mail: MailStatus };

@@ -1,0 +1,146 @@
+// IT console task 4: the it/* data views. Local only: isolated SQLite under test-results/, no network, no mailbox.
+import assert from 'node:assert/strict';
+import { setup } from './feedback-harness.mjs';
+
+const t = await setup('it-console');
+const [con, health] = await Promise.all(['it-console', 'health-log'].map(t.load));
+const admin = t.user('admin'), cryssa = t.user('cryssa'), head = t.user('emerson');
+const NOW = Date.parse('2026-11-29T03:20:00Z'); // 11:20 in Manila
+const iso = (offsetMin) => new Date(NOW + offsetMin * 60000).toISOString();
+const at = (z) => new Date(z).toISOString();
+const log = (e) => health.logHealth(e);
+const none24 = Array(24).fill('none');
+
+// 1. Fresh database
+let o = await con.itOverview(admin, NOW);
+assert.deepEqual(o.services.map(s => s.service), ['inbox', 'database', 'storage', 'pdf', 'email', 'push']);
+for (const s of o.services) assert.deepEqual(s.cells, none24, s.service);
+assert.equal(o.verdict.problems, 0); assert.equal(o.errors.total, 0); assert.deepEqual(o.attention, []);
+assert.equal(o.errors.perHour.length, 24); assert.equal(o.errors.spike, undefined);
+t.pass('fresh database: 24 empty cells per service, no problems, no errors, no attention');
+
+// 2. stripCells
+const H = Math.floor(NOW / 3600000) * 3600000;
+const cells = con.stripCells([
+  { at: new Date(H - 23 * 3600000 + 60000).toISOString(), ok: true },
+  { at: new Date(H - 10 * 3600000 + 60000).toISOString(), ok: false },
+  { at: new Date(H + 60000).toISOString(), ok: true }, { at: new Date(H + 120000).toISOString(), ok: false },
+  { at: new Date(H - 24 * 3600000 - 1000).toISOString(), ok: false }, // before the window
+], NOW);
+assert.equal(cells.length, 24);
+assert.deepEqual([cells[0], cells[13], cells[23]], ['ok', 'bad', 'warn']);
+assert.equal(cells.filter(c => c === 'none').length, 21);
+t.pass('stripCells: ok / bad / warn in their hours, none elsewhere');
+
+// 3. Inbox: app in use (2 database samples) and no ok inbox row in that hour
+await log({ service: 'database', ok: true, ms: 3, at: iso(-190) }); await log({ service: 'database', ok: true, ms: 3, at: iso(-185) });
+o = await con.itOverview(admin, NOW);
+const inbox = o.services.find(s => s.service === 'inbox');
+assert.equal(inbox.cells[Math.floor((Date.parse(iso(-190)) - (H - 23 * 3600000)) / 3600000)], 'bad');
+assert.ok(o.verdict.problems >= 1 || inbox.state !== 'ok');
+await log({ service: 'inbox', ok: true, ms: 40, at: iso(-186) });
+o = await con.itOverview(admin, NOW);
+assert.notEqual(o.services.find(s => s.service === 'inbox').cells[Math.floor((Date.parse(iso(-190)) - (H - 23 * 3600000)) / 3600000)], 'bad');
+t.pass('inbox cell is bad with 2 database samples and no ok inbox row, and clears once one ok row exists');
+
+// 4. Email waiting 25 minutes
+const inquiries = await t.database.inquiries();
+const inq = inquiries[0].id;
+await t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)', 'ob-wait', inq, 99, 'proposal', 'ready',
+  JSON.stringify({ id: 'ob-wait', createdAt: iso(-25), email: { to: 'agent@client.test', subject: 'Proposal — Secret Client Corp', body: 'Dear Agent' }, filename: 'x.pdf', error: '' }));
+o = await con.itOverview(admin, NOW);
+const email = o.services.find(s => s.service === 'email');
+assert.equal(email.state, 'warn'); assert.equal(email.action, 'view-emails');
+assert.ok(o.attention.some(a => a.screen === 'emails'));
+assert.ok(o.verdict.problems >= 1 && o.verdict.first);
+t.pass('an outbox row waiting 25 minutes: email warn and an attention item for the Emails screen');
+// failed in the last 24h with no later success: bad; a later sent mail for the same inquiry clears it
+await t.db.run('UPDATE outbox SET status=?,data=? WHERE id=?', 'failed', JSON.stringify({ id: 'ob-wait', createdAt: iso(-60), email: { to: 'a@b.test', subject: 's', body: 'b' }, error: 'Mailbox full' }), 'ob-wait');
+assert.equal((await con.itOverview(admin, NOW)).services.find(s => s.service === 'email').state, 'bad');
+await t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)', 'ob-sent', inq, 100, 'proposal', 'sent', JSON.stringify({ id: 'ob-sent', createdAt: iso(-10), email: { to: 'a@b.test', subject: 's', body: 'b' }, error: '' }));
+await log({ service: 'email', ok: true, ms: 800, ref: 'ob-sent', at: iso(-9) });
+assert.notEqual((await con.itOverview(admin, NOW)).services.find(s => s.service === 'email').state, 'bad');
+t.pass('a failed email is bad until a later send for the same inquiry succeeds');
+
+// 5. Errors per hour, kinds, spike label
+const mk = (id, message, status = 'new') => t.db.run('INSERT INTO problem_reports(id,at,user_id,status,data) VALUES (?,?,?,?,?)', id, iso(-200), 'cryssa', status,
+  JSON.stringify({ kind: 'error', source: 'error', description: message, page: 'Dashboard', role: 'Employee', version: 'local', browser: 'x', count: 1, lastAt: iso(-200), userIds: ['cryssa'] }));
+await mk('err-aaa', 'TypeError: a is undefined'); await mk('err-bbb', 'RangeError: b'); await mk('err-ccc', 'Error: c', 'fixed');
+const tmpl = (await t.database.catalog()).find(x => x.active) || (await t.database.catalog())[0];
+for (let i = 0; i < 4; i++) await log({ service: 'error', ok: false, ref: 'err-aaa', at: at('2026-11-29T02:0' + (i + 1) + ':00Z') }); // 10:0x Manila
+for (let i = 0; i < 2; i++) await log({ service: 'error', ok: false, ref: 'err-bbb', at: at('2026-11-28T08:0' + i + ':00Z') }); // 16:00 yesterday Manila
+await log({ service: 'error', ok: false, ref: 'err-ccc', at: at('2026-11-29T01:10:00Z') }); // 09:10 Manila
+await log({ service: 'config', ok: true, ref: tmpl.id, at: at('2026-11-29T02:38:00Z') }); // 10:38 Manila
+o = await con.itOverview(admin, NOW);
+assert.equal(o.errors.total, 7); assert.equal(o.errors.perHour.reduce((a, b) => a + b, 0), 7);
+assert.deepEqual(o.errors.kinds.map(k => k.count), [4, 2, 1]);
+assert.equal(o.errors.kinds[0].id, 'err-aaa'); assert.equal(o.errors.kinds[0].message, 'TypeError: a is undefined');
+assert.ok(o.errors.spike, 'spike'); assert.ok(o.errors.spike.label.includes(tmpl.name), o.errors.spike.label); assert.match(o.errors.spike.label, /10:38/);
+assert.equal(o.latestErrors.length, 3); assert.ok(o.attention.length >= 1 && o.attention.length <= 5);
+t.pass('errors: per-hour sums to 7, kinds 4/2/1, the spike names the template published at 10:38');
+
+// 7. Today counters (Manila day starts 16:00Z the day before)
+await log({ service: 'signin', ok: true, ref: 'cryssa', at: iso(-30) }); await log({ service: 'signin', ok: true, ref: 'cryssa', at: iso(-20) });
+await log({ service: 'signin', ok: false, ref: 'cryssa', code: 'wrong-password', at: iso(-15) });
+await log({ service: 'signin', ok: false, ref: null, code: 'locked', at: iso(-14) });
+await log({ service: 'signin', ok: true, ref: 'emerson', at: '2026-11-28T15:00:00Z' }); // before Manila midnight
+await log({ service: 'pdf', ok: true, at: iso(-12) }); await log({ service: 'pdf', ok: false, code: 'http-500', at: iso(-11) });
+o = await con.itOverview(admin, NOW);
+assert.equal(o.today.signedIn, 1); assert.equal(o.today.wrongPasswords, 1); assert.equal(o.today.locked, 1);
+assert.equal(o.today.pdfsMade, 1); assert.equal(o.today.pdfsFailed, 1); assert.equal(o.today.emailsSent, 1);
+t.pass('today counters start at midnight Manila');
+
+// 8. Privacy
+const names = inquiries.map(i => i.fields.company).filter(Boolean);
+assert.ok(names.length);
+for (const view of [o, await con.itEmails(admin, NOW), await con.itInbox(admin, NOW), await con.itSignins(admin, NOW), await con.itSessions(admin, NOW), await con.itActivity(admin, NOW)]) {
+  const text = JSON.stringify(view);
+  assert.ok(!text.includes('@'), 'no @');
+  for (const n of names) assert.ok(!text.includes(n), n);
+  assert.ok(!text.includes('Secret Client Corp') && !text.includes('Dear Agent'));
+}
+const emails = await con.itEmails(admin, NOW);
+assert.deepEqual(emails.rows.map(r => r.id).sort(), ['ob-sent', 'ob-wait']);
+assert.equal(emails.rows.find(r => r.id === 'ob-wait').status, 'failed'); assert.equal(emails.rows.find(r => r.id === 'ob-wait').reference, inq);
+assert.equal(emails.rows.find(r => r.id === 'ob-sent').status, 'sent');
+assert.equal(emails.counts.sent, 1); assert.equal(emails.counts.failed, 1);
+t.pass('no response holds an @, a client name, or email text; emails list status and inquiry reference only');
+
+// 9. Signins, sessions, activity, inbox, search
+const si = await con.itSignins(admin, NOW);
+assert.equal(si.perHour.length, 24);
+assert.ok(si.failures.some(f => f.id === 'cryssa' && f.count === 1 && f.name === cryssa.name));
+assert.ok(si.failures.some(f => f.id === '' && f.name === 'Unknown account'));
+await t.db.run('INSERT INTO auth_attempts(key,failures,window_start,blocked_until) VALUES (?,?,?,?)', 'login-user:cryssa', 9, NOW - 1000, NOW + 600000);
+assert.deepEqual((await con.itSignins(admin, NOW)).locked.map(l => l.id), ['cryssa']);
+await t.session(cryssa);
+const ss = await con.itSessions(admin, Date.now());
+assert.ok(ss.rows.some(r => r.id === 'cryssa' && r.sessions >= 1 && r.role === 'Employee'));
+assert.ok(!JSON.stringify(ss).includes('tok-'));
+await t.db.run('INSERT INTO security_events(id,at,actor_id,action) VALUES (?,?,?,?)', 'se1', iso(-5), 'admin', 'Unlocked sign-in for cryssa');
+const act = await con.itActivity(admin, NOW);
+assert.equal(act.rows[0].action, 'Unlocked sign-in for cryssa'); assert.equal(act.rows[0].actorId, 'admin');
+const ib = await con.itInbox(admin, NOW);
+assert.equal(ib.perHour.length, 24); assert.ok(ib.lastOk); assert.equal(ib.addedPerDay.length, 7);
+const found = await con.itSearch(admin, 'err-aa'); assert.deepEqual(found.results.map(r => [r.screen, r.ref]), [['errors', 'err-aaa']]);
+assert.ok((await con.itSearch(admin, cryssa.name.split(' ')[0])).results.some(r => r.screen === 'accounts' && r.ref === 'cryssa'));
+assert.ok((await con.itSearch(admin, 'ob-wa')).results.some(r => r.screen === 'emails' && r.ref === 'ob-wait'));
+assert.deepEqual((await con.itSearch(admin, 'x')).results, []);
+assert.ok((await con.itSearch(admin, '%')).results.length <= 10);
+t.pass('sign-ins, sessions (no tokens), activity, inbox and search answer');
+
+// 10. Bootstrap: only alert titles reach the Admin
+const notice = (id, title, recipientIds) => t.db.run('INSERT INTO notifications(id,data) VALUES (?,?)', id, JSON.stringify({ id, inquiryId: '', title, message: 'm', at: iso(-1), recipientIds, readBy: [] }));
+await notice('n1', 'App error', ['admin']); await notice('n2', 'Proposal approved', ['admin', 'emerson']); await notice('n3', 'Server error', ['emerson']);
+const boot = await con.itBootstrap(admin);
+assert.deepEqual(boot.notices.map(n => n.id), ['n1']);
+assert.equal(boot.user.id, 'admin'); assert.ok(Array.isArray(boot.users) && boot.mail && boot.mail.mode);
+t.pass('bootstrap lists only alert-title notices for the Admin');
+
+// 11. Authorization
+for (const who of [cryssa, head]) {
+  for (const [name, args] of [['itOverview', []], ['itEmails', []], ['itInbox', []], ['itSignins', []], ['itSessions', []], ['itActivity', []], ['itSearch', ['err']], ['itBootstrap', []]])
+    assert.equal(await t.status(name === 'itSearch' ? con[name](who, 'err') : con[name](who, ...args)), 403, name + ' ' + who.id);
+}
+t.pass('every it view answers 403 to anyone but the Admin');
+console.log(t.checks.length + ' checks passed');
