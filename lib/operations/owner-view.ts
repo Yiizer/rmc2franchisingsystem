@@ -109,7 +109,7 @@ const manilaDay=(value:string)=>new Intl.DateTimeFormat('en-US',{month:'short',d
  * their own client; another owner's client must never reach them). Returns the number of notices created.
  */
 export async function staffProtectionReminders(now=Date.now()):Promise<number>{
-  const records=await inquiries(),people=await allUsers(),active=new Map(people.filter(p=>p.active&&!isOwnerScoped(p)).map(p=>[p.id,p]));
+  const records=await inquiries(),people=await allUsers(),active=new Map(people.filter(p=>p.active&&!isOwnerScoped(p)&&p.role!=='Admin').map(p=>[p.id,p]));
   const leads=[...active.values()].filter(p=>p.role==='Head'||p.role==='Supervisor').map(p=>p.id);
   let created=0;
   for(const record of records){

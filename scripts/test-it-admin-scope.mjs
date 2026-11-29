@@ -76,4 +76,17 @@ const back = (await t.database.allUsers()).find(u => u.id === 'admin');
 assert.equal(back.role, 'Admin');
 assert.throws(() => guard.assertItAdminRoute(back, 'GET', ['bootstrap']), e => e.status === 403);
 t.pass('A role change Admin -> Head in the database is checked against the Head rules at once, and back');
+// 5. The Admin is never a recipient of a workflow notice; only IT alerts reach it
+{
+  const alerts = await t.load('app-alerts');
+  const service2 = service, forms = await t.load('forms');
+  await service2.intakeFields(cryssa, { fields: { company: 'Notice Co', sector: 'Private', industry: 'Services', address: 'Antipolo City', branch: 'Antipolo', requestDate: '2026-11-05', agentName: 'A', agentPhone: '09175550001', contactName: 'C', contactEmail: 'c@example.com', contactPhone: '09175550002', contactPosition: 'Owner', addressee: 'X', addresseePosition: 'Y', agentEmail: 'agent@example.com' }, idempotencyKey: crypto.randomUUID() });
+  await alerts.alertAdmins('App error', 'boom', '', Date.now());
+  const rows = (await t.db.all('SELECT data FROM notifications')).map(r => JSON.parse(r.data));
+  assert.ok(rows.length > 3);
+  assert.ok(rows.filter(n => n.recipientIds.includes('admin')).every(n => alerts.isAlertTitle(n.title)), 'workflow notice reached the Admin');
+  assert.ok(rows.some(n => n.title === 'App error' && n.recipientIds.includes('admin')), 'alerts still reach the Admin');
+  assert.ok(rows.some(n => n.title === 'New inquiry' && !n.recipientIds.includes('admin')));
+  t.pass('No workflow notice (seed, new inquiry, delivery) lists the Admin as a recipient; IT alerts still do');
+}
 console.log('Passed ' + t.checks.length + ' checks');
