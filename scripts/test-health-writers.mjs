@@ -69,6 +69,13 @@ const pdf = await rows('pdf');
 assert.equal(pdf.length, 1); assert.equal(pdf[0].ok, false); assert.ok(pdf[0].code && pdf[0].ms != null);
 t.pass('PDF: a failed conversion adds one pdf row with a code');
 
+// 5b. Sign-in cap: 2100 writes in one hour store 2000.
+const at = new Date().toISOString();
+for (let i = 0; i < 2100; i++) await health.logHealth({ service: 'signin', ok: false, code: 'wrong-password', at });
+const capped = await t.db.get("SELECT COUNT(*) AS n FROM health_events WHERE service='signin' AND at>=?", since());
+assert.equal(Number(capped.n), health.SIGNIN_EVENTS_PER_HOUR);
+t.pass('Sign-in rows stop at 2000 an hour');
+
 // 6. Logging must never change an outcome: drop the table.
 await t.db.run('DROP TABLE health_events');
 assert.equal((await accounts.authenticate({ email: 'cryssa', password: PW })).id, 'cryssa');

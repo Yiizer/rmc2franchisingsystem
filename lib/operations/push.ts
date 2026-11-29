@@ -79,28 +79,29 @@ export type PushMessage = { title: string; body: string; url: string; type: Push
 export async function sendPush(userIds: string[], message: PushMessage): Promise<{ sent: number; removed: number }> {
   const config = keys(); if (!config || !userIds.length) return { sent: 0, removed: 0 };
   const started = Date.now();
-  const result = await deliverPush(config, userIds, message);
-  await logHealth({ service: 'push', ok: true, ms: Date.now() - started, code: `sent:${result.sent} removed:${result.removed}` });
-  return result;
+  const { sent, removed, failed, attempted } = await deliverPush(config, userIds, message);
+  if (attempted) await logHealth({ service: 'push', ok: failed === 0, ms: Date.now() - started, code: `sent:${sent} removed:${removed} failed:${failed}` });
+  return { sent, removed };
 }
-async function deliverPush(config: NonNullable<ReturnType<typeof keys>>, userIds: string[], message: PushMessage): Promise<{ sent: number; removed: number }> {
+async function deliverPush(config: NonNullable<ReturnType<typeof keys>>, userIds: string[], message: PushMessage): Promise<{ sent: number; removed: number; failed: number; attempted: number }> {
   webpush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
-  let sent = 0, removed = 0;
+  let sent = 0, removed = 0, failed = 0, attempted = 0;
   for (const userId of [...new Set(userIds)]) {
     if (message.tag !== 'test' && (await mutedFor(userId)).includes(message.type)) continue;
     const subs = await db.all<{ id: string; endpoint: string; p256dh: string; auth: string }>('SELECT id,endpoint,p256dh,auth FROM push_subscriptions WHERE user_id=?', userId);
     for (const sub of subs) {
+      attempted++;
       try {
         await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify({ title: message.title, body: message.body, url: message.url, tag: message.tag }), { TTL: 6 * 3600, urgency: 'high' });
         sent++; await db.run('UPDATE push_subscriptions SET last_used_at=? WHERE id=?', new Date().toISOString(), sub.id);
       } catch (error) {
         const status = (error as { statusCode?: number }).statusCode;
         if (status === 404 || status === 410) { removed++; await db.run('DELETE FROM push_subscriptions WHERE id=?', sub.id); }
-        else console.error('[push] send failed:', status || (error as Error).name);
+        else { failed++; console.error('[push] send failed:', status || (error as Error).name); }
       }
     }
   }
-  return { sent, removed };
+  return { sent, removed, failed, attempted };
 }
 
 /** A test alert to the signed-in person's own phones (the "Send a test" button). */

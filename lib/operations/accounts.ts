@@ -49,7 +49,7 @@ export async function authenticate(input:unknown,ip=''){
   try{const user=await verifyLogin(input,ip,seen);await logHealth({service:'signin',ok:true,ms:Date.now()-started,ref:user.id});return user;}
   catch(error){
     // Bad request shapes (validation) are not sign-in attempts; blocked and wrong-password ones are.
-    if(error instanceof AppError)await logHealth({service:'signin',ok:false,ms:Date.now()-started,code:error.status===429?'locked':'wrong-password',ref:seen.ref});
+    if(error instanceof AppError)await logHealth({service:'signin',ok:false,ms:Date.now()-started,code:error.status===429?'locked':error.status===401?'wrong-password':'error',ref:seen.ref});
     throw error;
   }
 }

@@ -142,7 +142,7 @@ export async function checkInbox(): Promise<{ added: number; imported: number; c
   } catch (error) {
     // A short machine code only: no address, no server text.
     const refused = error instanceof AppError && /refused the sign-in/.test(error.message);
-    await logHealth({ service: 'inbox', ok: false, ms: Date.now() - started, code: refused ? 'auth' : 'unreachable' });
+    await logHealth({ service: 'inbox', ok: false, ms: Date.now() - started, code: refused ? 'auth' : error instanceof AppError && /could not be reached/.test(error.message) ? 'unreachable' : 'error' });
     throw error;
   }
 }
