@@ -156,7 +156,7 @@ export async function resetPassword(user:Staff,input:unknown){
   const body=z.object({userId:z.string().max(100),currentPassword:z.string().min(1).max(200)}).strict().parse(input);
   if(body.userId===user.id)throw new AppError('Change your own password in Settings.');
   await verifyCurrent(user,body.currentPassword);
-  return await transaction(async()=>{
+  const result=await transaction(async()=>{
     await db.lock('users-admin');
     const target=(await allUsers()).find(u=>u.id===body.userId);if(!target)throw new AppError('Staff member not found',404);
     // An Admin holding a reset password could sign in as that person. So an Admin may reset only Employee accounts;
@@ -167,13 +167,14 @@ export async function resetPassword(user:Staff,input:unknown){
     await db.run('DELETE FROM sessions WHERE user_id=?',target.id);await db.run('DELETE FROM inquiry_activity WHERE user_id=?',target.id);
     await clearAttempts(target);
     await securityEvent(user,'Reset password and signed out '+target.id);
-    // PO decision 2026-11-29: every reset by the IT Admin is visible. In-app only (no push type for this title), never fails the reset.
-    if(user.role==='Admin')try{
-      const time=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Manila'}).format(new Date());
-      await notify({id:'',fields:{}} as unknown as InquiryRecord,'Password reset by IT Admin',`${target.name}'s password was reset at ${time}.`,(await allUsers()).filter(u=>u.active&&u.role==='Head').map(u=>u.id));
-    }catch{console.error('[accounts] reset notice failed: RESET_NOTICE_FAILED');}
     return {user:updated,temporaryPassword};
   });
+  // PO decision 2026-11-29: every reset by the IT Admin is visible. Written after the reset commits, in-app only (no push type), never fails the reset.
+  if(user.role==='Admin')try{
+    const time=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Manila'}).format(new Date());
+    await notify({id:'',fields:{}} as unknown as InquiryRecord,'Password reset by IT Admin',`${result.user.name}'s password was reset at ${time}.`,(await allUsers()).filter(u=>u.active&&u.role==='Head').map(u=>u.id));
+  }catch{console.error('[accounts] reset notice failed: RESET_NOTICE_FAILED');}
+  return result;
 }
 export async function clearAttempts(target:Staff){for(const login of new Set([target.email,target.username||target.id]))await db.run('DELETE FROM auth_attempts WHERE key=?','login:'+tokenHash(login.toLowerCase()));await db.run('DELETE FROM auth_attempts WHERE key=?',loginKey(target.id));await db.run('DELETE FROM auth_attempts WHERE key=?','settings:'+target.id);}
 /** Head and Admin: clears the sign-in lockout (too many wrong passwords) without changing the password. */
