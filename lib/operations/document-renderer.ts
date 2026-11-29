@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { AppError } from './database';
 import { deleteQuietly, files } from './file-store';
 import { restoreHeaderArtwork } from './office-artwork';
+import { logHealth } from './health-log';
 
 const execute = promisify(execFile);
 let converterQueue = Promise.resolve();
@@ -112,6 +113,18 @@ async function convert(bytes: Buffer): Promise<{ bytes: Buffer; pageCount: numbe
 /** The editor and generated approval package use the same native renderer.
  * Source artwork is interpreted directly, with no HTML/logo recreation. */
 export async function pdfFromDocx(bytes: Buffer, preview = false) {
+  const started = Date.now();
+  try {
+    const result = await renderPdf(bytes, preview);
+    await logHealth({ service: 'pdf', ok: true, ms: Date.now() - started });
+    return result;
+  } catch (error) {
+    const status = (error as { status?: number })?.status;
+    await logHealth({ service: 'pdf', ok: false, ms: Date.now() - started, code: status ? 'http-' + status : 'convert-failed' });
+    throw error;
+  }
+}
+async function renderPdf(bytes: Buffer, preview: boolean) {
   const hash = createHash('sha256').update(bytes).digest('hex');
   const cached = previews.get(hash);
   if (cached && cached.expires > Date.now()) return cached;

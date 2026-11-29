@@ -14,6 +14,7 @@ import { deleteUnusedFiles, scanFiles, sweepStatus } from '@/lib/operations/file
 import { proposalEmployee, proposalStats } from '@/lib/operations/proposal-stats';
 import { createSoa, deactivateSoa, listTeam, resetSoaPassword, setSoaBranch } from '@/lib/operations/division-team';
 import { getEmailTemplates, saveEmailTemplates } from '@/lib/operations/email-templates';
+import { claimHealthSample, runHealthSample } from '@/lib/operations/health-log';
 import { checkInbox, claimInboxCheck, runClaimedInboxCheck, cronAllowed, createFromInbound, dismissInbound, importInbound, inboundAttachment, listInbound } from '@/lib/operations/inbound';
 import { chosen } from '@/lib/operations/service';
 import { NextRequest, NextResponse, after } from 'next/server';
@@ -86,7 +87,7 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
   await ensureReady();
   const route=(await context.params).path||[];ctx.route=route;
   if(route[0]==='login-options')return response({users:[]});
-  if(route[0]==='inbound'&&route[1]==='cron'){if(!cronAllowed(request.headers.get('authorization')))throw new AppError('Not allowed.',401);const inbox=await checkInbox();const reminders=await staffProtectionReminders().catch(()=>-1);return response({...inbox,reminders});}
+  if(route[0]==='inbound'&&route[1]==='cron'){if(!cronAllowed(request.headers.get('authorization')))throw new AppError('Not allowed.',401);await runHealthSample();const inbox=await checkInbox();const reminders=await staffProtectionReminders().catch(()=>-1);return response({...inbox,reminders});}
   const user=await staff(request);ctx.user=user;
   // Which app this session needs (staff or Division Head / SOA). Reads nothing else, so it sits before the owner whitelist.
   if(route[0]==='session'&&route.length===1)return response({scoped:isOwnerScoped(user)});
@@ -97,7 +98,7 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
   if(route[0]==='inbound'&&!route[1])return response(await listInbound(user));
   if(route[0]==='inbound'&&route[1]&&route[2]==='attachment'){const file=await inboundAttachment(user,route[1],Number(route[3]));return await linkedBytes(file.bytes,file.type,file.name);}
   // A temporary-password session gets an empty workspace (workspaceView) and starts no background work.
-  if(route[0]==='workspace'){const checking=!user.mustChangePassword&&await claimInboxCheck();if(checking)after(runClaimedInboxCheck);if(!user.mustChangePassword){if(await claimReminderSlot())after(runClaimedReminders);after(sweepTransfers);}const view=await workspaceView(user,request.nextUrl.searchParams);return response(checking?{...view,inboxChecking:true}:view);}
+  if(route[0]==='workspace'){const checking=!user.mustChangePassword&&await claimInboxCheck();if(checking)after(runClaimedInboxCheck);if(await claimHealthSample())after(runHealthSample);if(!user.mustChangePassword){if(await claimReminderSlot())after(runClaimedReminders);after(sweepTransfers);}const view=await workspaceView(user,request.nextUrl.searchParams);return response(checking?{...view,inboxChecking:true}:view);}
   if(user.mustChangePassword){if(route[0]!=='bootstrap')throw new AppError('Set your own password in Settings to activate your account.',403);return response({user,users:[user],inquiries:[],clientStates:{},packageRenderers:{},activity:[],templates:[],notifications:[],integrations:{database:'',gmail:'',ai:'',documents:''},mail:mailStatus()});}
 
   if(route[0]==='bootstrap'){await recoverStuckMail();const snap=await db.snapshot(async()=>{const notices=(await db.all('SELECT data FROM notifications') as {data:string}[]).map(r=>JSON.parse(r.data) as Notice).filter(n=>n.recipientIds.includes(user.id)).sort((a,b)=>b.at.localeCompare(a.at));return {notices,records:await inquiries(),users:await allUsers(),activity:await activeInquiryActivity(),templates:await catalog()};});const records=snap.records;return response({user,users:snap.users,inquiries:records,clientStates:clientStates(records),packageRenderers:await packageRenderers(records),activity:snap.activity,templates:snap.templates.map(({file,text,...t})=>({...t,text,file:''})),notifications:snap.notices,integrations:{database:databaseLabel(),gmail:'Local test mailbox · no real Gmail sends',documents:conversionName()},mail:mailStatus()});}
@@ -157,7 +158,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
   if(route[0]==='create-account')return response(await createAccount(user,await request.json()),201);
   if(route[0]==='reset-password')return response(await resetPassword(user,await request.json()));
   if(route[0]==='unlock-account')return response(await unlockAccount(user,await request.json()));
-  if(route[0]==='monitoring-check')return response(await monitoring(user,true));
+  if(route[0]==='monitoring-check'){const view=await monitoring(user,true);await runHealthSample();return response(view);}
 
   if(route[0]==='stored-files'&&route[1]==='scan'&&route.length===2)return response(await scanFiles(user));
 

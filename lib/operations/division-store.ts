@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AppError, allUsers, db, transaction } from './database';
 import { securityEvent } from './accounts';
+import { logHealth } from './health-log';
 import { divisionTableProblems, UNASSIGNED, type DivisionTable } from './divisions';
 import { DIVISION_TABLE_KEY, getDivisionTable } from './division-table';
 import { canManageAccounts, canSeeAllInquiries } from './permissions';
@@ -37,7 +38,7 @@ export async function saveDivisionTable(user: Staff, input: unknown): Promise<Di
   if (lower.includes(UNASSIGNED.toLowerCase())) throw new AppError('"' + UNASSIGNED + '" is reserved for records without a division.', 422);
   const problems = divisionTableProblems(table);
   if (problems.length) throw new AppError(problems.slice(0, 5).join(' '), 422);
-  return await transaction(async () => {
+  const saved = await transaction(async () => {
     await db.lock('divisions', 'users-admin'); // the same lock as account changes: nobody is assigned to a division being deleted
     const before = (await getDivisionTable()).divisions.map(d => d.name);
     const removed = before.filter(old => !names.includes(old));
@@ -53,4 +54,6 @@ export async function saveDivisionTable(user: Staff, input: unknown): Promise<Di
     await securityEvent(user, 'Updated the division table (' + table.divisions.length + ' divisions, ' + table.divisions.reduce((n, d) => n + d.branches.length, 0) + ' branches' + (added.length ? '; added ' + added.join(', ') : '') + (removed.length ? '; deleted ' + removed.join(', ') : '') + ')');
     return table;
   });
+  await logHealth({ service: 'config', ok: true, ref: 'divisions' }); // after the commit, so a log problem can never roll the save back
+  return saved;
 }

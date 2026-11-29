@@ -8,6 +8,7 @@ import { intake, intakeFields } from './service';
 import { canReviewInbound } from './permissions';
 import { ownerForEmail } from './owners';
 import { recordServerError } from './problem-reports';
+import { logHealth } from './health-log';
 import type { InquiryRecord, Staff } from './types';
 
 // Inbound email (phase 7, lean). The test inbox is read READ-ONLY over IMAP with the same Gmail app password as
@@ -133,6 +134,19 @@ const safeName = (name: string) => name.replace(/[^A-Za-z0-9._-]/g, '_').replace
 let inboxHook: ((waiting: number) => Promise<void> | void) | undefined;
 export const setInboxHook = (hook: (waiting: number) => Promise<void> | void) => { inboxHook = hook; };
 export async function checkInbox(): Promise<{ added: number; imported: number; checkedAt: string; connected: boolean }> {
+  const started = Date.now();
+  try {
+    const result = await readInbox();
+    if (result.connected) await logHealth({ service: 'inbox', ok: true, ms: Date.now() - started });
+    return result;
+  } catch (error) {
+    // A short machine code only: no address, no server text.
+    const refused = error instanceof AppError && /refused the sign-in/.test(error.message);
+    await logHealth({ service: 'inbox', ok: false, ms: Date.now() - started, code: refused ? 'auth' : 'unreachable' });
+    throw error;
+  }
+}
+async function readInbox(): Promise<{ added: number; imported: number; checkedAt: string; connected: boolean }> {
   const settings = imapSettings(), checkedAt = new Date().toISOString();
   if (!settings) return { added: 0, imported: 0, checkedAt, connected: false };
   await releaseStuckImports().catch(() => { /* retried next check */ });

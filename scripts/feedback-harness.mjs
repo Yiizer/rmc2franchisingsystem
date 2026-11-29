@@ -14,7 +14,7 @@ export async function setup(name) {
   process.env.RMC2_DATA_DIR = path.join(out, 'qa-data');
   assert.ok(process.env.RMC2_DATA_DIR.startsWith(path.resolve('test-results') + path.sep));
   for (const file of await readdir('lib/operations')) if (file.endsWith('.ts')) {
-    const code = ts.transpileModule(await readFile('lib/operations/' + file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText.replace(/(from\s+['"]\.\/[^'"]+)(['"])/g, '$1.mjs$2');
+    const code = ts.transpileModule(await readFile('lib/operations/' + file, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText.replace(/((?:from\s+|import\(\s*)['"]\.\/[^'"]+)(['"])/g, '$1.mjs$2'); // static and lazy imports
     await writeFile(path.join(out, file.replace(/\.ts$/, '.mjs')), code);
   }
   const load = file => import(pathToFileURL(path.join(out, file + '.mjs')));

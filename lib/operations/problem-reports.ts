@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AppError, db } from './database';
 import { canSeeProblemReports } from './permissions';
 import { alertAdmins } from './app-alerts';
+import { logHealth } from './health-log';
 import type { CrashReport, ProblemReport, ProblemReportStatus, Staff } from './types';
 
 // "Report a problem" (pilot plan 2026-11-16, item 5). Anyone signed in files a short description; the app adds the
@@ -76,6 +77,7 @@ async function submitCrash(user: Staff, input: unknown, userAgent: string) {
     // Two browsers can hit the same new crash at once; the second insert is skipped (its occurrence is not counted).
     const inserted = await db.run('INSERT INTO problem_reports(id,at,user_id,status,data) VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING', id, now, user.id, 'new', JSON.stringify(data));
     if (inserted.changes) await alertAdmins('App error', `${data.page} · ${user.role}: ${body.message.slice(0, 160)}`, body.inquiryId);
+    if (inserted.changes) await logHealth({ service: 'error', ok: false, ref: id });
     return { id, at: now, repeat: false };
   }
   const data = JSON.parse(existing.data) as Omit<CrashReport, 'id' | 'at' | 'userId' | 'status'>;
@@ -83,6 +85,7 @@ async function submitCrash(user: Staff, input: unknown, userAgent: string) {
   const next = { ...data, count: Number(data.count || 1) + 1, lastAt: now, userIds: [...new Set([...(data.userIds || []), user.id])].slice(0, 20), ...(body.inquiryId ? { inquiryId: body.inquiryId } : {}), ...(reopen ? { reopened: true } : {}) };
   await db.run('UPDATE problem_reports SET status=?,data=? WHERE id=?', reopen ? 'new' : existing.status, JSON.stringify(next), id);
   if (reopen) await alertAdmins('Error happened again', `Marked fixed, then seen again: ${String(data.description || '').slice(0, 160)}`, body.inquiryId);
+  await logHealth({ service: 'error', ok: false, ref: id });
   return { id, at: existing.at, repeat: true };
 }
 
@@ -109,13 +112,14 @@ export async function recordServerError(failure: ServerFailure): Promise<void> {
       if (Number(recent?.n || 0) >= SERVER_ERRORS_PER_DAY) return;
       const data = { kind: 'error', source: 'server', description, page: 'Server · /' + route, role: failure.user?.role || 'Server', version, browser: 'Server', count: 1, lastAt: now, userIds: failure.user ? [failure.user.id] : [] };
       const inserted = await db.run('INSERT INTO problem_reports(id,at,user_id,status,data) VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING', id, now, SYSTEM_USER, 'new', JSON.stringify(data));
-      if (inserted.changes) await alertAdmins('Server error', description);
+      if (inserted.changes) { await alertAdmins('Server error', description); await logHealth({ service: 'error', ok: false, ref: id }); }
       return;
     }
     const data = JSON.parse(existing.data) as Omit<CrashReport, 'id' | 'at' | 'userId' | 'status'>;
     const reopen = existing.status === 'fixed';
     const next = { ...data, count: Number(data.count || 1) + 1, lastAt: now, userIds: [...new Set([...(data.userIds || []), ...(failure.user ? [failure.user.id] : [])])].slice(0, 20), ...(reopen ? { reopened: true } : {}) };
     await db.run('UPDATE problem_reports SET status=?,data=? WHERE id=?', reopen ? 'new' : existing.status, JSON.stringify(next), id);
+    await logHealth({ service: 'error', ok: false, ref: id });
     if (reopen) await alertAdmins('Error happened again', `Marked fixed, then seen again: ${description}`);
   } catch (error) {
     console.error('[alerts] could not log a server error:', (error as { code?: string })?.code || (error as Error)?.name || 'error');

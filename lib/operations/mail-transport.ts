@@ -149,7 +149,29 @@ export function setTestTransport(factory: ((config: MailConfig) => MailTransport
   if (process.env.RMC2_MAIL_TEST_HOOK !== '1') throw new Error('Mail test hook is disabled');
   testTransport = factory;
 }
+/** Writes one IT-console `email` row per send: ok or failed, how long, the mapped error code ('unclear' when the outcome is
+ * uncertain) and the outbox/message id. Never an address or subject. health-log is imported lazily because it pulls in the
+ * database, which this module otherwise does not need. Nothing here can change the send's outcome. */
+async function logSend(ok: boolean, ms: number, code: string | null, ref: string) {
+  try { await (await import('./health-log')).logHealth({ service: 'email', ok, ms, code, ref }); } catch { /* health logging never affects mail */ }
+}
+function observed(inner: MailTransport): MailTransport {
+  return {
+    async send(mail) {
+      const started = Date.now();
+      try {
+        const result = await inner.send(mail);
+        await logSend(true, Date.now() - started, null, mail.messageId);
+        return result;
+      } catch (error) {
+        const mapped = mapSmtpError(error);
+        await logSend(false, Date.now() - started, mapped.uncertain ? 'unclear' : mapped.code, mail.messageId);
+        throw error;
+      }
+    },
+  };
+}
 export function mailTransport(config: MailConfig = mailConfig()): MailTransport {
-  if (testTransport && process.env.RMC2_MAIL_TEST_HOOK === '1') return testTransport(config);
-  return config.mode === 'smtp' ? new SmtpMailTransport(config) : new LocalMailTransport();
+  if (testTransport && process.env.RMC2_MAIL_TEST_HOOK === '1') return observed(testTransport(config));
+  return observed(config.mode === 'smtp' ? new SmtpMailTransport(config) : new LocalMailTransport());
 }

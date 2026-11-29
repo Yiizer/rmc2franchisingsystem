@@ -7,6 +7,7 @@ import { AppError, catalog, db, transaction } from './database';
 import { MIME, deleteQuietly, files, putContentAddressed } from './file-store';
 import { pdfFromDocx } from './document-renderer';
 import { securityEvent } from './accounts';
+import { logHealth } from './health-log';
 import type { CatalogTemplate, Staff } from './types';
 import { canManageTemplates } from './permissions';
 
@@ -56,14 +57,17 @@ export async function stageTemplate(user:Staff,form:FormData){
 export async function templateStage(user:Staff,id:string){admin(user);const row=await db.get('SELECT data,state FROM template_versions WHERE id=?',id) as {data:string;state:string}|undefined;if(!row)throw new AppError('Template preview not found.',404);return {...JSON.parse(row.data) as StagedTemplate,state:row.state};}
 export async function publishTemplate(user:Staff,input:unknown){
   admin(user);const body=z.object({id:z.string().uuid(),reviewed:z.literal(true)}).strict().parse(input);
-  return await transaction(async()=>{
+  let changed=false;
+  const published=await transaction(async()=>{
     await db.lock('templates'); // two administrators publishing together: the second sees the first's hash and gets a 409
     const staged=await templateStage(user,body.id);if(staged.state==='published')return staged.template;
     const current=(await catalog()).find(template=>template.id===staged.template.id);
     if((current?.sourceHash||null)!==staged.expectedHash)throw new AppError('Another administrator updated this template. Upload and review again.',409);
     if(current)await db.run('INSERT INTO template_versions (id,template_id,data,state,actor_id,at) VALUES (?,?,?,?,?,?)',randomUUID(),current.id,JSON.stringify({template:current}),'previous',user.id,new Date().toISOString());
     await db.run('INSERT INTO template_overrides (id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',staged.template.id,JSON.stringify(staged.template));
-    await db.run("UPDATE template_versions SET state='published' WHERE id=?",body.id);await securityEvent(user,'Published template '+staged.template.id+' source '+staged.template.sourceHash);return staged.template;
+    await db.run("UPDATE template_versions SET state='published' WHERE id=?",body.id);await securityEvent(user,'Published template '+staged.template.id+' source '+staged.template.sourceHash);changed=true;return staged.template;
   });
+  if(changed)await logHealth({service:'config',ok:true,ref:published.id}); // after the commit
+  return published;
 }
 export async function setTemplateActive(user:Staff,input:unknown){admin(user);const body=z.object({id:z.string(),expectedHash:z.string(),active:z.boolean()}).strict().parse(input);return await transaction(async()=>{await db.lock('templates');const template=(await catalog()).find(template=>template.id===body.id);if(!template||template.sourceHash!==body.expectedHash)throw new AppError('Reload the template library first.',409);const next={...template,active:body.active};await db.run('INSERT INTO template_overrides (id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',next.id,JSON.stringify(next));await securityEvent(user,(body.active?'Activated':'Retired')+' template '+next.id);return next;});}

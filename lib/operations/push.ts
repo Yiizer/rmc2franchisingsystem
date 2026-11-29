@@ -7,6 +7,7 @@ import { canSeeProblemReports, isOwnerScoped } from './permissions';
 import type { Staff } from './types';
 import { pushHostAllowed } from './push-hosts';
 import { isAlertTitle } from './app-alerts';
+import { logHealth } from './health-log';
 
 // Phone notifications (Web Push, iPhone first: the app must be added to the Home Screen on iOS 16.4+).
 // Keys are our own VAPID pair from env (no third-party service). The lock screen shows the event and the client name only,
@@ -77,6 +78,12 @@ export type PushMessage = { title: string; body: string; url: string; type: Push
 /** Sends to every phone of these users that has not muted the type. Dead subscriptions (404/410) are removed. */
 export async function sendPush(userIds: string[], message: PushMessage): Promise<{ sent: number; removed: number }> {
   const config = keys(); if (!config || !userIds.length) return { sent: 0, removed: 0 };
+  const started = Date.now();
+  const result = await deliverPush(config, userIds, message);
+  await logHealth({ service: 'push', ok: true, ms: Date.now() - started, code: `sent:${result.sent} removed:${result.removed}` });
+  return result;
+}
+async function deliverPush(config: NonNullable<ReturnType<typeof keys>>, userIds: string[], message: PushMessage): Promise<{ sent: number; removed: number }> {
   webpush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
   let sent = 0, removed = 0;
   for (const userId of [...new Set(userIds)]) {

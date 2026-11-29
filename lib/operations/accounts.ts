@@ -4,6 +4,7 @@ import { allUsers, AppError, checkPassword, db, hashPassword, tokenHash, transac
 import type { Staff } from './types';
 import { STAFF_ROLES, canApproveProposal, canBeApprover, canManageAccounts, canResetPassword, isOwnerScoped } from './permissions';
 import { divisionNames } from './division-table';
+import { logHealth } from './health-log';
 
 export async function securityEvent(user:Staff,action:string){await db.run('INSERT INTO security_events (id,at,actor_id,action) VALUES (?,?,?,?)',randomUUID(),new Date().toISOString(),user.id,action);}
 export const username=z.string().trim().min(3).max(50).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/,'Use letters, numbers, dots, dashes or underscores.').transform(value=>value.toLowerCase());
@@ -42,7 +43,17 @@ export async function pruneAttempts(){const old=Date.now()-RATE_WINDOW_MS;await 
   await db.run('DELETE FROM sessions WHERE expires<?',new Date().toISOString());}
 const loginKey=(id:string)=>'login-user:'+id;
 /** `ip` is the caller's address when known (Vercel's x-forwarded-for); locally it is usually absent. */
+/** One IT-console `signin` row per attempt. `ref` is the matched staff id, or null for an unknown name: what was typed is never stored. */
 export async function authenticate(input:unknown,ip=''){
+  const started=Date.now(),seen:{ref:string|null}={ref:null};
+  try{const user=await verifyLogin(input,ip,seen);await logHealth({service:'signin',ok:true,ms:Date.now()-started,ref:user.id});return user;}
+  catch(error){
+    // Bad request shapes (validation) are not sign-in attempts; blocked and wrong-password ones are.
+    if(error instanceof AppError)await logHealth({service:'signin',ok:false,ms:Date.now()-started,code:error.status===429?'locked':'wrong-password',ref:seen.ref});
+    throw error;
+  }
+}
+async function verifyLogin(input:unknown,ip:string,seen:{ref:string|null}){
   const body=z.object({email:z.string().trim().min(1).max(254),password:z.string().min(1).max(200)}).strict().parse(input);
   if(Math.random()<0.05)await pruneAttempts();
   await refuseIfBlocked(GLOBAL_KEY);
@@ -50,6 +61,7 @@ export async function authenticate(input:unknown,ip=''){
   const typed=body.email.toLowerCase();
   const row=(await db.all('SELECT data,password FROM users') as {data:string;password:string}[]).find(row=>{const user:Staff=JSON.parse(row.data);return [user?.email,user?.username||user?.id].some(value=>typeof value==='string'&&value.toLowerCase()===typed);/* a malformed row must not break every sign-in */});
   // Known accounts count on the account; unknown names on the typed text. Both answer the same way, so this tells nobody which names exist.
+  seen.ref=row?JSON.parse(row.data).id:null;
   const key=row?loginKey(JSON.parse(row.data).id):'login:'+tokenHash(typed);await checkRate(key);
   // Constant-cost password verification also applies to unknown usernames.
   const fallback='00000000000000000000000000000000:'+ '00'.repeat(64);
