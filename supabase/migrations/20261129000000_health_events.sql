@@ -7,7 +7,7 @@ create table if not exists rmc2.health_events (
   id      text collate "C" primary key,   -- random UUID
   at      text collate "C" not null,      -- ISO time of the event
   service text collate "C" not null check (service in ('database', 'storage', 'inbox', 'pdf', 'email', 'push', 'signin', 'error', 'config')),
-  ok      boolean not null,
+  ok      smallint not null check (ok in (0, 1)),  -- 1 = worked, 0 = failed (same as SQLite)
   ms      integer,                        -- how long it took, when timed
   code    text collate "C",               -- short error code, never a message
   ref     text collate "C"                -- opaque reference (e.g. a problem report id)

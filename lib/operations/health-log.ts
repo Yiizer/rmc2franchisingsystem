@@ -11,7 +11,7 @@ export type HealthRow = { id: string; at: string; service: HealthService; ok: bo
 export const HEALTH_RETENTION_DAYS = 30;
 export const SAMPLE_SLOT_MS = 300_000;
 export const ERROR_EVENTS_PER_HOUR = 500;
-const PRUNE_BATCH = 5000, SLOT_KEY = 'health-sample-slot';
+const PRUNE_BATCH = 5000, SLOT_PREFIX = 'health-sample-slot:';
 
 /** Records one event; never throws. Error events stop at ERROR_EVENTS_PER_HOUR per rolling hour so a crash loop cannot flood the table. */
 export async function logHealth(event: HealthEvent): Promise<void> {
@@ -29,21 +29,16 @@ export async function logHealth(event: HealthEvent): Promise<void> {
   }
 }
 
-/** True for exactly one caller per 5-minute slot across all instances. Compare-and-set on one settings key (the slot number
- * moves forward only when it still holds the value this caller read); writes no health row. */
+/** True for exactly one caller per 5-minute slot across all instances: the first INSERT of the slot's settings key wins
+ * (same pattern as claimReminderSlot). Older slot keys are removed by the winner. Writes no health row. */
 export async function claimHealthSample(now = Date.now()): Promise<boolean> {
-  const slot = Math.floor(now / SAMPLE_SLOT_MS), mine = jsonParam({ slot });
+  const key = SLOT_PREFIX + String(Math.floor(now / SAMPLE_SLOT_MS)).padStart(12, '0');
   try {
-    const current = await db.get<{ data: string | { slot?: number } }>('SELECT data FROM settings WHERE key=?', SLOT_KEY);
-    if (!current) {
-      const first = await db.run('INSERT INTO settings(key,data) VALUES (?,?) ON CONFLICT (key) DO NOTHING', SLOT_KEY, mine);
-      if (first.changes) return true;
-      return false; // another caller created it in between: it holds this slot or a newer one
-    }
-    const stored = typeof current.data === 'string' ? JSON.parse(current.data) as { slot?: number } : current.data;
-    if (Number(stored?.slot ?? 0) >= slot) return false; // the usual case: a read, no write
-    const moved = await db.run('UPDATE settings SET data=? WHERE key=? AND data=?', mine, SLOT_KEY, jsonParam({ slot: stored?.slot }));
-    return !!moved.changes;
+    if (await db.get('SELECT key FROM settings WHERE key=?', key)) return false; // the usual case: a read, no write
+    const claimed = await db.run('INSERT INTO settings(key,data) VALUES (?,?) ON CONFLICT (key) DO NOTHING', key, jsonParam({ at: new Date(now).toISOString() }));
+    // Older slots: every key between the prefix and this key starts with the prefix (keys compare byte by byte), so no LIKE.
+    if (claimed.changes) await db.run('DELETE FROM settings WHERE key>=? AND key<?', SLOT_PREFIX, key);
+    return !!claimed.changes;
   } catch (error) {
     console.error('[health] slot claim failed:', (error as { code?: string })?.code || 'error');
     return false;
