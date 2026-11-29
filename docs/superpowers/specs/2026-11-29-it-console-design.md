@@ -79,6 +79,9 @@ debugging.
   about inquiries.
 - The IT Admin **keeps four actions**, because they don't touch the workflow:
   1. Reset a password or unlock an account (current rules: reset Employees only; unlock anyone but the Head and Admin).
+     Because the reset shows the IT Admin the temporary password, **every reset by the IT Admin sends each active Head an
+     in-app notice** (title `Password reset by IT Admin`, message `<name>'s password was reset at hh:mm.`, no phone push) and
+     appears in the console's activity log. (PO, 2026-11-29, after the security review.)
   2. Integrations (email settings). *Found while planning: email settings come from environment variables and the page is
      read-only today; there is no in-app editor, and this round adds none.*
   3. Delete unused stored files (existing 24-hour-safe sweep).
