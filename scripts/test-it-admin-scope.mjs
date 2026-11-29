@@ -89,4 +89,27 @@ t.pass('A role change Admin -> Head in the database is checked against the Head 
   assert.ok(rows.some(n => n.title === 'New inquiry' && !n.recipientIds.includes('admin')));
   t.pass('No workflow notice (seed, new inquiry, delivery) lists the Admin as a recipient; IT alerts still do');
 }
+// 6. Every password reset by the IT Admin notifies the active Heads, in-app only (PO decision 2026-11-29)
+{
+  const accounts = await t.load('accounts'), TITLE = 'Password reset by IT Admin';
+  const count = async () => (await t.db.all('SELECT data FROM notifications')).map(r => JSON.parse(r.data)).filter(n => n.title === TITLE);
+  const heads = (await t.database.allUsers()).filter(u => u.active && u.role === 'Head');
+  assert.ok(heads.length >= 1);
+  assert.equal((await count()).length, 0);
+  assert.equal(await t.status(accounts.resetPassword(admin, { userId: head.id, currentPassword: t.PASSWORD })), 403);
+  assert.equal(await t.status(accounts.resetPassword(admin, { userId: 'no-such-user', currentPassword: t.PASSWORD })), 404);
+  assert.equal((await count()).length, 0, 'failed resets leave no notice');
+  await accounts.resetPassword(admin, { userId: 'cryssa', currentPassword: t.PASSWORD });
+  const found = await count();
+  assert.equal(found.length, 1);
+  assert.deepEqual([...found[0].recipientIds].sort(), heads.map(h => h.id).sort());
+  assert.ok(!found[0].recipientIds.includes('admin'));
+  assert.ok(found[0].message.startsWith(cryssa.name + "'s password was reset at "), found[0].message);
+  assert.match(found[0].message, /at \d{2}:\d{2}\.$/);
+  assert.equal(found[0].inquiryId, '');
+  assert.equal(push.pushTypeForTitle(TITLE), null);
+  await accounts.resetPassword(head, { userId: 'cryssa', currentPassword: t.PASSWORD });
+  assert.equal((await count()).length, 1, 'a reset by the Head adds no notice');
+  t.pass('Admin reset of an Employee notifies every active Head once (in-app, no push type); Head resets and failed resets add none');
+}
 console.log('Passed ' + t.checks.length + ' checks');
