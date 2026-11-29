@@ -152,7 +152,10 @@ export type CrashReport = ProblemReport & { kind: 'error'; source: CrashSource; 
 export type ItCell = 'ok' | 'warn' | 'bad' | 'none';
 export type ItScreen = 'overview' | 'errors' | 'reports' | 'emails' | 'inbox' | 'signins' | 'sessions' | 'storage' | 'activity' | 'accounts' | 'integrations' | 'settings';
 export type ItServiceName = 'inbox' | 'database' | 'storage' | 'pdf' | 'email' | 'push';
-export type ItServiceRow = { service: ItServiceName; state: 'ok' | 'warn' | 'bad' | 'unknown'; now: string; detail: string; cells: ItCell[]; action?: 'run-inbox' | 'view-emails' };
+/** A service row: `now` is one or two words, `detail` at most 40 characters (the long explanation goes to the attention item).
+ * `counts` has 24 entries in the same order as `cells`: the service's health rows that hour (ok and failed). */
+export type ItServiceRow = { service: ItServiceName; state: 'ok' | 'warn' | 'bad' | 'unknown'; now: string; detail: string; cells: ItCell[]; counts: ItHourCount[]; action?: 'run-inbox' | 'view-emails' };
+export type ItHourCount = { ok: number; failed: number };
 export type ItLatestError = { id: string; message: string; page: string; count: number; lastAt: string; status: ProblemReportStatus };
 export type ItAttention = { tone: 'bad' | 'warn'; title: string; detail: string; screen: ItScreen; ref?: string; action: string };
 /** errors.perHour: 24 counts, oldest first, same hours as the cells. spike.hour is the index into perHour. */

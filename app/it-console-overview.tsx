@@ -2,8 +2,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
-import type { ItAttention, ItCell, ItLatestError, ItOverview, ItServiceName, ItServiceRow, ProblemReportStatus } from '@/lib/operations/types';
-import { api } from './operations-common';
+import type { ItAttention, ItCell, ItHourCount, ItLatestError, ItOverview, ItServiceName, ItServiceRow, ProblemReportStatus } from '@/lib/operations/types';
+import { useItApi } from './it-console-api';
 import type { ItGo } from './it-console-shell';
 
 // System health (spec "Screens" 1, mockup v3): one screen at desktop size. GET it/overview; refreshes every 60 s while the tab is visible.
@@ -11,7 +11,6 @@ const HOUR = 3600000, DAY = 86400000, MANILA = 8 * HOUR, REFRESH = 60000;
 const ORDER: ItServiceName[] = ['inbox', 'database', 'storage', 'pdf', 'email', 'push'];
 const LABELS: Record<ItServiceName, string> = { inbox: 'Inbox check', database: 'Database', storage: 'File storage', pdf: 'PDF converter', email: 'Outgoing email', push: 'Phone alerts' };
 const STATUS: Record<ProblemReportStatus, { label: string; tone: string }> = { new: { label: 'New', tone: 'new' }, 'in-progress': { label: 'Being fixed', tone: 'prog' }, fixed: { label: 'Fixed', tone: 'done' } };
-const CELL_TEXT: Record<ItCell, string> = { ok: 'every check worked', warn: 'some checks failed', bad: 'checks failed', none: 'no activity' };
 
 const clockFmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Manila' });
 const weekdayFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: 'Asia/Manila' });
@@ -33,17 +32,24 @@ type Load = { data?: ItOverview; error?: string; failedAt?: number };
 
 export function ItOverviewScreen({ onGo }: { onGo: ItGo }) {
   const [state, setState] = useState<Load>({}), [busy, setBusy] = useState<'' | 'refresh' | 'check' | 'inbox'>('');
-  const inFlight = useRef(false), again = useRef(false), alive = useRef(true), lastLoad = useRef(0);
+  const itApi = useItApi();
+  const running = useRef<Promise<void> | null>(null), again = useRef(false), alive = useRef(true), lastLoad = useRef(0);
   // Every state change happens after the request answers (never synchronously in an effect). A load asked for while one is
-  // running (say, after Run full check) runs once that one ends, so the screen never keeps the older answer.
-  const load = useCallback(async function load(): Promise<void> {
-    if (inFlight.current) { again.current = true; return; }
-    inFlight.current = true;
-    try { const data = await api<ItOverview>('it/overview'); lastLoad.current = Date.now(); if (alive.current) setState({ data }); }
-    catch (error) { if (alive.current) setState(prev => ({ data: prev.data, error: (error as Error).message || 'Please try again.' })); }
-    finally { inFlight.current = false; }
-    if (again.current && alive.current) { again.current = false; await load(); }
-  }, []);
+  // running (say, after Run full check) runs once that one ends, and every caller waits for the last answer, so a spinner
+  // stays until fresh data is on screen.
+  const load = useCallback((): Promise<void> => {
+    if (running.current) { again.current = true; return running.current; }
+    const once = async () => {
+      try { const data = await itApi<ItOverview>('it/overview'); lastLoad.current = Date.now(); if (alive.current) setState({ data }); }
+      catch (error) { if (alive.current) setState(prev => ({ data: prev.data, error: (error as Error).message || 'Please try again.' })); }
+    };
+    const job = (async () => {
+      try { do { again.current = false; await once(); } while (again.current && alive.current); }
+      finally { running.current = null; }
+    })();
+    running.current = job;
+    return job;
+  }, [itApi]);
   useEffect(() => {
     alive.current = true;
     void load();
@@ -56,8 +62,8 @@ export function ItOverviewScreen({ onGo }: { onGo: ItGo }) {
   async function run(kind: 'refresh' | 'check' | 'inbox') {
     setBusy(kind);
     try {
-      if (kind === 'check') { await api('monitoring-check', {}); toast.success('Full check finished.'); }
-      if (kind === 'inbox') { await api('inbound/check', {}); toast.success('Inbox checked.'); }
+      if (kind === 'check') { await itApi('monitoring-check', {}); toast.success('Full check finished.'); }
+      if (kind === 'inbox') { await itApi('inbound/check', {}); toast.success('Inbox checked.'); }
     } catch (error) { toast.error((error as Error).message); }
     await load();
     if (alive.current) setBusy('');
@@ -109,11 +115,20 @@ const Bar = ({ w, h = 10 }: { w: number | string; h?: number }) => <span classNa
 
 /** The 24 hours behind a service's strip, oldest first: cell i covers [H-23+i, H-22+i), H the start of the checked hour. */
 const cellStart = (now: number, i: number) => Math.floor(now / HOUR) * HOUR - (23 - i) * HOUR;
-function Strip({ cells, now }: { cells: ItCell[]; now: number }) {
+const NOUN: Record<ItServiceName, [string, string]> = { inbox: ['check', 'checks'], database: ['check', 'checks'], storage: ['check', 'checks'], pdf: ['PDF', 'PDFs'], email: ['email', 'emails'], push: ['alert', 'alerts'] };
+/** "3 checks, 1 failed" from one hour's counts; an hour with no rows says why it is coloured. */
+function hourText(service: ItServiceName, cell: ItCell, count?: ItHourCount) {
+  const total = (count?.ok || 0) + (count?.failed || 0), [one, many] = NOUN[service];
+  if (total) return `${total} ${total === 1 ? one : many}${count?.failed ? `, ${count.failed} failed` : ''}`;
+  return cell === 'bad' ? 'no check while the app was in use' : cell === 'warn' ? 'an email was waiting' : 'no activity';
+}
+function Strip({ service, cells, counts, now }: { service: ItServiceName; cells: ItCell[]; counts: ItHourCount[]; now: number }) {
   const tally = (cell: ItCell) => cells.filter(c => c === cell).length;
-  const summary = `Last 24 hours: ${[['ok', 'fine'], ['warn', 'with some failures'], ['bad', 'failing'], ['none', 'with no activity']].map(([cell, word]) => [tally(cell as ItCell), word] as const).filter(([n]) => n).map(([n, word]) => `${plural(n, 'hour')} ${word}`).join(', ')}`;
+  const ok = counts.reduce((n, c) => n + c.ok, 0), failed = counts.reduce((n, c) => n + c.failed, 0), [one, many] = NOUN[service];
+  const hours = [['ok', 'fine'], ['warn', 'with some failures'], ['bad', 'failing'], ['none', 'with no activity']].map(([cell, word]) => [tally(cell as ItCell), word] as const).filter(([n]) => n).map(([n, word]) => `${plural(n, 'hour')} ${word}`).join(', ');
+  const summary = `Last 24 hours: ${ok + failed} ${ok + failed === 1 ? one : many}, ${failed} failed; ${hours}`;
   return <div className="it-strip" role="img" aria-label={summary}>
-    {cells.map((cell, i) => { const start = cellStart(now, i); return <i key={i} className={'c-' + cell} title={`${clock(start)}-${clock(start + HOUR)} · ${CELL_TEXT[cell]}`} />; })}
+    {cells.map((cell, i) => { const start = cellStart(now, i); return <i key={i} className={'c-' + cell} title={`${clock(start)}–${clock(start + HOUR)} · ${hourText(service, cell, counts[i])}`} />; })}
   </div>;
 }
 
@@ -127,7 +142,7 @@ function Services({ rows, now, busy, onInbox, onGo }: { rows?: ItServiceRow[]; n
         <td><span className="it-svc-name"><span className={'it-dot t-' + row.state} aria-hidden="true" />{LABELS[row.service]}</span></td>
         <td className={'it-svc-now t-' + row.state} title={row.detail}>{row.now}</td>
         <td className="it-svc-detail it-col-detail" title={row.detail}>{row.detail}</td>
-        <td><Strip cells={row.cells} now={now} /></td>
+        <td><Strip service={row.service} cells={row.cells} counts={row.counts || []} now={now} /></td>
         <td className="it-svc-act">{row.action === 'run-inbox' ? <button type="button" className="it-btn is-sm" disabled={busy} onClick={onInbox}>{busy ? 'Running…' : 'Run now'}</button>
           : row.action === 'view-emails' ? <button type="button" className="it-btn is-sm" onClick={() => onGo('emails')}>View</button> : null}</td>
       </tr>) : ORDER.map((service, i) => <tr key={service}>
@@ -195,7 +210,7 @@ function Attention({ items, onGo }: { items?: ItAttention[]; onGo: ItGo }) {
       <span className={'it-dot t-' + item.tone} aria-hidden="true" />
       <div><b>{item.title}</b><small title={item.detail}>{item.detail}</small></div>
       <button type="button" className="it-btn is-sm" onClick={() => onGo(item.screen, item.ref)}>{item.action}</button>
-    </div>) : <div className="it-attn-item is-clear"><span className="it-dot t-ok" aria-hidden="true" /><div><b>Nothing needs attention</b><small>Every service is working.</small></div></div>
+    </div>) : <div className="it-attn-item is-clear"><span className="it-dot t-ok" aria-hidden="true" /><div><b>Nothing needs attention</b><small>No service is failing or slow.</small></div></div>
       : [0, 1, 2].map(i => <div key={i} className="it-attn-item"><span className="it-dot t-unknown" aria-hidden="true" /><div className="it-sk-stack"><Bar w="60%" /><Bar w="85%" /></div><Bar w={44} h={26} /></div>)}
   </Card>;
 }

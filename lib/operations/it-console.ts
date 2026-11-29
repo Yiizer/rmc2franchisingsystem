@@ -4,7 +4,8 @@ import { ALERT_TITLES } from './app-alerts';
 import { canSeeItConsole } from './permissions';
 import { mailStatus } from './mail-config';
 import { jsonText } from './sql-dialect';
-import type { ItActivity, ItAttention, ItBootstrap, ItCell, ItEmails, ItEmailStatus, ItInbox, ItLatestError, ItOverview, ItScreen, ItSearch, ItServiceName, ItServiceRow, ItSessions, ItSignins, Notice, ProblemReportStatus, Staff } from './types';
+import { inboundConnected } from './inbound';
+import type { ItActivity, ItAttention, ItBootstrap, ItCell, ItEmails, ItEmailStatus, ItHourCount, ItInbox, ItLatestError, ItOverview, ItScreen, ItSearch, ItServiceName, ItServiceRow, ItSessions, ItSignins, Notice, ProblemReportStatus, Staff } from './types';
 
 // Read-only data behind GET it/<view> (IT Admin only). Everything is derived from the health log and the existing tables.
 // Privacy: nothing here selects an email address, an email subject or body, a client or company name, or form content.
@@ -12,7 +13,10 @@ import type { ItActivity, ItAttention, ItBootstrap, ItCell, ItEmails, ItEmailSta
 export type { ItCell as Cell };
 const HOUR = 3600000, DAY = 86400000, MANILA = 8 * HOUR, WAIT_LIMIT = 15 * 60000;
 const SERVICES: ItServiceName[] = ['inbox', 'database', 'storage', 'pdf', 'email', 'push'];
-const LABELS: Record<ItServiceName, string> = { inbox: 'Inbox check', database: 'Database', storage: 'File storage', pdf: 'PDF maker', email: 'Email', push: 'Phone alerts' };
+const LABELS: Record<ItServiceName, string> = { inbox: 'Inbox check', database: 'Database', storage: 'File storage', pdf: 'PDF converter', email: 'Outgoing email', push: 'Phone alerts' };
+const DETAIL_MAX = 40;
+/** Joins the parts that still fit in DETAIL_MAX characters (the first part always shows). */
+const fit = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).reduce<string>((out, part) => !out ? String(part) : (out + ' · ' + part).length <= DETAIL_MAX ? out + ' · ' + part : out, '');
 const SCREENS: Record<ItServiceName, ItScreen> = { inbox: 'inbox', database: 'storage', storage: 'storage', pdf: 'integrations', email: 'emails', push: 'integrations' };
 
 function guard(user: Staff) { if (!canSeeItConsole(user)) throw new AppError('Only the IT Admin can use the IT console.', 403); }
@@ -31,12 +35,15 @@ const manilaClock = (ms: number) => new Intl.DateTimeFormat('en-GB', { hour: '2-
 const ago = (from: number, now: number) => { const m = Math.max(0, Math.floor((now - from) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min ago` : `${Math.floor(m / 1440)} d ago`; };
 const emptyHours = () => Array.from({ length: 24 }, () => ({ ok: 0, failed: 0 }));
 
-/** 24 cells, oldest first; cell i covers hour [H-23+i, H-22+i) with H the start of the current hour. */
-export function stripCells(rows: { at: string; ok: boolean }[], now: number): ItCell[] {
-  const ok = Array(24).fill(0), bad = Array(24).fill(0);
-  for (const row of rows) { const i = cellIndex(row.at, now); if (i >= 0) (row.ok ? ok : bad)[i]++; }
-  return ok.map((n, i): ItCell => !n && !bad[i] ? 'none' : !bad[i] ? 'ok' : !n ? 'bad' : 'warn');
+/** 24 hourly counts, oldest first; entry i covers hour [H-23+i, H-22+i) with H the start of the current hour. */
+export function stripCounts(rows: { at: string; ok: boolean }[], now: number): ItHourCount[] {
+  const counts = Array.from({ length: 24 }, () => ({ ok: 0, failed: 0 }));
+  for (const row of rows) { const i = cellIndex(row.at, now); if (i >= 0) counts[i][row.ok ? 'ok' : 'failed']++; }
+  return counts;
 }
+const cellOf = ({ ok, failed }: ItHourCount): ItCell => !ok && !failed ? 'none' : !failed ? 'ok' : !ok ? 'bad' : 'warn';
+/** 24 cells, oldest first, in the same hours as stripCounts. */
+export function stripCells(rows: { at: string; ok: boolean }[], now: number): ItCell[] { return stripCounts(rows, now).map(cellOf); }
 const raise = (cell: ItCell, to: ItCell): ItCell => cell === 'bad' || (cell === 'warn' && to !== 'bad') ? cell : to;
 
 type Names = Map<string, Staff>;
@@ -58,35 +65,45 @@ async function outboxRows(since: string, includeWaiting: boolean): Promise<Outbo
   });
 }
 
-function generic(service: ItServiceName, rows: HealthRow[], now: number): Pick<ItServiceRow, 'state' | 'now' | 'detail'> {
+type Row = ItServiceRow & { explain: string };
+const NOTHING_YET: Partial<Record<ItServiceName, string>> = { pdf: 'No PDF made yet', email: 'No email sent yet', push: 'No phone alert sent yet' };
+function generic(service: ItServiceName, rows: HealthRow[], now: number): Pick<Row, 'state' | 'now' | 'detail' | 'explain'> {
   const label = LABELS[service], last = rows[rows.length - 1];
-  if (!last) return { state: 'unknown', now: 'Not checked yet', detail: `${label} has no check in the last 24 hours.` };
+  if (!last) return { state: 'unknown', now: 'Not checked yet', detail: NOTHING_YET[service] || 'No check in the last 24 hours', explain: `${label} has no check in the last 24 hours.` };
   const lastOk = [...rows].reverse().find(row => row.ok), at = Date.parse(last.at);
-  if (!last.ok) return { state: 'bad', now: `${label} is failing`, detail: `${lastOk ? 'Last worked ' + ago(Date.parse(lastOk.at), now) : 'No success in the last 24 hours'}${last.code ? ' · ' + last.code : ''}` };
+  if (!last.ok) {
+    const worked = lastOk ? 'Last worked ' + ago(Date.parse(lastOk.at), now) : 'No success in 24 hours';
+    return { state: 'bad', now: 'Failing', detail: fit(worked, last.code), explain: `${label} is failing. ${worked}${last.code ? ' (' + last.code + ')' : ''}.` };
+  }
   const recentFailures = rows.filter(row => !row.ok && Date.parse(row.at) >= now - HOUR).length;
-  if (recentFailures) return { state: 'warn', now: `${label} had ${recentFailures} failure${recentFailures === 1 ? '' : 's'}`, detail: `In the last hour; last check ${ago(at, now)}` };
-  return { state: 'ok', now: 'Working', detail: `Last check ${ago(at, now)}${last.ms != null ? ' · ' + last.ms + ' ms' : ''}` };
+  const failures = `${recentFailures} failure${recentFailures === 1 ? '' : 's'}`;
+  if (recentFailures) return { state: 'warn', now: 'Had failures', detail: `${failures} in the last hour`, explain: `${label} had ${failures} in the last hour; the last check ${ago(at, now)} worked.` };
+  const ms = last.ms != null ? last.ms + ' ms' : '';
+  return { state: 'ok', now: 'Working', detail: service === 'database' && ms ? 'Answers in ' + ms : fit('Last check ' + ago(at, now), ms), explain: '' };
 }
 
-async function serviceRows(rows: HealthRow[], now: number): Promise<ItServiceRow[]> {
+async function serviceRows(rows: HealthRow[], now: number, inboxConnected: boolean): Promise<Row[]> {
   const by = (service: HealthService) => rows.filter(row => row.service === service);
-  const dayAgo = now - DAY, since24 = new Date(dayAgo).toISOString();
-  const out: ItServiceRow[] = [];
+  const dayAgo = now - DAY;
+  const out: Row[] = [];
   for (const service of SERVICES) {
     const mine = by(service).filter(row => Date.parse(row.at) >= dayAgo);
-    let cells = stripCells(mine, now);
-    let row: ItServiceRow = { service, ...generic(service, mine, now), cells };
-    if (service === 'inbox') {
+    const counts = stripCounts(mine, now);
+    let cells = counts.map(cellOf);
+    let row: Row = { service, ...generic(service, mine, now), cells, counts };
+    if (service === 'inbox' && !inboxConnected) {
+      // No inbound mailbox is configured (inboundConnected: smtp mode with a user and app password): nothing to check, not a problem.
+      row = { service, state: 'unknown', now: 'Not set up', detail: 'No inbox is connected', explain: '', cells: Array(24).fill('none'), counts: counts.map(() => ({ ok: 0, failed: 0 })) };
+    } else if (service === 'inbox') {
       // The app was in use (2 or more database samples that hour) and no inbox check worked: that hour is bad.
-      const samples = Array(24).fill(0), worked = Array(24).fill(0);
+      const samples = Array(24).fill(0);
       for (const r of by('database')) { const i = cellIndex(r.at, now); if (i >= 0) samples[i]++; }
-      for (const r of mine) { const i = cellIndex(r.at, now); if (i >= 0 && r.ok) worked[i]++; }
-      cells = cells.map((cell, i) => samples[i] >= 2 && !worked[i] ? 'bad' : cell);
+      cells = cells.map((cell, i) => samples[i] >= 2 && !counts[i].ok ? 'bad' : cell);
       row = { ...row, cells };
       // Missed: the app was in use in the last 30 minutes (any database sample) and no inbox check worked in that time.
       const recent = now - 1800000;
       if (by('database').some(r => Date.parse(r.at) >= recent && Date.parse(r.at) <= now) && !mine.some(r => r.ok && Date.parse(r.at) >= recent))
-        row = { ...row, state: 'bad', now: 'Missed', detail: 'The app was in use and no inbox check worked in the last 30 minutes' };
+        row = { ...row, state: 'bad', now: 'Missed', detail: 'No check in 30 min while in use', explain: 'The app was in use and no inbox check worked in the last 30 minutes, so new form emails may not be in the app yet.' };
       if (row.state !== 'ok') row.action = 'run-inbox';
     }
     if (service === 'email') {
@@ -99,10 +116,12 @@ async function serviceRows(rows: HealthRow[], now: number): Promise<ItServiceRow
       const failed = boxes.filter(box => box.status === 'failed' && when(box) >= dayAgo && (sentAt.get(box.inquiry) ?? 0) <= when(box));
       const unclear = boxes.filter(box => box.status === 'unclear');
       for (const box of waiting) { const i = cellIndex(box.waitingSince, now); if (i >= 0) cells[i] = raise(cells[i], 'warn'); }
-      if (failed.length) row = { service, cells, state: 'bad', now: 'Email is failing', detail: `${failed.length} email${failed.length === 1 ? '' : 's'} failed in the last 24 hours and ${failed.length === 1 ? 'was' : 'were'} not sent again`, action: 'view-emails' };
-      else if (waiting.length) row = { service, cells, state: 'warn', now: 'Email is slow', detail: `${waiting.length} waiting over 15 minutes, the oldest ${ago(Math.min(...waiting.map(box => Date.parse(box.waitingSince))), now)}`, action: 'view-emails' };
-      else if (unclear.length) row = { service, cells, state: 'warn', now: 'Delivery unclear', detail: `${unclear.length} email${unclear.length === 1 ? '' : 's'} may not have been delivered; the Head confirms after checking the Sent folder`, action: 'view-emails' };
-      else row = { service, cells, ...(mine.length || boxes.length ? { state: 'ok' as const, now: 'Working', detail: `${mine.filter(r => r.ok).length} sent in the last 24 hours` } : generic(service, mine, now)) };
+      const emails = (n: number) => `${n} email${n === 1 ? '' : 's'}`;
+      const base = { service, cells, counts, action: 'view-emails' as const };
+      if (failed.length) row = { ...base, state: 'bad', now: 'Failing', detail: `${failed.length} failed, not sent again`, explain: `${emails(failed.length)} failed in the last 24 hours and ${failed.length === 1 ? 'was' : 'were'} not sent again.` };
+      else if (waiting.length) { const oldest = ago(Math.min(...waiting.map(box => Date.parse(box.waitingSince))), now); row = { ...base, state: 'warn', now: 'Slow', detail: fit(`${waiting.length} waiting`, 'oldest ' + oldest), explain: `${emails(waiting.length)} waiting over 15 minutes, the oldest since ${oldest}.` }; }
+      else if (unclear.length) row = { ...base, state: 'warn', now: 'Delivery unclear', detail: `${unclear.length} may not have arrived`, explain: `${emails(unclear.length)} may not have been delivered; the Head confirms after checking the Sent folder.` };
+      else row = { service, cells, counts, ...(mine.length || boxes.length ? { state: 'ok' as const, now: 'Working', detail: `${mine.filter(r => r.ok).length} sent in the last 24 hours`, explain: '' } : generic(service, mine, now)) };
     }
     out.push(row);
   }
@@ -149,12 +168,15 @@ async function lockedAccounts(now: number, names: Names) {
 
 const staffMap = async (): Promise<Names> => new Map((await allUsers()).map(person => [person.id, person]));
 
-export async function itOverview(user: Staff, now = Date.now()): Promise<ItOverview> {
+/** `inboxConnected` defaults to whether an inbound mailbox is configured; tests pass it. */
+export async function itOverview(user: Staff, now = Date.now(), { inboxConnected = inboundConnected() }: { inboxConnected?: boolean } = {}): Promise<ItOverview> {
   guard(user);
   const names = await staffMap(), dayStart = manilaDayStart(now);
   const rows = await healthRows(new Date(Math.min(windowStart(now), dayStart)).toISOString());
-  const services = await serviceRows(rows, now);
-  const problems = services.filter(row => row.state === 'bad' || row.state === 'warn');
+  const rowsWithText = await serviceRows(rows, now, inboxConnected);
+  const services: ItServiceRow[] = rowsWithText.map(row => { const { explain, ...shown } = row; void explain; return shown; });
+  const headline = (row: ItServiceRow) => `${LABELS[row.service]} ${row.now.toLowerCase()}`;
+  const problems = rowsWithText.filter(row => row.state === 'bad' || row.state === 'warn');
   const lead = problems.find(row => row.state === 'bad') || problems[0];
 
   const errorRows = rows.filter(row => row.service === 'error' && cellIndex(row.at, now) >= 0);
@@ -172,7 +194,7 @@ export async function itOverview(user: Staff, now = Date.now()): Promise<ItOverv
   const locked = await lockedAccounts(now, names);
   const newReports = Number((await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM problem_reports WHERE status='new' AND NOT (id>='err-' AND id<'err.')"))?.n || 0);
 
-  const attention: ItAttention[] = problems.map(row => ({ tone: row.state === 'bad' ? 'bad' : 'warn', title: row.now, detail: row.detail, screen: SCREENS[row.service], action: row.service === 'email' ? 'Open Emails' : row.service === 'inbox' ? 'Open Inbox' : 'Open details' }));
+  const attention: ItAttention[] = problems.map(row => ({ tone: row.state === 'bad' ? 'bad' : 'warn', title: headline(row), detail: row.explain || row.detail, screen: SCREENS[row.service], action: row.service === 'email' ? 'Open Emails' : row.service === 'inbox' ? 'Open Inbox' : 'Open details' }));
   if (spike) attention.push({ tone: 'warn', title: 'Errors jumped', detail: spike.label, screen: 'errors', ref: kinds[0]?.id, action: 'Open Errors' });
   const fresh = kinds.filter(kind => kind.status === 'new');
   if (fresh.length) attention.push({ tone: 'warn', title: `${fresh.length} new error${fresh.length === 1 ? '' : 's'} not looked at`, detail: fresh[0].message, screen: 'errors', ref: fresh[0].id, action: 'Open Errors' });
@@ -185,7 +207,7 @@ export async function itOverview(user: Staff, now = Date.now()): Promise<ItOverv
   const events = await db.all<{ at: string; actor_id: string; action: string }>('SELECT at,actor_id,action FROM security_events ORDER BY at DESC LIMIT 8');
   return {
     checkedAt: new Date(now).toISOString(),
-    verdict: { problems: problems.length, ...(lead ? { first: `${lead.now}. ${lead.detail}` } : {}) },
+    verdict: { problems: problems.length, ...(lead ? { first: headline(lead) } : {}) },
     services,
     errors: { total: perHour.reduce((a, b) => a + b, 0), perHour, kinds: kinds.slice(0, 5).map(({ id, message, count: n }) => ({ id, message, count: n })), ...(spike ? { spike } : {}) },
     latestErrors: latest, attention: attention.slice(0, 5),

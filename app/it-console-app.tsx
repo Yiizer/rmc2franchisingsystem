@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Toaster, toast } from 'sonner';
 import type { CrashReport, ItBootstrap, ItScreen, ProblemReport } from '@/lib/operations/types';
-import { api } from './operations-common';
+import { ItApiContext, makeItApi, type ItApi } from './it-console-api';
 import { useTheme } from './operations-theme';
 import { AccountSettings } from './operations-settings';
 import type { AppEnvironment } from './operations-app';
@@ -15,9 +15,9 @@ import './it-console.css';
 const SCREENS = Object.keys(SCREEN_LABELS) as ItScreen[];
 const screenFromHash = (hash: string): ItScreen => { const name = /^#it\/([a-z]+)$/.exec(hash)?.[1] as ItScreen | undefined; return name && SCREENS.includes(name) ? name : 'overview'; };
 type Target = { screen: ItScreen; ref?: string };
-async function fetchCounts(): Promise<ItCounts | null> {
+async function fetchCounts(itApi: ItApi): Promise<ItCounts | null> {
   try {
-    const { reports } = await api<{ reports: (ProblemReport | CrashReport)[] }>('problem-reports');
+    const { reports } = await itApi<{ reports: (ProblemReport | CrashReport)[] }>('problem-reports');
     const fresh = reports.filter(report => report.status === 'new');
     return { errors: fresh.filter(report => report.id.startsWith('err-')).length, reports: fresh.filter(report => !report.id.startsWith('err-')).length };
   } catch { return null; /* counts are a hint; the screens themselves show errors */ }
@@ -28,25 +28,27 @@ export default function ItConsoleApp({ onSignedOut, environment = 'local' }: { o
   const [boot, setBoot] = useState<{ data?: ItBootstrap; error?: string }>({});
   const [target, setTarget] = useState<Target>(() => ({ screen: typeof window === 'undefined' ? 'overview' : screenFromHash(window.location.hash) }));
   const [counts, setCounts] = useState<ItCounts>({ errors: 0, reports: 0 });
-  const signedOut = useRef(onSignedOut); useEffect(() => { signedOut.current = onSignedOut; });
+  // Every console request goes through itApi: the first 401 (session expired or signed out elsewhere) returns to sign-in once.
+  const expired = useRef(() => {}); useEffect(() => { expired.current = () => { toast.message('Your session ended. Sign in again.'); leave(); }; });
+  const [itApi] = useState(() => makeItApi(() => expired.current()));
 
   // Fetch, then set state in the callback (never synchronously in an effect).
   const fetchBoot = useCallback(async (): Promise<{ data?: ItBootstrap; error?: string } | null> => {
-    try { return { data: await api<ItBootstrap>('it/bootstrap') }; }
-    catch (error) { if ((error as { status?: number }).status === 401) { signedOut.current(); return null; } return { error: (error as Error).message }; }
-  }, []);
+    try { return { data: await itApi<ItBootstrap>('it/bootstrap') }; }
+    catch (error) { return (error as { status?: number }).status === 401 ? null : { error: (error as Error).message }; }
+  }, [itApi]);
   const loadBoot = useCallback(() => fetchBoot().then(next => { if (next) setBoot(next); }), [fetchBoot]);
   useEffect(() => { void fetchBoot().then(next => { if (next) setBoot(next); }); }, [fetchBoot]);
 
   // "New" counts beside Errors and Problem reports, from the Admin's problem-report list (crash entries have ids "err-…").
   const limited = !!boot.data?.user.mustChangePassword;
-  const loadCounts = useCallback(() => fetchCounts().then(next => { if (next) setCounts(next); }), []);
+  const loadCounts = useCallback(() => fetchCounts(itApi).then(next => { if (next) setCounts(next); }), [itApi]);
   useEffect(() => {
     if (!boot.data || limited) return;
-    void fetchCounts().then(next => { if (next) setCounts(next); });
+    void fetchCounts(itApi).then(next => { if (next) setCounts(next); });
     const timer = setInterval(() => { if (document.visibilityState === 'visible') void loadCounts(); }, 60000);
     return () => clearInterval(timer);
-  }, [boot.data, limited, loadCounts]);
+  }, [boot.data, limited, loadCounts, itApi]);
 
   useEffect(() => {
     const change = () => setTarget({ screen: screenFromHash(window.location.hash) });
@@ -60,7 +62,7 @@ export default function ItConsoleApp({ onSignedOut, environment = 'local' }: { o
   }, [loadCounts]);
 
   async function signOut() {
-    try { await api('logout', {}); } catch (error) { toast.error((error as Error).message); return; }
+    try { await itApi('logout', {}); } catch (error) { if ((error as { status?: number }).status !== 401) toast.error((error as Error).message); return; }
     leave();
   }
   /** Back to the sign-in screen, without the console's #it/<screen> in the address. */
@@ -77,12 +79,12 @@ export default function ItConsoleApp({ onSignedOut, environment = 'local' }: { o
 
   const { user, mail } = boot.data;
   const screen: ItScreen = limited ? 'settings' : target.screen;
-  return <>
+  return <ItApiContext.Provider value={itApi}>
     <Toaster position="top-right" theme={theme} />
     <ItConsoleShell user={user} screen={screen} counts={counts} onGo={go} onSignOut={() => void signOut()} mail={mail} environment={environment} limited={limited}>
       {screen === 'overview' && <ItOverviewScreen onGo={go} />}
       {screen === 'settings' && <div className="ops-app it-embed"><AccountSettings user={user} onSignedOut={leave} /></div>}
       {screen !== 'overview' && screen !== 'settings' && <div className="it-placeholder"><h1>{SCREEN_LABELS[screen]}</h1><p>This part of the console is not ready yet. System health shows the current state of every service.</p><button type="button" className="it-btn" onClick={() => go('overview')}>Open System health</button></div>}
     </ItConsoleShell>
-  </>;
+  </ItApiContext.Provider>;
 }

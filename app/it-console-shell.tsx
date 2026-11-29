@@ -2,7 +2,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Activity, CircleAlert, Database, Inbox, KeyRound, LogOut, Mail, Menu, MessageSquare, Plug, ScrollText, Search, Settings2, ShieldCheck, Users, X, type LucideIcon } from 'lucide-react';
 import type { ItScreen, ItSearch, MailStatus, Staff } from '@/lib/operations/types';
-import { api, initials } from './operations-common';
+import { initials } from './operations-common';
+import { useItApi } from './it-console-api';
 import { mailBadge } from './operations-shell';
 import { ReportProblemButton } from './operations-report-problem';
 import { ThemeToggle } from './operations-theme';
@@ -114,7 +115,7 @@ function Mark() {
 function ConsoleSearch({ onGo }: { onGo: ItGo }) {
   const [text, setText] = useState(''), [open, setOpen] = useState(false), [active, setActive] = useState(-1);
   const [result, setResult] = useState<{ q: string; rows?: ItSearch['results']; error?: string } | null>(null);
-  const input = useRef<HTMLInputElement>(null), box = useRef<HTMLDivElement>(null), list = useId();
+  const input = useRef<HTMLInputElement>(null), box = useRef<HTMLDivElement>(null), list = useId(), itApi = useItApi();
   const q = text.trim();
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); input.current?.focus(); input.current?.select(); } };
@@ -125,11 +126,11 @@ function ConsoleSearch({ onGo }: { onGo: ItGo }) {
     if (q.length < 2) return;
     let alive = true;
     const timer = setTimeout(async () => {
-      try { const found = await api<ItSearch>('it/search?q=' + encodeURIComponent(q)); if (alive) { setResult({ q, rows: found.results }); setActive(-1); } }
+      try { const found = await itApi<ItSearch>('it/search?q=' + encodeURIComponent(q)); if (alive) { setResult({ q, rows: found.results }); setActive(-1); } }
       catch (error) { if (alive) setResult({ q, error: (error as Error).message }); }
     }, 250);
     return () => { alive = false; clearTimeout(timer); };
-  }, [q]);
+  }, [q, itApi]);
   useEffect(() => {
     if (!open) return;
     const click = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
