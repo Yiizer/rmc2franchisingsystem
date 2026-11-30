@@ -15,14 +15,17 @@ export const SIGNIN_EVENTS_PER_HOUR = 2000;
 const HOURLY_CAPS: Partial<Record<HealthService, number>> = { error: ERROR_EVENTS_PER_HOUR, signin: SIGNIN_EVENTS_PER_HOUR };
 const PRUNE_BATCH = 5000, SLOT_PREFIX = 'health-sample-slot:';
 
-/** Records one event; never throws. Error events stop at ERROR_EVENTS_PER_HOUR per rolling hour so a crash loop cannot flood the table. */
+/** Records one event; never throws. Error events stop at ERROR_EVENTS_PER_HOUR per rolling hour so a crash loop cannot flood
+ * the table, and failed sign-ins at SIGNIN_EVENTS_PER_HOUR. Successful sign-ins are never capped (nor counted), so a run of
+ * wrong passwords cannot blind the log to who got in. */
 export async function logHealth(event: HealthEvent): Promise<void> {
   try {
     const at = event.at ?? new Date().toISOString();
-    const cap = HOURLY_CAPS[event.service];
+    const failedOnly = event.service === 'signin';
+    const cap = failedOnly && event.ok ? undefined : HOURLY_CAPS[event.service];
     if (cap) {
       const since = new Date(Date.parse(at) - 3600000).toISOString();
-      const row = await db.get<{ n: number | string }>('SELECT COUNT(*) AS n FROM health_events WHERE service=? AND at>=?', event.service, since);
+      const row = await db.get<{ n: number | string }>(`SELECT COUNT(*) AS n FROM health_events WHERE service=? AND at>=?${failedOnly ? ' AND ok=0' : ''}`, event.service, since);
       if (Number(row?.n ?? 0) >= cap) return;
     }
     await db.run('INSERT INTO health_events (id,at,service,ok,ms,code,ref) VALUES (?,?,?,?,?,?,?)',

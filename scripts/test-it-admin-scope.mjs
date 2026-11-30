@@ -55,6 +55,9 @@ assert.deepEqual([...notices[0].recipientIds].sort(), [...activeHeads].sort());
 assert.equal(notices[0].inquiryId, inquiryId); assert.equal(notices[0].message, 'Check the Sent folder, then confirm.');
 assert.ok(!notices[0].recipientIds.includes('admin'));
 assert.equal(push.pushTypeForTitle('Delivery unclear'), null);
+// Phone alerts open the console screen they are about.
+const { ALERT_TITLES } = await t.load('app-alerts');
+assert.deepEqual(ALERT_TITLES.map(title => [title, push.alertUrl(title)]), [['App error', '/#it/errors'], ['Server error', '/#it/errors'], ['New problem report', '/#it/reports'], ['Error happened again', '/#it/errors'], ['Alerts paused', '/#it/errors']]);
 await service.recoverStuckMail(); // already uncertain: no second notice
 assert.equal((await t.db.all('SELECT data FROM notifications')).filter(row => JSON.parse(row.data).title === 'Delivery unclear').length, 1);
 t.pass('recoverStuckMail notifies every active Head once ("Delivery unclear", linked to the inquiry); the Admin gets none; no phone push type');
@@ -111,5 +114,16 @@ t.pass('A role change Admin -> Head in the database is checked against the Head 
   await accounts.resetPassword(head, { userId: 'cryssa', currentPassword: t.PASSWORD });
   assert.equal((await count()).length, 1, 'a reset by the Head adds no notice');
   t.pass('Admin reset of an Employee notifies every active Head once (in-app, no push type); Head resets and failed resets add none');
+
+  // The notice is part of the reset: if it cannot be written, nothing about the account changes. The Head can still reset.
+  const state = async () => ({ ...await t.db.get("SELECT data,password FROM users WHERE id='judy'"), sessions: Number((await t.db.get("SELECT COUNT(*) AS n FROM sessions WHERE user_id='judy'")).n), events: Number((await t.db.get('SELECT COUNT(*) AS n FROM security_events')).n) });
+  await t.session(t.user('judy'));
+  await t.db.run("CREATE TRIGGER no_reset_notice BEFORE INSERT ON notifications WHEN NEW.data LIKE '%Password reset by IT Admin%' BEGIN SELECT RAISE(ABORT,'notice refused'); END");
+  const before = await state();
+  await assert.rejects(accounts.resetPassword(admin, { userId: 'judy', currentPassword: t.PASSWORD }), /notice refused/);
+  assert.deepEqual(await state(), before, 'password, account, sessions and activity log unchanged');
+  assert.ok((await accounts.resetPassword(head, { userId: 'judy', currentPassword: t.PASSWORD })).temporaryPassword);
+  await t.db.run('DROP TRIGGER no_reset_notice');
+  t.pass('If the Head notice cannot be written, the IT Admin reset fails and changes nothing; the Head can still reset');
 }
 console.log('Passed ' + t.checks.length + ' checks');

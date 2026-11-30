@@ -22,20 +22,23 @@ const RATE_WINDOW_MS=15*60000,RATE_MAX_ATTEMPTS=8,IP_MAX_ATTEMPTS=60,GLOBAL_MAX_
 // The window restarts 15 minutes after its first attempt; a successful sign-in deletes the row.
 export async function checkRate(key:string,max=RATE_MAX_ATTEMPTS){
   const now=Date.now(),W=RATE_WINDOW_MS;
-  const row=await db.get<{blocked_until:number}>(`INSERT INTO auth_attempts (key,failures,window_start,blocked_until) VALUES (?,1,CAST(? AS BIGINT),0)
+  // While blocked, failures keeps counting the refused attempts, so exactly one call (the one that starts the block) sees max+1.
+  const row=await db.get<{blocked_until:number;failures:number}>(`INSERT INTO auth_attempts (key,failures,window_start,blocked_until) VALUES (?,1,CAST(? AS BIGINT),0)
     ON CONFLICT(key) DO UPDATE SET
-      failures=CASE WHEN auth_attempts.blocked_until>CAST(? AS BIGINT) THEN auth_attempts.failures WHEN CAST(? AS BIGINT)-auth_attempts.window_start>${W} THEN 1 ELSE auth_attempts.failures+1 END,
+      failures=CASE WHEN auth_attempts.blocked_until>CAST(? AS BIGINT) THEN auth_attempts.failures+1 WHEN CAST(? AS BIGINT)-auth_attempts.window_start>${W} THEN 1 ELSE auth_attempts.failures+1 END,
       window_start=CASE WHEN auth_attempts.blocked_until<=CAST(? AS BIGINT) AND CAST(? AS BIGINT)-auth_attempts.window_start>${W} THEN CAST(? AS BIGINT) ELSE auth_attempts.window_start END,
       blocked_until=CASE WHEN auth_attempts.blocked_until>CAST(? AS BIGINT) THEN auth_attempts.blocked_until
         WHEN CAST(? AS BIGINT)-auth_attempts.window_start>${W} THEN 0
         WHEN auth_attempts.failures+1>${max} THEN CAST(? AS BIGINT)+${W} ELSE 0 END
-    RETURNING blocked_until`,key,now,now,now,now,now,now,now,now,now);
-  if(row&&Number(row.blocked_until)>now)throw new AppError('Too many attempts. Wait 15 minutes before trying again.',429);
+    RETURNING blocked_until,failures`,key,now,now,now,now,now,now,now,now,now);
+  if(row&&Number(row.blocked_until)>now)throw tooMany(Number(row.failures)===max+1);
 }
+/** `startsBlock` is true once per block window per key; the health log records that one, not every refused request after it. */
+const tooMany=(startsBlock:boolean)=>Object.assign(new AppError('Too many attempts. Wait 15 minutes before trying again.',429),{startsBlock});
 /** Read-only: refuses while a key is blocked, without counting this attempt. */
 async function refuseIfBlocked(key:string){
   const row=await db.get<{blocked_until:number}>('SELECT blocked_until FROM auth_attempts WHERE key=?',key);
-  if(row&&Number(row.blocked_until)>Date.now())throw new AppError('Too many attempts. Wait 15 minutes before trying again.',429);
+  if(row&&Number(row.blocked_until)>Date.now())throw tooMany(false);
 }
 /** Rows whose window and block are both over carry no information; drop them so the table stays small. */
 export async function pruneAttempts(){const old=Date.now()-RATE_WINDOW_MS;await db.run('DELETE FROM auth_attempts WHERE blocked_until<CAST(? AS BIGINT) AND window_start<CAST(? AS BIGINT)',Date.now(),old);
@@ -43,13 +46,14 @@ export async function pruneAttempts(){const old=Date.now()-RATE_WINDOW_MS;await 
   await db.run('DELETE FROM sessions WHERE expires<?',new Date().toISOString());}
 const loginKey=(id:string)=>'login-user:'+id;
 /** `ip` is the caller's address when known (Vercel's x-forwarded-for); locally it is usually absent. */
-/** One IT-console `signin` row per attempt. `ref` is the matched staff id, or null for an unknown name: what was typed is never stored. */
+/** One IT-console `signin` row per checked attempt, and one `locked` row when a block starts (not one per refused request).
+ * `ref` is the matched staff id, or null for an unknown name: what was typed is never stored. */
 export async function authenticate(input:unknown,ip=''){
   const started=Date.now(),seen:{ref:string|null}={ref:null};
   try{const user=await verifyLogin(input,ip,seen);await logHealth({service:'signin',ok:true,ms:Date.now()-started,ref:user.id});return user;}
   catch(error){
     // Bad request shapes (validation) are not sign-in attempts; blocked and wrong-password ones are.
-    if(error instanceof AppError)await logHealth({service:'signin',ok:false,ms:Date.now()-started,code:error.status===429?'locked':error.status===401?'wrong-password':'error',ref:seen.ref});
+    if(error instanceof AppError&&(error.status!==429||(error as {startsBlock?:boolean}).startsBlock))await logHealth({service:'signin',ok:false,ms:Date.now()-started,code:error.status===429?'locked':error.status===401?'wrong-password':'error',ref:seen.ref});
     throw error;
   }
 }
@@ -66,7 +70,11 @@ async function verifyLogin(input:unknown,ip:string,seen:{ref:string|null}){
   // Constant-cost password verification also applies to unknown usernames.
   const fallback='00000000000000000000000000000000:'+ '00'.repeat(64);
   const valid=await checkPassword(body.password,row?.password||fallback);
-  if(!row||!valid||!JSON.parse(row.data).active){await checkRate(GLOBAL_KEY,GLOBAL_MAX_FAILURES).catch(()=>{});throw new AppError('The username or password is incorrect.',401);}
+  if(!row||!valid||!JSON.parse(row.data).active){
+    // The site-wide block starts here, on a wrong password; the refusals that follow are only read (refuseIfBlocked), so log it now.
+    await checkRate(GLOBAL_KEY,GLOBAL_MAX_FAILURES).catch(async error=>{if((error as {startsBlock?:boolean}).startsBlock)await logHealth({service:'signin',ok:false,code:'locked',ref:null});});
+    throw new AppError('The username or password is incorrect.',401);
+  }
   await db.run('DELETE FROM auth_attempts WHERE key=?',key);return JSON.parse(row.data) as Staff;
 }
 export async function verifyCurrent(user:Staff,password:string){
@@ -90,6 +98,7 @@ export async function updateOwnAccount(user:Staff,input:unknown){
     if(body.password)await db.run('UPDATE users SET password=? WHERE id=?',await hashPassword(body.password),user.id);
     await db.run('DELETE FROM sessions WHERE user_id=?',user.id);
     await db.run('DELETE FROM inquiry_activity WHERE user_id=?',user.id);
+    if(body.password)await dropPhones(user.id);
     await securityEvent(user,'Changed own account credentials; all sessions revoked');return updated;
   });
 }
@@ -146,6 +155,7 @@ export async function updateAccount(user:Staff,input:unknown){
     if(!after.some(u=>u.active&&canApproveProposal(u)))throw new AppError('Keep at least one active approver.');
     if(!after.some(u=>u.active&&u.role==='Head'))throw new AppError('At least one active Head is required.');
     await db.run('UPDATE users SET data=? WHERE id=?',JSON.stringify(updated),body.id);await db.run('DELETE FROM sessions WHERE user_id=?',body.id);await db.run('DELETE FROM inquiry_activity WHERE user_id=?',body.id);
+    if(!updated.active||updated.role!==target.role)await dropPhones(body.id);
     await securityEvent(user,'Updated staff account '+body.id+' ('+updated.role+(updated.active?'':', inactive')+')');
   });
   return {ok:true};
@@ -156,7 +166,7 @@ export async function resetPassword(user:Staff,input:unknown){
   const body=z.object({userId:z.string().max(100),currentPassword:z.string().min(1).max(200)}).strict().parse(input);
   if(body.userId===user.id)throw new AppError('Change your own password in Settings.');
   await verifyCurrent(user,body.currentPassword);
-  const result=await transaction(async()=>{
+  return await transaction(async()=>{
     await db.lock('users-admin');
     const target=(await allUsers()).find(u=>u.id===body.userId);if(!target)throw new AppError('Staff member not found',404);
     // An Admin holding a reset password could sign in as that person. So an Admin may reset only Employee accounts;
@@ -165,17 +175,22 @@ export async function resetPassword(user:Staff,input:unknown){
     const temporaryPassword=randomBytes(18).toString('base64url'),updated:Staff={...target,mustChangePassword:true};
     await db.run('UPDATE users SET data=?,password=? WHERE id=?',JSON.stringify(updated),await hashPassword(temporaryPassword),target.id);
     await db.run('DELETE FROM sessions WHERE user_id=?',target.id);await db.run('DELETE FROM inquiry_activity WHERE user_id=?',target.id);
+    await dropPhones(target.id);
     await clearAttempts(target);
     await securityEvent(user,'Reset password and signed out '+target.id);
+    // PO decision 2026-11-29: every reset by the IT Admin is visible to the Heads. So the notice is part of the reset, with no
+    // catch: if it cannot be written, the reset does not happen (the Head can still reset). In-app only: this title has no
+    // push type, so nothing leaves the server from inside the transaction.
+    if(user.role==='Admin'){
+      const time=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Manila'}).format(new Date());
+      await notify({id:'',fields:{}} as unknown as InquiryRecord,'Password reset by IT Admin',`${target.name}'s password was reset at ${time}.`,(await allUsers()).filter(u=>u.active&&u.role==='Head').map(u=>u.id));
+    }
     return {user:updated,temporaryPassword};
   });
-  // PO decision 2026-11-29: every reset by the IT Admin is visible. Written after the reset commits, in-app only (no push type), never fails the reset.
-  if(user.role==='Admin')try{
-    const time=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Manila'}).format(new Date());
-    await notify({id:'',fields:{}} as unknown as InquiryRecord,'Password reset by IT Admin',`${result.user.name}'s password was reset at ${time}.`,(await allUsers()).filter(u=>u.active&&u.role==='Head').map(u=>u.id));
-  }catch{console.error('[accounts] reset notice failed: RESET_NOTICE_FAILED');}
-  return result;
 }
+/** A reset, a password or role change and a deactivation also drop the account's phone-alert subscriptions, inside the same
+ * transaction: a phone someone else holds must not keep receiving that account's alerts. The person turns them on again. */
+export async function dropPhones(userId:string){await db.run('DELETE FROM push_subscriptions WHERE user_id=?',userId);}
 export async function clearAttempts(target:Staff){for(const login of new Set([target.email,target.username||target.id]))await db.run('DELETE FROM auth_attempts WHERE key=?','login:'+tokenHash(login.toLowerCase()));await db.run('DELETE FROM auth_attempts WHERE key=?',loginKey(target.id));await db.run('DELETE FROM auth_attempts WHERE key=?','settings:'+target.id);}
 /** Head and Admin: clears the sign-in lockout (too many wrong passwords) without changing the password. */
 export async function unlockAccount(user:Staff,input:unknown){

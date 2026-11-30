@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { setup } from './feedback-harness.mjs';
 
 const t = await setup('login-limits');
-const accounts = await t.load('accounts');
+const [accounts, health] = await Promise.all(['accounts', 'health-log'].map(t.load));
 const PW = t.PASSWORD, db = t.db, head = t.user('emerson');
 const login = (email, password, ip = '') => t.status(accounts.authenticate({ email, password }, ip));
 const reset = () => db.run('DELETE FROM auth_attempts');
@@ -36,10 +36,14 @@ t.pass('Per-IP limit: 60 attempts per 15 minutes, not reset by a correct passwor
 
 // 5. Site-wide: 300 wrong passwords from many addresses and names block every sign-in.
 await reset();
+const section5 = new Date().toISOString();
 for (let i = 0; i < 300; i++) assert.equal(await login('spread' + i, 'x', '10.0.' + Math.floor(i / 50) + '.' + (i % 50)), 401);
 assert.equal(await login('cryssa', PW, '192.0.2.1'), 200, 'sign-ins still work at 300 failures');
 assert.equal(await login('nobody-final', 'x', '192.0.2.2'), 401, 'the 301st failure is still answered normally');
 assert.equal(await login('cryssa', PW, '192.0.2.3'), 429, 'after 301 failures every sign-in waits');
+for (let i = 0; i < 5; i++) assert.equal(await login('judy', PW, '192.0.2.4'), 429);
+const siteLocks = (await health.healthRows(section5, ['signin'])).filter(r => r.code === 'locked' && r.ref === null);
+assert.equal(siteLocks.length, 1, 'the site-wide block is logged once, when it starts');
 t.pass('Site-wide limit: more than 300 wrong passwords in 15 minutes pauses all sign-ins');
 
 // 6. Pruning drops rows whose window and block are both over, and keeps live ones.

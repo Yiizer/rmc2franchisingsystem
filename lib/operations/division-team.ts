@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { AppError, db, hashPassword, transaction } from './database';
 import { isAppError } from './errors';
 import { canManageDivisionSoas } from './permissions';
-import { checkRate, clearAttempts, phoneField, securityEvent, unique, username, verifyCurrent } from './accounts';
+import { checkRate, clearAttempts, dropPhones, phoneField, securityEvent, unique, username, verifyCurrent } from './accounts';
 import type { Staff, TeamMember } from './types';
 import { getDivisionTable } from './division-table';
 import { divisionBranches, listedBranch } from './owner-access';
@@ -75,6 +75,7 @@ export async function deactivateSoa(session: Staff, id: string, input: unknown) 
     const target = await ownSoa(head, id), updated: Staff = { ...target, active: false };
     await db.run('UPDATE users SET data=? WHERE id=?', JSON.stringify(updated), target.id);
     await db.run('DELETE FROM sessions WHERE user_id=?', target.id); await db.run('DELETE FROM inquiry_activity WHERE user_id=?', target.id);
+    await dropPhones(target.id);
     await securityEvent(head, 'Deactivated SOA account ' + target.id + ' in ' + head.division);
     return { user: member(updated, await getDivisionTable()) };
   });
@@ -90,6 +91,7 @@ export async function resetSoaPassword(session: Staff, id: string, input: unknow
     const target = await ownSoa(head, id), temporaryPassword = randomBytes(18).toString('base64url'), updated: Staff = { ...target, mustChangePassword: true };
     await db.run('UPDATE users SET data=?,password=? WHERE id=?', JSON.stringify(updated), await hashPassword(temporaryPassword), target.id);
     await db.run('DELETE FROM sessions WHERE user_id=?', target.id); await db.run('DELETE FROM inquiry_activity WHERE user_id=?', target.id);
+    await dropPhones(target.id);
     await clearAttempts(target);
     await securityEvent(head, 'Reset password and signed out SOA ' + target.id + ' in ' + head.division);
     return { temporaryPassword };
