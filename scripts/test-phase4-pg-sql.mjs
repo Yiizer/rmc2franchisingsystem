@@ -57,7 +57,7 @@ await check('login rate limit: one atomic upsert with matching placeholders, 429
   await accounts.checkRate('login:x');
   assertWellFormed();
   assert.equal(log.length, 1);
-  assert.match(log[0].query, /^INSERT INTO auth_attempts .*\sON CONFLICT\(key\) DO UPDATE SET\s.*\sRETURNING blocked_until$/s);
+  assert.match(log[0].query, /^INSERT INTO auth_attempts .*\sON CONFLICT\(key\) DO UPDATE SET\s.*\sRETURNING blocked_until,failures$/s); // failures tells the call that starts a block (one locked row per block)
   assert.equal(log[0].where, 'pool', 'autocommit: the attempt is counted even if the request later fails');
   handler = () => rows([{ blocked_until: Date.now() + 60000 }]);
   await assert.rejects(accounts.checkRate('login:x'), e => e.status === 429);
