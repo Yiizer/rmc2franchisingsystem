@@ -152,26 +152,36 @@ export type CrashReport = ProblemReport & { kind: 'error'; source: CrashSource; 
 export type ItCell = 'ok' | 'warn' | 'bad' | 'none';
 export type ItScreen = 'overview' | 'errors' | 'reports' | 'emails' | 'inbox' | 'signins' | 'sessions' | 'storage' | 'activity' | 'accounts' | 'integrations' | 'settings';
 export type ItServiceName = 'inbox' | 'database' | 'storage' | 'pdf' | 'email' | 'push';
-/** A service row: `now` is one or two words, `detail` at most 40 characters (the long explanation goes to the attention item).
+/** A service row (redesign 2026-11-30): `name` is the plain name ("Receiving forms"), `tech` the technical one ("inbox check"),
+ * `now` the pill text, `say` one plain sentence of at most 70 characters on what the state means.
  * `counts` has 24 entries in the same order as `cells`: the service's health rows that hour (ok and failed). */
-export type ItServiceRow = { service: ItServiceName; state: 'ok' | 'warn' | 'bad' | 'unknown'; now: string; detail: string; cells: ItCell[]; counts: ItHourCount[]; action?: 'run-inbox' | 'view-emails' };
+export type ItServiceRow = { service: ItServiceName; name: string; tech: string; state: 'ok' | 'warn' | 'bad' | 'unknown'; now: string; say: string; cells: ItCell[]; counts: ItHourCount[] };
 export type ItHourCount = { ok: number; failed: number };
 export type ItLatestError = { id: string; message: string; page: string; count: number; lastAt: string; status: ProblemReportStatus };
-export type ItAttention = { tone: 'bad' | 'warn'; title: string; detail: string; screen: ItScreen; ref?: string; action: string };
-/** errors.perHour: 24 counts, oldest first, same hours as the cells. spike.hour is the index into perHour. */
+/** What "Copy details for the developer" copies. Codes and ids only, never client data. `when` is an ISO time. */
+export type ItAttentionDetails = { what: string; when?: string; service?: string; code?: string; errorId?: string; version: string; page?: string };
+/** One button per item: `run` runs a check here (the inbox check, or the full monitoring check); otherwise it opens `screen`. */
+export type ItAttentionAction = { label: string; run?: 'inbox' | 'check'; screen?: ItScreen; ref?: string };
+export type ItAttention = { tone: 'bad' | 'warn'; title: string; say: string; action: ItAttentionAction; details: ItAttentionDetails };
+/** errors.perHour: 24 counts, oldest first, same hours as the cells. spike.hour is the index into perHour; spike.label is a
+ * plain sentence ("The spike at 10:00 started right after …"). errors.problems: how many different errors. */
 export type ItOverview = {
-  /** verdict.checked: the database and storage rows have a current sample; without it there is no "All working". */
+  /** verdict.checked: the database and storage rows have a current sample; without it there is no "Everything is working".
+   * verdict.first: the first problem in plain words ("new forms aren't coming in"). */
   checkedAt: string; verdict: { problems: number; checked: boolean; first?: string }; services: ItServiceRow[];
-  errors: { total: number; perHour: number[]; kinds: { id: string; message: string; count: number }[]; spike?: { hour: number; label: string } };
+  errors: { total: number; problems: number; perHour: number[]; kinds: { id: string; message: string; count: number }[]; spike?: { hour: number; label: string } };
   latestErrors: ItLatestError[]; attention: ItAttention[];
-  today: { signedIn: number; activeAccounts: number; wrongPasswords: number; locked: number; emailsSent: number; emailsFailed: number; pdfsMade: number; pdfsFailed: number };
-  activity: { at: string; actor: string; action: string }[];
+  /** Since midnight Manila, except emailsWaiting and lockedNow (right now). */
+  today: { signedIn: number; activeAccounts: number; wrongPasswords: number; lockedNow: number; emailsSent: number; emailsWaiting: number; emailsFailed: number; pdfsMade: number; pdfsFailed: number };
+  /** text: the event as a plain sentence ("You unlocked Jefferson."); action: the stored action (addresses masked), for events
+   * the console cannot word yet. */
+  activity: { at: string; actor: string; text: string; action: string }[];
 };
 export type ItEmailStatus = 'sent' | 'waiting' | 'failed' | 'unclear';
 export type ItEmails = { rows: { id: string; kind: string; reference: string; status: ItEmailStatus; attempts: number; code: string | null; createdAt: string; updatedAt: string }[]; counts: Record<ItEmailStatus, number> };
 export type ItInbox = { lastOk?: string; lastFailure?: { at: string; code: string }; perHour: { ok: number; failed: number }[]; addedPerDay: { day: string; added: number; imported: number }[] };
 export type ItSignins = { perHour: { ok: number; failed: number }[]; locked: { id: string; name: string; until: string }[]; failures: { id: string; name: string; count: number; lastAt: string }[] };
 export type ItSessions = { rows: { id: string; name: string; role: StaffRole; sessions: number; lastSignIn?: string; expires: string }[] };
-export type ItActivity = { rows: { at: string; actorId: string; actor: string; action: string }[] };
+export type ItActivity = { rows: { at: string; actorId: string; actor: string; text: string; action: string }[] };
 export type ItSearch = { results: { screen: ItScreen; ref: string; label: string }[] };
 export type ItBootstrap = { user: Staff; users: Staff[]; notices: Notice[]; mail: MailStatus };

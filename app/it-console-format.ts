@@ -1,4 +1,6 @@
-// Manila time, wording and address rules shared by the IT console's screens. A leaf module: it imports nothing from the app.
+// Manila time, wording and address rules shared by the IT console's screens. A leaf module: it imports nothing from the app
+// (types only).
+import type { ItAttentionDetails, ItScreen } from '@/lib/operations/types';
 export const HOUR = 3600000, DAY = 86400000, MANILA = 8 * HOUR;
 const clockFmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Manila' });
 const weekdayFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: 'Asia/Manila' });
@@ -40,3 +42,31 @@ export const unclearAsk = (kind: string) => kind === 'proposal' ? 'Ask the Head 
 /** Emails with no recorded send attempt show a dash, not "0" attempts or "None" for the last error. */
 export const attemptsText = (attempts: number) => attempts ? String(attempts) : '–';
 export const noErrorText = (attempts: number) => attempts ? 'None' : '–';
+
+// ---- The six menu items (redesign 2026-11-30, mockup v5) ----
+
+export type ItSection = 'overview' | 'problems' | 'email' | 'people' | 'storage' | 'activity' | 'settings';
+/** System health, Problems, Email, People, Storage, Activity log in the sidebar; Settings behind the gear at its foot. */
+export const SECTION_LABELS: Record<ItSection, string> = { overview: 'System health', problems: 'Problems', email: 'Email', people: 'People', storage: 'Storage', activity: 'Activity log', settings: 'Settings' };
+/** Bridge until the detail screens are rebuilt (R2): each menu item shows the old screens it replaces as views, first one by
+ * default. Every old #it/<screen> address therefore still opens, inside its new menu item. */
+export const SECTION_VIEWS: Record<ItSection, { screen: ItScreen; label: string }[]> = {
+  overview: [{ screen: 'overview', label: 'System health' }],
+  problems: [{ screen: 'errors', label: 'Found by the app' }, { screen: 'reports', label: 'Reported by staff' }],
+  email: [{ screen: 'emails', label: 'Sent emails' }, { screen: 'inbox', label: 'Receiving forms' }],
+  people: [{ screen: 'signins', label: 'Sign-in problems' }, { screen: 'sessions', label: 'Signed in now' }, { screen: 'accounts', label: 'Reset a password' }],
+  storage: [{ screen: 'storage', label: 'Storage' }],
+  activity: [{ screen: 'activity', label: 'Activity log' }],
+  settings: [{ screen: 'settings', label: 'Your account' }, { screen: 'integrations', label: 'Email connection' }],
+};
+export const sectionOf = (screen: ItScreen): ItSection => (Object.keys(SECTION_VIEWS) as ItSection[]).find(section => SECTION_VIEWS[section].some(view => view.screen === screen)) || 'overview';
+
+const fullFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Manila' });
+/** "Copy details for the developer": one plain-text block, a line per known fact (what, when, service, code, error ID, app
+ * version, page). Only what the server put in `details`: codes and ids, never client data. */
+export function detailsText(details: ItAttentionDetails): string {
+  const ms = Date.parse(details.when || '');
+  const lines: [string, string | undefined][] = [['What', details.what], ['When', Number.isFinite(ms) ? fullFmt.format(new Date(ms)) + ' (Manila)' : undefined], ['Service', details.service],
+    ['Code', details.code], ['Error ID', details.errorId], ['App version', details.version], ['Page', details.page]];
+  return lines.filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`).join('\n');
+}

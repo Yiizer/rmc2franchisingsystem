@@ -15,7 +15,24 @@ const at = (z) => new Date(z).toISOString();
 const log = (e) => health.logHealth(e);
 const none24 = Array(24).fill('none');
 // The harness has no inbound mailbox, so most checks pass inboxConnected: true; section 4d checks the not-set-up case.
-const ov = (opts = {}) => con.itOverview(admin, NOW, { inboxConnected: true, ...opts });
+// Every overview answer: each row has its plain and technical name and a plain sentence of at most 70 characters; every
+// attention item has a title, a sentence, one action and the details block for the developer.
+const NAMES = { inbox: ['Receiving forms', 'inbox check'], database: ['Saving data', 'database'], storage: ['Storing files', 'file storage'], pdf: ['Making PDFs', 'PDF converter'], email: ['Sending emails', 'outgoing email'], push: ['Phone alerts', 'push notifications'] };
+const PILLS = ['Working', 'Some failed', 'Some waiting', 'Unclear', 'Not working', 'Not set up', 'Waiting for the first check', 'Not checked lately'];
+function shape(view) {
+  for (const s of view.services) {
+    assert.deepEqual([s.name, s.tech], NAMES[s.service], s.service);
+    assert.ok(s.say && s.say.length <= 70, s.service + ' says ' + JSON.stringify(s.say) + ' (' + s.say.length + ')');
+    assert.ok(PILLS.includes(s.now), s.service + ': ' + s.now);
+    assert.equal(s.detail, undefined); assert.equal(s.action, undefined);
+  }
+  for (const a of view.attention) {
+    assert.ok(a.title && a.say && a.action?.label && (a.action.run || a.action.screen), JSON.stringify(a));
+    assert.ok(a.details?.what && a.details.version, JSON.stringify(a.details));
+  }
+  return view;
+}
+const ov = async (opts = {}) => shape(await con.itOverview(admin, NOW, { inboxConnected: true, ...opts }));
 const zero24 = Array.from({ length: 24 }, () => ({ ok: 0, failed: 0 }));
 
 // 1. Fresh database
@@ -62,8 +79,9 @@ await t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALU
   JSON.stringify({ id: 'ob-wait', createdAt: iso(-25), email: { to: 'agent@client.test', subject: 'Proposal — Secret Client Corp', body: 'Dear Agent' }, filename: 'x.pdf', error: '' }));
 o = await ov();
 const email = o.services.find(s => s.service === 'email');
-assert.equal(email.state, 'warn'); assert.equal(email.action, 'view-emails');
-assert.ok(o.attention.some(a => a.screen === 'emails'));
+assert.equal(email.state, 'warn'); assert.equal(email.now, 'Some waiting'); assert.match(email.say, /^1 waiting over 15 min, the oldest since \d\d:\d\d\.$/);
+assert.ok(o.attention.some(a => a.action.screen === 'emails' && a.action.label === 'View emails' && a.title === '1 email waiting to be sent'));
+assert.equal(o.today.emailsWaiting, 1);
 assert.ok(o.verdict.problems >= 1 && o.verdict.first);
 t.pass('an outbox row waiting 25 minutes: email warn and an attention item for the Emails screen');
 // failed in the last 24h with no later success: bad; a later sent mail for the same inquiry clears it
@@ -78,17 +96,19 @@ t.pass('a failed email is bad until a later send for the same inquiry succeeds')
 await t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)', 'ob-unclear', inq, 101, 'proposal', 'uncertain', JSON.stringify({ id: 'ob-unclear', createdAt: iso(-5), error: '' }));
 o = await ov();
 assert.notEqual(o.services.find(s => s.service === 'email').state, 'ok'); assert.equal(o.services.find(s => s.service === 'email').state, 'warn');
-assert.ok(o.attention.some(a => a.screen === 'emails' && /deliver/.test(a.title)));
+assert.ok(o.attention.some(a => a.action.screen === 'emails' && a.title === '1 email may not have arrived'));
+assert.equal(o.services.find(s => s.service === 'email').now, 'Unclear');
 t.pass('an unclear outbox row makes the email row warn and keeps its attention item');
 
 // 4c. Inbox Missed: app in use in the last 30 minutes, no ok inbox row in that time. "In use" needs a sample at least 2 minutes
 // old, so the first visit after idle time (whose own check is still running) is not called missed.
 await log({ service: 'database', ok: true, ms: 2, at: iso(-1) });
-assert.notEqual((await ov()).services.find(s => s.service === 'inbox').now, 'Missed', 'only a 1-minute-old sample');
+assert.notEqual((await ov()).services.find(s => s.service === 'inbox').state, 'bad', 'only a 1-minute-old sample');
 t.pass('a database sample under 2 minutes old does not count as "in use" for the Missed rule');
 await log({ service: 'database', ok: true, ms: 2, at: iso(-10) });
 let ib0 = (await ov()).services.find(s => s.service === 'inbox');
-assert.equal(ib0.state, 'bad'); assert.equal(ib0.now, 'Missed'); assert.equal(ib0.action, 'run-inbox');
+assert.equal(ib0.state, 'bad'); assert.equal(ib0.now, 'Not working');
+assert.ok((await ov()).attention.some(a => a.action.run === 'inbox' && a.action.label === 'Try again'));
 await log({ service: 'inbox', ok: true, ms: 30, at: iso(-5) });
 ib0 = (await ov()).services.find(s => s.service === 'inbox');
 assert.equal(ib0.state, 'ok');
@@ -97,19 +117,22 @@ t.pass('inbox is Missed (bad) when the app was in use for 30 minutes without an 
 // 4d. Short copy, and an inbox that is not set up (no inbound mailbox configured)
 await t.db.run('DELETE FROM health_events WHERE service=? AND at=?', 'inbox', iso(-5));
 o = await ov();
-assert.equal(o.services.find(s => s.service === 'inbox').now, 'Missed');
-assert.equal(o.verdict.first, 'Inbox check missed', o.verdict.first);
-for (const s of o.services) { assert.ok(s.detail.length <= 40, s.service + ': ' + s.detail); assert.equal(s.counts.length, 24); }
-const missed = o.attention.find(a => a.screen === 'inbox');
-assert.equal(missed.title, 'Inbox check missed'); assert.ok(missed.detail.length > 40 && /30 minutes/.test(missed.detail), missed.detail);
+const missedRow = o.services.find(s => s.service === 'inbox');
+assert.equal(missedRow.now, 'Not working'); assert.equal(missedRow.say, 'No inbox check has worked since 08:14.');
+assert.equal(o.verdict.first, "new forms aren't coming in", o.verdict.first);
+for (const s of o.services) assert.equal(s.counts.length, 24);
+const missed = o.attention.find(a => a.action.run === 'inbox');
+assert.equal(missed.title, "New franchise forms aren't coming in");
+assert.equal(missed.say, "The inbox hasn't been checked since 08:14, so forms sent after that aren't in the app yet.");
+assert.deepEqual([missed.details.service, missed.details.code, missed.details.version], ['Inbox check', 'missed', 'local']);
 const before = o.verdict.problems;
 o = await ov({ inboxConnected: false });
 const notSet = o.services.find(s => s.service === 'inbox');
-assert.equal(notSet.state, 'unknown'); assert.equal(notSet.now, 'Not set up'); assert.deepEqual(notSet.cells, none24); assert.equal(notSet.action, undefined);
-assert.equal(o.verdict.problems, before - 1); assert.ok(!o.attention.some(a => a.screen === 'inbox'));
+assert.equal(notSet.state, 'unknown'); assert.equal(notSet.now, 'Not set up'); assert.deepEqual(notSet.cells, none24); assert.equal(notSet.say, 'No inbox is connected to the app yet.');
+assert.equal(o.verdict.problems, before - 1); assert.ok(!o.attention.some(a => a.action.run === 'inbox'));
 assert.equal((await con.itOverview(admin, NOW)).services.find(s => s.service === 'inbox').now, 'Not set up', 'default: the harness has no inbound mailbox');
 await log({ service: 'inbox', ok: true, ms: 30, at: iso(-5) });
-t.pass('service details fit 40 characters, the verdict reads "Inbox check missed", and an inbox that is not set up is grey and not a problem');
+t.pass('rows say what they mean in plain words, the verdict reads "new forms aren\'t coming in", and an inbox that is not set up is grey and not a problem');
 
 // 5. Errors per hour, kinds, spike label
 const mk = (id, message, status = 'new') => t.db.run('INSERT INTO problem_reports(id,at,user_id,status,data) VALUES (?,?,?,?,?)', id, iso(-200), 'cryssa', status,
@@ -124,7 +147,10 @@ o = await ov();
 assert.equal(o.errors.total, 7); assert.equal(o.errors.perHour.reduce((a, b) => a + b, 0), 7);
 assert.deepEqual(o.errors.kinds.map(k => k.count), [4, 2, 1]);
 assert.equal(o.errors.kinds[0].id, 'err-aaa'); assert.equal(o.errors.kinds[0].message, 'TypeError: a is undefined');
-assert.ok(o.errors.spike, 'spike'); assert.ok(o.errors.spike.label.includes(tmpl.name), o.errors.spike.label); assert.match(o.errors.spike.label, /10:38/);
+assert.ok(o.errors.spike, 'spike'); assert.equal(o.errors.spike.label, `The spike at 10:00 started right after the template "${tmpl.name}" was published at 10:38.`);
+assert.equal(o.errors.problems, 3, 'three different errors');
+const jumped = o.attention.find(a => a.title === 'Errors jumped');
+assert.deepEqual([jumped.action.label, jumped.action.screen, jumped.action.ref, jumped.details.errorId, jumped.details.page, jumped.details.service], ['Open problem', 'errors', 'err-aaa', 'err-aaa', 'Dashboard', 'App errors']);
 assert.equal(o.latestErrors.length, 3); assert.ok(o.attention.length >= 1 && o.attention.length <= 5);
 t.pass('errors: per-hour sums to 7, kinds 4/2/1, the spike names the template published at 10:38');
 
@@ -135,7 +161,8 @@ await log({ service: 'signin', ok: false, ref: null, code: 'locked', at: iso(-14
 await log({ service: 'signin', ok: true, ref: 'emerson', at: '2026-11-28T15:00:00Z' }); // before Manila midnight
 await log({ service: 'pdf', ok: true, at: iso(-12) }); await log({ service: 'pdf', ok: false, code: 'http-500', at: iso(-11) });
 o = await ov();
-assert.equal(o.today.signedIn, 1); assert.equal(o.today.wrongPasswords, 1); assert.equal(o.today.locked, 1);
+assert.equal(o.today.signedIn, 1); assert.equal(o.today.wrongPasswords, 1); assert.equal(o.today.lockedNow, 0); assert.equal(o.today.emailsWaiting, 0);
+assert.equal(o.services.find(s => s.service === 'pdf').say, '1 made today, 1 failed since 11:09.');
 assert.equal(o.today.pdfsMade, 1); assert.equal(o.today.pdfsFailed, 1); assert.equal(o.today.emailsSent, 1);
 t.pass('today counters start at midnight Manila');
 
@@ -169,6 +196,8 @@ assert.ok(!JSON.stringify(ss).includes('tok-'));
 await t.db.run('INSERT INTO security_events(id,at,actor_id,action) VALUES (?,?,?,?)', 'se1', iso(-5), 'admin', 'Unlocked sign-in for cryssa');
 const act = await con.itActivity(admin, NOW);
 assert.equal(act.rows[0].action, 'Unlocked sign-in for cryssa'); assert.equal(act.rows[0].actorId, 'admin');
+const first = person => person.name.split(' ')[0];
+assert.equal(act.rows[0].text, `You unlocked ${first(cryssa)}.`);
 const ib = await con.itInbox(admin, NOW);
 assert.equal(ib.perHour.length, 24); assert.ok(ib.lastOk); assert.equal(ib.addedPerDay.length, 7);
 const found = await con.itSearch(admin, 'err-aa'); assert.deepEqual(found.results.map(r => [r.screen, r.ref]), [['errors', 'err-aaa']]);
@@ -216,21 +245,23 @@ t.pass('every it view answers 403 to anyone but the Admin');
 // 12. No green when nothing was checked. A later time, so every row above is outside the windows.
 const LATER = NOW + 40 * 86400000;
 const later = (offsetMin) => new Date(LATER + offsetMin * 60000).toISOString();
-const ovl = () => con.itOverview(admin, LATER, { inboxConnected: true });
+const ovl = async () => shape(await con.itOverview(admin, LATER, { inboxConnected: true }));
 const row = (view, service) => view.services.find(s => s.service === service);
 await t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)', 'ob-old', inq, 3000, 'proposal', 'sent', JSON.stringify({ createdAt: later(-3 * 1440) }));
 o = await ovl();
 assert.equal(o.verdict.problems, 0); assert.equal(o.verdict.checked, false);
-assert.deepEqual([row(o, 'email').state, row(o, 'email').now], ['unknown', 'Not checked yet'], 'an email sent 3 days ago says nothing about today');
+assert.deepEqual([row(o, 'email').state, row(o, 'email').now, row(o, 'email').say], ['unknown', 'Waiting for the first check', 'No email sent in the last 24 hours.'], 'an email sent 3 days ago says nothing about today');
 await log({ service: 'database', ok: true, ms: 2, at: later(-20) }); await log({ service: 'storage', ok: true, ms: 9, at: later(-20) });
 o = await ovl();
 assert.deepEqual([row(o, 'database').state, row(o, 'storage').state, o.verdict.checked], ['unknown', 'unknown', false], 'samples older than 15 minutes');
-assert.equal(row(o, 'database').detail, 'Last check 20 min ago');
+assert.deepEqual([row(o, 'database').now, row(o, 'database').say], ['Not checked lately', 'Last checked 20 min ago. Checks run while the app is in use.']);
 await log({ service: 'database', ok: true, ms: 2, at: later(-14) });
 assert.equal((await ovl()).verdict.checked, false, 'storage is still stale');
 await log({ service: 'storage', ok: true, ms: 9, at: later(-14) }); await log({ service: 'inbox', ok: true, ms: 9, at: later(-14) });
 o = await ovl();
 assert.deepEqual([row(o, 'database').state, row(o, 'storage').state, o.verdict.checked, o.verdict.problems], ['ok', 'ok', true, 0]);
+assert.equal(row(o, 'database').say, 'Answers in 2 ms. Normal.');
+assert.match(row(o, 'storage').say, /^Saved and private\. Last checked \d\d:\d\d\.$/);
 await log({ service: 'email', ok: true, ms: 700, ref: 'ob-old', at: later(-60) });
 assert.deepEqual([row(await ovl(), 'email').state, row(await ovl(), 'email').now], ['ok', 'Working']);
 t.pass('verdict.checked needs a database and storage sample under 15 minutes old; the email row is "Working" only after a send attempt in 24 hours');
@@ -239,10 +270,10 @@ t.pass('verdict.checked needs a database and storage sample under 15 minutes old
 await log({ service: 'push', ok: false, code: 'sent:2 removed:0 failed:1', at: later(-200) });
 o = await ovl();
 const partialHour = row(o, 'push').counts.findIndex(c => c.failed);
-assert.deepEqual([row(o, 'push').state, row(o, 'push').detail, row(o, 'push').cells[partialHour]], ['warn', '1 of 3 phones not reached', 'warn']);
+assert.deepEqual([row(o, 'push').state, row(o, 'push').now, row(o, 'push').say, row(o, 'push').cells[partialHour]], ['warn', 'Some failed', 'The last alert reached 2 of 3 phones.', 'warn']);
 await log({ service: 'push', ok: false, code: 'sent:0 removed:0 failed:2', at: later(-10) });
 o = await ovl();
-assert.equal(row(o, 'push').state, 'bad'); assert.equal(row(o, 'push').cells[23], 'bad'); assert.match(row(o, 'push').detail, /^Last worked 3 h/);
+assert.equal(row(o, 'push').state, 'bad'); assert.equal(row(o, 'push').cells[23], 'bad'); assert.match(row(o, 'push').say, /^No phone got the last alert, at \d\d:\d\d\.$/);
 await log({ service: 'push', ok: true, code: 'sent:3 removed:0 failed:0', at: later(-5) });
 assert.equal(row(await ovl(), 'push').state, 'warn', 'working again, with a failure in the last hour');
 t.pass('phone alerts: a partly failed batch is amber in the row and the strip; all failed is red');
@@ -251,15 +282,40 @@ t.pass('phone alerts: a partly failed batch is amber in the row and the strip; a
 const unclearBox = (id, kind, version) => t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)', id, inq, version, kind, 'uncertain', JSON.stringify({ createdAt: later(-30) }));
 await unclearBox('ob-u-details', 'details', 3001);
 o = await ovl();
-let listed = o.attention.filter(a => a.screen === 'emails');
-assert.equal(listed.length, 1, JSON.stringify(listed)); assert.equal(listed[0].detail, 'Check the Sent folder.');
+let listed = o.attention.filter(a => a.action.screen === 'emails');
+assert.equal(listed.length, 1, JSON.stringify(listed)); assert.equal(listed[0].say, 'Check the Sent folder.');
 await unclearBox('ob-u-proposal', 'proposal', 3002);
-listed = (await ovl()).attention.filter(a => a.screen === 'emails');
-assert.equal(listed.length, 1); assert.equal(listed[0].title, '2 emails may not have been delivered'); assert.equal(listed[0].detail, 'Check the Sent folder. The Head confirms the proposal replies.');
-assert.equal(row(await ovl(), 'email').now, 'Delivery unclear');
+listed = (await ovl()).attention.filter(a => a.action.screen === 'emails');
+assert.equal(listed.length, 1); assert.equal(listed[0].title, '2 emails may not have arrived'); assert.equal(listed[0].say, 'Check the Sent folder. The Head confirms the proposal replies.');
+assert.deepEqual([row(await ovl(), 'email').now, row(await ovl(), 'email').say], ['Unclear', '2 emails may not have arrived.']);
 await t.db.run("DELETE FROM outbox WHERE id='ob-u-details'");
-assert.equal((await ovl()).attention.find(a => a.screen === 'emails').detail, 'The Head confirms these after checking the Sent folder.');
+assert.equal((await ovl()).attention.find(a => a.action.screen === 'emails').say, 'The Head confirms these after checking the Sent folder.');
 t.pass('unclear emails appear once in Needs attention, and only proposal replies point to the Head');
+
+// 14b. Activity in plain words: staff first names, "You" for the viewing Admin, the stored text when there is no wording.
+const event = (id, actor, action, min) => t.db.run('INSERT INTO security_events(id,at,actor_id,action) VALUES (?,?,?,?)', id, later(min), actor, action);
+await event('se-reset', 'admin', 'Reset password and signed out cryssa', -9);
+await event('se-div', 'emerson', 'Updated the division table (4 divisions, 9 branches; added North)', -8);
+await event('se-pub', 'emerson', 'Published template ' + tmpl.id + ' source abc123', -7);
+await event('se-files', 'admin', 'Deleted 6 unused stored files', -6);
+await event('se-own', 'cryssa', 'Changed own account credentials; all sessions revoked', -5);
+await event('se-head-reset', 'emerson', 'Reset password and signed out cryssa', -4);
+await event('se-odd', 'emerson', 'Exported something new for ops@rmc2.test', -3);
+const plain = (await con.itActivity(admin, LATER)).rows.slice(0, 7).map(r => r.text);
+assert.deepEqual(plain, [
+  'Exported something new for [email]',
+  `${first(head)} reset ${first(cryssa)}'s password.`,
+  `${first(cryssa)} changed their own sign-in details.`,
+  'You deleted 6 unused files.',
+  `${first(head)} published the template "${tmpl.name}".`,
+  `${first(head)} changed the division list.`,
+  `You reset ${first(cryssa)}'s password. The Head was told.`,
+]);
+const overviewActivity = (await ovl()).activity;
+assert.equal(overviewActivity.length, 5); assert.equal(overviewActivity[1].text, `${first(head)} reset ${first(cryssa)}'s password.`);
+assert.equal(overviewActivity[0].action, 'Exported something new for [email]');
+assert.ok(!JSON.stringify(overviewActivity).includes('@'));
+t.pass('activity reads as plain sentences with first names and "You", unknown actions keep their stored text (addresses masked)');
 
 // 15. Search by inquiry reference number, matched without LIKE (see test-phase4-callsites)
 const byReference = await con.itSearch(admin, inq.slice(-8).toLowerCase());
@@ -280,9 +336,16 @@ assert.deepEqual(fmt.fullCheckResult({ services: [healthy, { name: 'PDF converte
 assert.match(await source('app/it-console-overview.tsx'), /fullCheckResult\(await itApi[^;]*'monitoring-check'[\s\S]{0,120}toast\.error\(result\.text/);
 assert.deepEqual(['proposal', 'details', 'decline'].map(fmt.unclearAsk), ['Ask the Head to confirm', 'Check the Sent folder', 'Check the Sent folder']);
 assert.deepEqual([fmt.attemptsText(0), fmt.attemptsText(2), fmt.noErrorText(0), fmt.noErrorText(1)], ['–', '2', '–', 'None']);
+// The six menu items and the bridge: every old screen sits in one item, the first view is where the item opens.
+assert.deepEqual(['overview', 'errors', 'reports', 'emails', 'inbox', 'signins', 'sessions', 'accounts', 'storage', 'activity', 'settings', 'integrations'].map(fmt.sectionOf),
+  ['overview', 'problems', 'problems', 'email', 'email', 'people', 'people', 'people', 'storage', 'activity', 'settings', 'settings']);
+assert.deepEqual(Object.values(fmt.SECTION_LABELS), ['System health', 'Problems', 'Email', 'People', 'Storage', 'Activity log', 'Settings']);
+assert.equal(fmt.detailsText({ what: "New franchise forms aren't coming in", when: '2026-11-29T02:58:00Z', service: 'Inbox check', code: 'auth', version: 'abc1234' }),
+  "What: New franchise forms aren't coming in\nWhen: 29 Nov 2026, 10:58 (Manila)\nService: Inbox check\nCode: auth\nApp version: abc1234");
+assert.equal(fmt.detailsText({ what: 'TypeError', errorId: 'err-1', version: 'local', page: 'Dashboard' }), 'What: TypeError\nError ID: err-1\nApp version: local\nPage: Dashboard');
 const screens = await source('app/it-console-screens.tsx');
 assert.ok(screens.includes('Not recorded') && !screens.includes('Over 7 days ago'));
-t.pass('console helpers: alert addresses, what Run full check found, unclear-email advice, dashes and "Not recorded"');
+t.pass('console helpers: alert addresses, what Check now found, unclear-email advice, dashes, "Not recorded", the six menu items and the copied details');
 // The staff app: a notice with no inquiry is only marked read (both handlers), and a console address survives the sign-in screen.
 const staffApp = await source('app/operations-app.tsx');
 assert.equal(staffApp.match(/if\(!n\.inquiryId\)\{await readNotices\(\[n\.id\]\);[^}]*return;[^}]*\}if\(await openRelated\(n\.inquiryId\)\)/g)?.length, 2, 'popover and Notifications page');

@@ -302,7 +302,7 @@ export function ItActivityScreen() {
       <div className="it-scroll-x"><table className="it-table it-list">
         <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">What happened</th></tr></thead>
         <tbody>{rows ? rows.map((row, i) => <tr key={i}>
-          <td className="it-when"><time dateTime={row.at}>{when(row.at, at)}</time></td><td>{row.actor}</td><td className="it-cell-grow" title={row.action}>{row.action}</td>
+          <td className="it-when"><time dateTime={row.at}>{when(row.at, at)}</time></td><td>{row.actor}</td><td className="it-cell-grow" title={row.text}>{row.text}</td>
         </tr>) : <SkRows widths={[80, 110, '70%']} rows={8} />}</tbody>
       </table></div>
       {rows && !rows.length && <p className="it-empty-line">{actor ? 'Nothing from this person in the log.' : 'No admin or security activity yet.'}</p>}
