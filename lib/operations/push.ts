@@ -74,6 +74,8 @@ async function mutedFor(userId: string): Promise<PushType[]> {
   try { return row ? (JSON.parse(row.data).muted || []) : []; } catch { return []; }
 }
 
+/** Where a tap on an IT Admin alert opens the console: typed reports on Problem reports, every other alert on Errors. */
+export const alertUrl = (title: string) => title === 'New problem report' ? '/#it/reports' : '/#it/errors';
 export type PushMessage = { title: string; body: string; url: string; type: PushType; tag?: string };
 /** Sends to every phone of these users that has not muted the type. Dead subscriptions (404/410) are removed. */
 export async function sendPush(userIds: string[], message: PushMessage): Promise<{ sent: number; removed: number }> {
@@ -119,7 +121,7 @@ export function queuePushForNotice(notice: { title: string; inquiryId: string; r
   const run = async () => {
     try {
       // Lock screen: the event and the client name only.
-      if (type === 'alerts') { if (staff.length) await sendPush(staff, { title: notice.title, body: clientName, url: '/#problem-reports', type, tag: 'alerts' }); return; }
+      if (type === 'alerts') { if (staff.length) await sendPush(staff, { title: notice.title, body: clientName, url: alertUrl(notice.title), type, tag: 'alerts' }); return; }
       if (staff.length) await sendPush(staff, { title: notice.title, body: client, url: '/#notifications', type, tag: notice.inquiryId });
       if (owners.length) await sendPush(owners, { title: notice.title, body: client, url: '/#my-clients/' + encodeURIComponent(notice.inquiryId), type, tag: notice.inquiryId });
     } catch (error) { console.error('[push] queue failed:', (error as Error).name); }

@@ -160,7 +160,8 @@ export type ItLatestError = { id: string; message: string; page: string; count: 
 export type ItAttention = { tone: 'bad' | 'warn'; title: string; detail: string; screen: ItScreen; ref?: string; action: string };
 /** errors.perHour: 24 counts, oldest first, same hours as the cells. spike.hour is the index into perHour. */
 export type ItOverview = {
-  checkedAt: string; verdict: { problems: number; first?: string }; services: ItServiceRow[];
+  /** verdict.checked: the database and storage rows have a current sample; without it there is no "All working". */
+  checkedAt: string; verdict: { problems: number; checked: boolean; first?: string }; services: ItServiceRow[];
   errors: { total: number; perHour: number[]; kinds: { id: string; message: string; count: number }[]; spike?: { hour: number; label: string } };
   latestErrors: ItLatestError[]; attention: ItAttention[];
   today: { signedIn: number; activeAccounts: number; wrongPasswords: number; locked: number; emailsSent: number; emailsFailed: number; pdfsMade: number; pdfsFailed: number };

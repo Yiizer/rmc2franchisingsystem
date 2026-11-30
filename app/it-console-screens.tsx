@@ -4,7 +4,7 @@ import { LockOpen, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ItActivity, ItEmails, ItEmailStatus, ItInbox, ItScreen, ItSessions, ItSignins, MailStatus, Staff } from '@/lib/operations/types';
 import { useItApi } from './it-console-api';
-import { HOUR, MANILA, cellStart, clock, plural, ticks, when } from './it-console-format';
+import { HOUR, MANILA, attemptsText, cellStart, clock, noErrorText, plural, ticks, unclearAsk, when } from './it-console-format';
 import { ROLE_LABEL } from './operations-accounts';
 import { StoredFiles, type SweepView } from './operations-administration';
 import { IntegrationsPanel } from './operations-integrations';
@@ -133,14 +133,14 @@ export function ItEmailsScreen({ focus }: { focus?: string }) {
             <td>{KIND[row.kind] || 'Email'}</td>
             <td>{row.reference}</td>
             <td><span className={'it-pill p-' + EMAIL_STATUS[row.status].tone}>{EMAIL_STATUS[row.status].label}</span></td>
-            <td className="is-num">{row.attempts}</td>
-            <td className="it-cell-grow">{row.status === 'unclear' ? <span className="it-ask">Ask the Head to confirm{row.code ? <span className="it-code"> · {row.code}</span> : null}</span> : row.code ? <span className="it-code">{row.code}</span> : <span className="it-none">None</span>}</td>
+            <td className="is-num">{attemptsText(row.attempts)}</td>
+            <td className="it-cell-grow">{row.status === 'unclear' ? <span className="it-ask">{unclearAsk(row.kind)}{row.code ? <span className="it-code"> · {row.code}</span> : null}</span> : row.code ? <span className="it-code">{row.code}</span> : <span className="it-none">{noErrorText(row.attempts)}</span>}</td>
             <td>{when(row.createdAt, view.at!)}</td>
             <td>{when(row.updatedAt, view.at!)}</td>
           </tr>)}</tbody>
       </table></div>
       {rows && !rows.length && <p className="it-empty-line">{filter === 'all' ? 'No emails in the last 7 days.' : `No ${EMAIL_STATUS[filter].label.toLowerCase()} emails in the last 7 days.`}</p>}
-      {!!data?.counts.unclear && <p className="it-foot">An unclear email may or may not have reached the agent. The Head checks the Sent folder and confirms it from the inquiry.</p>}
+      {!!data?.counts.unclear && <p className="it-foot">An unclear email may or may not have reached the agent. Check the Sent folder; for a proposal reply the Head then confirms it from the inquiry.</p>}
     </>}
   </div>;
 }
@@ -248,7 +248,7 @@ export function ItSessionsScreen() {
         <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col" className="is-num">Sessions</th><th scope="col">Last sign-in</th><th scope="col">Session ends</th></tr></thead>
         <tbody>{data ? data.rows.map(row => <tr key={row.id}>
           <td className="it-strong">{row.name}</td><td>{ROLE_LABEL[row.role] || row.role}</td><td className="is-num">{row.sessions}</td>
-          <td>{row.lastSignIn ? when(row.lastSignIn, at) : <span className="it-none">Over 7 days ago</span>}</td><td>{when(row.expires, at)}</td>
+          <td>{row.lastSignIn ? when(row.lastSignIn, at) : <span className="it-none">Not recorded</span>}</td><td>{when(row.expires, at)}</td>
         </tr>) : <SkRows widths={[130, 70, 20, 80, 80]} rows={5} num={[2]} />}</tbody>
       </table></div>
       {data && !data.rows.length && <p className="it-empty-line">Nobody is signed in.</p>}

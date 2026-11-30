@@ -1,4 +1,4 @@
-// Manila time and count wording shared by the IT console's screens. A leaf module: it imports nothing from the app.
+// Manila time, wording and address rules shared by the IT console's screens. A leaf module: it imports nothing from the app.
 export const HOUR = 3600000, DAY = 86400000, MANILA = 8 * HOUR;
 const clockFmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Manila' });
 const weekdayFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: 'Asia/Manila' });
@@ -24,3 +24,19 @@ export function ticks(max: number) {
   const raw = max / 3, power = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(f => f * power).find(s => s >= raw) || raw;
   return [0, step, step * 2, step * 3];
 }
+
+// ---- Wording and address rules the screens share (pure, so scripts/test-it-console.mjs can check them) ----
+
+/** The console screen named by the address: #it/<screen>, or the old #problem-reports that earlier phone alerts carry. */
+export const hashScreen = (hash: string) => hash === '#problem-reports' ? 'reports' : /^#it\/([a-z]+)$/.exec(hash)?.[1];
+/** What "Run full check" says: every service that is not working, by name with its detail; otherwise that it finished. */
+export function fullCheckResult(view: { services: { name: string; state: string; detail: string }[] }): { ok: boolean; text: string } {
+  const down = view.services.filter(service => service.state === 'offline');
+  if (!down.length) return { ok: true, text: 'Full check finished.' };
+  return { ok: false, text: 'Not working: ' + down.map(service => `${service.name} (${service.detail})`).join(', ') };
+}
+/** An unclear email: the Head can confirm proposal replies only. */
+export const unclearAsk = (kind: string) => kind === 'proposal' ? 'Ask the Head to confirm' : 'Check the Sent folder';
+/** Emails with no recorded send attempt show a dash, not "0" attempts or "None" for the last error. */
+export const attemptsText = (attempts: number) => attempts ? String(attempts) : '–';
+export const noErrorText = (attempts: number) => attempts ? 'None' : '–';

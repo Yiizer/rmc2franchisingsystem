@@ -5,6 +5,7 @@ import { canSeeItConsole } from './permissions';
 import { mailStatus } from './mail-config';
 import { jsonText } from './sql-dialect';
 import { inboundConnected } from './inbound';
+import { maskEmail, redact } from './redact';
 import type { ItActivity, ItAttention, ItBootstrap, ItCell, ItEmails, ItEmailStatus, ItHourCount, ItInbox, ItLatestError, ItOverview, ItScreen, ItSearch, ItServiceName, ItServiceRow, ItSessions, ItSignins, Notice, ProblemReportStatus, Staff } from './types';
 
 // Read-only data behind GET it/<view> (IT Admin only). Everything is derived from the health log and the existing tables.
@@ -12,6 +13,12 @@ import type { ItActivity, ItAttention, ItBootstrap, ItCell, ItEmails, ItEmailSta
 // Outbox rows give status, kind, inquiry reference and times; error messages have anything that looks like an address removed.
 export type { ItCell as Cell };
 const HOUR = 3600000, DAY = 86400000, MANILA = 8 * HOUR, WAIT_LIMIT = 15 * 60000;
+/** A database or storage sample older than this says nothing about now: the row reads "not checked", never "working". */
+const SAMPLE_STALE = 15 * 60000;
+/** The app counts as in use for the "Missed" inbox rule once a database sample is this old (a check has had time to finish). */
+const CHECK_GRACE = 2 * 60000;
+/** Search reads at most this many newest rows of each table and matches them here. */
+const SEARCH_BOUND = 1000;
 const SERVICES: ItServiceName[] = ['inbox', 'database', 'storage', 'pdf', 'email', 'push'];
 const LABELS: Record<ItServiceName, string> = { inbox: 'Inbox check', database: 'Database', storage: 'File storage', pdf: 'PDF converter', email: 'Outgoing email', push: 'Phone alerts' };
 const DETAIL_MAX = 40;
@@ -20,11 +27,6 @@ const fit = (...parts: (string | false | null | undefined)[]) => parts.filter(Bo
 const SCREENS: Record<ItServiceName, ItScreen> = { inbox: 'inbox', database: 'storage', storage: 'storage', pdf: 'integrations', email: 'emails', push: 'integrations' };
 
 function guard(user: Staff) { if (!canSeeItConsole(user)) throw new AppError('Only the IT Admin can use the IT console.', 403); }
-const maskEmail = (text: string, max = 300) => String(text || '').replace(/\S+@\S+/g, '[email]').slice(0, max);
-/** Free text from browsers and servers (error messages, page names): first line only, quoted parts and long digit runs removed
- * (they can hold names, phone numbers or form values), email addresses masked, 160 characters at most. */
-const redact = (text: unknown, max = 160) => maskEmail(String(text ?? '').split(/\r?\n/)[0]
-  .replace(/"[^"]*"/g, '"…"').replace(/'[^']*'/g, "'…'").replace(/`[^`]*`/g, '`…`').replace(/\d{6,}/g, '#'), 10000).slice(0, Math.min(max, 160));
 const parseData = (text: string): Record<string, unknown> => { try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {}; } catch { return {}; } };
 const hourStart = (now: number) => Math.floor(now / HOUR) * HOUR;
 const windowStart = (now: number) => hourStart(now) - 23 * HOUR;
@@ -67,10 +69,24 @@ async function outboxRows(since: string, includeWaiting: boolean): Promise<Outbo
 
 type Row = ItServiceRow & { explain: string };
 const NOTHING_YET: Partial<Record<ItServiceName, string>> = { pdf: 'No PDF made yet', email: 'No email sent yet', push: 'No phone alert sent yet' };
+/** A phone-alert batch that reached some phones and missed others (push.ts writes "sent:N removed:N failed:N"): amber, not red. */
+const partly = (row: HealthRow) => row.service === 'push' && !row.ok && /\bsent:[1-9]/.test(row.code || '');
+const numberIn = (code: string | null, name: string) => Number(new RegExp('\\b' + name + ':(\\d+)').exec(code || '')?.[1] || 0);
+/** Delivery unclear: the Head can confirm proposal replies only; for anything else the Sent folder is the only check. */
+function unclearAdvice(boxes: OutboxRow[]) {
+  const proposals = boxes.filter(box => box.kind === 'proposal').length;
+  return proposals === boxes.length ? 'The Head confirms these after checking the Sent folder.' : proposals ? 'Check the Sent folder. The Head confirms the proposal replies.' : 'Check the Sent folder.';
+}
 function generic(service: ItServiceName, rows: HealthRow[], now: number): Pick<Row, 'state' | 'now' | 'detail' | 'explain'> {
   const label = LABELS[service], last = rows[rows.length - 1];
   if (!last) return { state: 'unknown', now: 'Not checked yet', detail: NOTHING_YET[service] || 'No check in the last 24 hours', explain: `${label} has no check in the last 24 hours.` };
-  const lastOk = [...rows].reverse().find(row => row.ok), at = Date.parse(last.at);
+  const lastOk = [...rows].reverse().find(row => row.ok || partly(row)), at = Date.parse(last.at);
+  if ((service === 'database' || service === 'storage') && now - at > SAMPLE_STALE)
+    return { state: 'unknown', now: 'Not checked', detail: 'Last check ' + ago(at, now), explain: `${label} was last checked ${ago(at, now)}.` };
+  if (partly(last)) {
+    const failed = numberIn(last.code, 'failed'), missed = `${failed} of ${numberIn(last.code, 'sent') + failed} phones not reached`;
+    return { state: 'warn', now: 'Had failures', detail: missed, explain: `${label}: ${missed}, ${ago(at, now)}.` };
+  }
   if (!last.ok) {
     const worked = lastOk ? 'Last worked ' + ago(Date.parse(lastOk.at), now) : 'No success in 24 hours';
     return { state: 'bad', now: 'Failing', detail: fit(worked, last.code), explain: `${label} is failing. ${worked}${last.code ? ' (' + last.code + ')' : ''}.` };
@@ -90,6 +106,8 @@ async function serviceRows(rows: HealthRow[], now: number, inboxConnected: boole
     const mine = by(service).filter(row => Date.parse(row.at) >= dayAgo);
     const counts = stripCounts(mine, now);
     let cells = counts.map(cellOf);
+    // Some phones reached, some not, is "some failed, some worked": amber, even when it is the hour's only batch.
+    for (const r of mine) if (partly(r)) { const i = cellIndex(r.at, now); if (i >= 0 && cells[i] === 'bad') cells[i] = 'warn'; }
     let row: Row = { service, ...generic(service, mine, now), cells, counts };
     if (service === 'inbox' && !inboxConnected) {
       // No inbound mailbox is configured (inboundConnected: smtp mode with a user and app password): nothing to check, not a problem.
@@ -100,9 +118,10 @@ async function serviceRows(rows: HealthRow[], now: number, inboxConnected: boole
       for (const r of by('database')) { const i = cellIndex(r.at, now); if (i >= 0) samples[i]++; }
       cells = cells.map((cell, i) => samples[i] >= 2 && !counts[i].ok ? 'bad' : cell);
       row = { ...row, cells };
-      // Missed: the app was in use in the last 30 minutes (any database sample) and no inbox check worked in that time.
+      // Missed: the app was in use in the last 30 minutes and no inbox check worked in that time. "In use" needs a database sample
+      // at least 2 minutes old, so the first visit after idle time is not called missed while its own check is still running.
       const recent = now - 1800000;
-      if (by('database').some(r => Date.parse(r.at) >= recent && Date.parse(r.at) <= now) && !mine.some(r => r.ok && Date.parse(r.at) >= recent))
+      if (by('database').some(r => Date.parse(r.at) >= recent && Date.parse(r.at) <= now - CHECK_GRACE) && !mine.some(r => r.ok && Date.parse(r.at) >= recent))
         row = { ...row, state: 'bad', now: 'Missed', detail: 'No check in 30 min while in use', explain: 'The app was in use and no inbox check worked in the last 30 minutes, so new form emails may not be in the app yet.' };
       if (row.state !== 'ok') row.action = 'run-inbox';
     }
@@ -120,8 +139,9 @@ async function serviceRows(rows: HealthRow[], now: number, inboxConnected: boole
       const base = { service, cells, counts, action: 'view-emails' as const };
       if (failed.length) row = { ...base, state: 'bad', now: 'Failing', detail: `${failed.length} failed, not sent again`, explain: `${emails(failed.length)} failed in the last 24 hours and ${failed.length === 1 ? 'was' : 'were'} not sent again.` };
       else if (waiting.length) { const oldest = ago(Math.min(...waiting.map(box => Date.parse(box.waitingSince))), now); row = { ...base, state: 'warn', now: 'Slow', detail: fit(`${waiting.length} waiting`, 'oldest ' + oldest), explain: `${emails(waiting.length)} waiting over 15 minutes, the oldest since ${oldest}.` }; }
-      else if (unclear.length) row = { ...base, state: 'warn', now: 'Delivery unclear', detail: `${unclear.length} may not have arrived`, explain: `${emails(unclear.length)} may not have been delivered; the Head confirms after checking the Sent folder.` };
-      else row = { service, cells, counts, ...(mine.length || boxes.length ? { state: 'ok' as const, now: 'Working', detail: `${mine.filter(r => r.ok).length} sent in the last 24 hours`, explain: '' } : generic(service, mine, now)) };
+      else if (unclear.length) row = { ...base, state: 'warn', now: 'Delivery unclear', detail: `${unclear.length} may not have arrived`, explain: `${emails(unclear.length)} may not have been delivered. ${unclearAdvice(unclear)}` };
+      // "Working" only when a send was attempted in the last 24 hours: old sent rows say nothing about today.
+      else row = { service, cells, counts, ...(mine.length ? { state: 'ok' as const, now: 'Working', detail: `${mine.filter(r => r.ok).length} sent in the last 24 hours`, explain: '' } : generic(service, mine, now)) };
     }
     out.push(row);
   }
@@ -178,6 +198,8 @@ export async function itOverview(user: Staff, now = Date.now(), { inboxConnected
   const headline = (row: ItServiceRow) => `${LABELS[row.service]} ${row.now.toLowerCase()}`;
   const problems = rowsWithText.filter(row => row.state === 'bad' || row.state === 'warn');
   const lead = problems.find(row => row.state === 'bad') || problems[0];
+  // Green "All working" needs a current database and storage check; without one the console says "Not checked yet".
+  const checked = rowsWithText.every(row => (row.service !== 'database' && row.service !== 'storage') || row.state !== 'unknown');
 
   const errorRows = rows.filter(row => row.service === 'error' && cellIndex(row.at, now) >= 0);
   const perHour = Array(24).fill(0);
@@ -194,20 +216,21 @@ export async function itOverview(user: Staff, now = Date.now(), { inboxConnected
   const locked = await lockedAccounts(now, names);
   const newReports = Number((await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM problem_reports WHERE status='new' AND NOT (id>='err-' AND id<'err.')"))?.n || 0);
 
-  const attention: ItAttention[] = problems.map(row => ({ tone: row.state === 'bad' ? 'bad' : 'warn', title: headline(row), detail: row.explain || row.detail, screen: SCREENS[row.service], action: row.service === 'email' ? 'Open Emails' : row.service === 'inbox' ? 'Open Inbox' : 'Open details' }));
+  // An email row that only says "delivery unclear" is left out: the unclear-emails item below lists those same emails.
+  const attention: ItAttention[] = problems.filter(row => !(row.service === 'email' && row.now === 'Delivery unclear')).map(row => ({ tone: row.state === 'bad' ? 'bad' : 'warn', title: headline(row), detail: row.explain || row.detail, screen: SCREENS[row.service], action: row.service === 'email' ? 'Open Emails' : row.service === 'inbox' ? 'Open Inbox' : 'Open details' }));
   if (spike) attention.push({ tone: 'warn', title: 'Errors jumped', detail: spike.label, screen: 'errors', ref: kinds[0]?.id, action: 'Open Errors' });
   const fresh = kinds.filter(kind => kind.status === 'new');
   if (fresh.length) attention.push({ tone: 'warn', title: `${fresh.length} new error${fresh.length === 1 ? '' : 's'} not looked at`, detail: fresh[0].message, screen: 'errors', ref: fresh[0].id, action: 'Open Errors' });
   if (newReports) attention.push({ tone: 'warn', title: `${newReports} new problem report${newReports === 1 ? '' : 's'}`, detail: 'Staff reported a problem and nobody has opened it yet.', screen: 'reports', action: 'Open Reports' });
   if (locked.length) attention.push({ tone: 'warn', title: `${locked.length} account${locked.length === 1 ? ' is' : 's are'} locked`, detail: locked.map(item => item.name).slice(0, 3).join(', '), screen: 'signins', ref: locked[0].id, action: 'Open Sign-ins' });
   const unclear = (await outboxRows(new Date(now - 7 * DAY).toISOString(), false)).filter(box => box.status === 'unclear');
-  if (unclear.length) attention.push({ tone: 'warn', title: `${unclear.length} email${unclear.length === 1 ? '' : 's'} may not have been delivered`, detail: 'The Head confirms these after checking the Sent folder.', screen: 'emails', action: 'Open Emails' });
+  if (unclear.length) attention.push({ tone: 'warn', title: `${unclear.length} email${unclear.length === 1 ? '' : 's'} may not have been delivered`, detail: unclearAdvice(unclear), screen: 'emails', action: 'Open Emails' });
   attention.sort((a, b) => (a.tone === b.tone ? 0 : a.tone === 'bad' ? -1 : 1));
 
   const events = await db.all<{ at: string; actor_id: string; action: string }>('SELECT at,actor_id,action FROM security_events ORDER BY at DESC LIMIT 8');
   return {
     checkedAt: new Date(now).toISOString(),
-    verdict: { problems: problems.length, ...(lead ? { first: headline(lead) } : {}) },
+    verdict: { problems: problems.length, checked, ...(lead ? { first: headline(lead) } : {}) },
     services,
     errors: { total: perHour.reduce((a, b) => a + b, 0), perHour, kinds: kinds.slice(0, 5).map(({ id, message, count: n }) => ({ id, message, count: n })), ...(spike ? { spike } : {}) },
     latestErrors: latest, attention: attention.slice(0, 5),
@@ -293,13 +316,14 @@ export async function itSearch(user: Staff, q: string): Promise<ItSearch> {
   guard(user);
   const text = String(q || '').trim().toLowerCase().slice(0, 60);
   if (text.length < 2) return { results: [] };
-  const like = '%' + text.replace(/[\\%_]/g, '\\$&') + '%';
   const results: ItSearch['results'] = [];
-  for (const row of await db.all<{ id: string; data: string }>("SELECT id,data FROM problem_reports WHERE id>='err-' AND id<'err.' AND LOWER(id) LIKE ? ESCAPE '\\' ORDER BY at DESC LIMIT 5", like))
-    results.push({ screen: 'errors', ref: row.id, label: redact(parseData(row.data).description || row.id, 80) });
-  for (const person of await allUsers()) if ([person.name, person.username || '', person.id].some(value => value.toLowerCase().includes(text))) results.push({ screen: 'accounts', ref: person.id, label: person.name });
-  for (const row of await db.all<{ id: string; inquiry_id: string }>("SELECT id,inquiry_id FROM outbox WHERE LOWER(id) LIKE ? ESCAPE '\\' OR LOWER(inquiry_id) LIKE ? ESCAPE '\\' ORDER BY id LIMIT 5", like, like))
-    results.push({ screen: 'emails', ref: row.id, label: `Email for ${row.inquiry_id}` });
+  // Matched here, not in SQL: the application SQL stays inside the portable subset (see test-phase4-callsites).
+  const has = (value: string) => value.toLowerCase().includes(text);
+  const errors = await db.all<{ id: string; data: string }>(`SELECT id,data FROM problem_reports WHERE id>='err-' AND id<'err.' ORDER BY at DESC LIMIT ${SEARCH_BOUND}`);
+  for (const row of errors.filter(row => has(row.id)).slice(0, 5)) results.push({ screen: 'errors', ref: row.id, label: redact(parseData(row.data).description || row.id, 80) });
+  for (const person of await allUsers()) if ([person.name, person.username || '', person.id].some(has)) results.push({ screen: 'accounts', ref: person.id, label: person.name });
+  const boxes = await db.all<{ id: string; inquiry_id: string }>(`SELECT id,inquiry_id FROM outbox ORDER BY COALESCE(${jsonText(db, 'data', 'createdAt')},'') DESC LIMIT ${SEARCH_BOUND}`);
+  for (const row of boxes.filter(row => has(row.id) || has(row.inquiry_id)).slice(0, 5)) results.push({ screen: 'emails', ref: row.id, label: `Email for ${row.inquiry_id}` });
   return { results: results.slice(0, 10) };
 }
 

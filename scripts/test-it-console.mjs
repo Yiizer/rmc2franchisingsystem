@@ -1,5 +1,9 @@
 // IT console task 4: the it/* data views. Local only: isolated SQLite under test-results/, no network, no mailbox.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { register } from 'tsx/esm/api';
 import { setup } from './feedback-harness.mjs';
 
 const t = await setup('it-console');
@@ -19,6 +23,7 @@ let o = await ov();
 assert.deepEqual(o.services.map(s => s.service), ['inbox', 'database', 'storage', 'pdf', 'email', 'push']);
 for (const s of o.services) assert.deepEqual(s.cells, none24, s.service);
 assert.equal(o.verdict.problems, 0); assert.equal(o.errors.total, 0); assert.deepEqual(o.attention, []);
+assert.equal(o.verdict.checked, false, 'nothing checked: no "All working"');
 assert.equal(o.errors.perHour.length, 24); assert.equal(o.errors.spike, undefined);
 for (const s of o.services) assert.deepEqual(s.counts, zero24, s.service);
 t.pass('fresh database: 24 empty cells per service, no problems, no errors, no attention');
@@ -76,7 +81,11 @@ assert.notEqual(o.services.find(s => s.service === 'email').state, 'ok'); assert
 assert.ok(o.attention.some(a => a.screen === 'emails' && /deliver/.test(a.title)));
 t.pass('an unclear outbox row makes the email row warn and keeps its attention item');
 
-// 4c. Inbox Missed: app in use in the last 30 minutes, no ok inbox row in that time
+// 4c. Inbox Missed: app in use in the last 30 minutes, no ok inbox row in that time. "In use" needs a sample at least 2 minutes
+// old, so the first visit after idle time (whose own check is still running) is not called missed.
+await log({ service: 'database', ok: true, ms: 2, at: iso(-1) });
+assert.notEqual((await ov()).services.find(s => s.service === 'inbox').now, 'Missed', 'only a 1-minute-old sample');
+t.pass('a database sample under 2 minutes old does not count as "in use" for the Missed rule');
 await log({ service: 'database', ok: true, ms: 2, at: iso(-10) });
 let ib0 = (await ov()).services.find(s => s.service === 'inbox');
 assert.equal(ib0.state, 'bad'); assert.equal(ib0.now, 'Missed'); assert.equal(ib0.action, 'run-inbox');
@@ -200,4 +209,79 @@ for (const who of [cryssa, head]) {
     assert.equal(await t.status(name === 'itSearch' ? con[name](who, 'err') : con[name](who, ...args)), 403, name + ' ' + who.id);
 }
 t.pass('every it view answers 403 to anyone but the Admin');
+// 12. No green when nothing was checked. A later time, so every row above is outside the windows.
+const LATER = NOW + 40 * 86400000;
+const later = (offsetMin) => new Date(LATER + offsetMin * 60000).toISOString();
+const ovl = () => con.itOverview(admin, LATER, { inboxConnected: true });
+const row = (view, service) => view.services.find(s => s.service === service);
+await t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)', 'ob-old', inq, 3000, 'proposal', 'sent', JSON.stringify({ createdAt: later(-3 * 1440) }));
+o = await ovl();
+assert.equal(o.verdict.problems, 0); assert.equal(o.verdict.checked, false);
+assert.deepEqual([row(o, 'email').state, row(o, 'email').now], ['unknown', 'Not checked yet'], 'an email sent 3 days ago says nothing about today');
+await log({ service: 'database', ok: true, ms: 2, at: later(-20) }); await log({ service: 'storage', ok: true, ms: 9, at: later(-20) });
+o = await ovl();
+assert.deepEqual([row(o, 'database').state, row(o, 'storage').state, o.verdict.checked], ['unknown', 'unknown', false], 'samples older than 15 minutes');
+assert.equal(row(o, 'database').detail, 'Last check 20 min ago');
+await log({ service: 'database', ok: true, ms: 2, at: later(-14) });
+assert.equal((await ovl()).verdict.checked, false, 'storage is still stale');
+await log({ service: 'storage', ok: true, ms: 9, at: later(-14) }); await log({ service: 'inbox', ok: true, ms: 9, at: later(-14) });
+o = await ovl();
+assert.deepEqual([row(o, 'database').state, row(o, 'storage').state, o.verdict.checked, o.verdict.problems], ['ok', 'ok', true, 0]);
+await log({ service: 'email', ok: true, ms: 700, ref: 'ob-old', at: later(-60) });
+assert.deepEqual([row(await ovl(), 'email').state, row(await ovl(), 'email').now], ['ok', 'Working']);
+t.pass('verdict.checked needs a database and storage sample under 15 minutes old; the email row is "Working" only after a send attempt in 24 hours');
+
+// 13. Phone alerts: one missed phone among several is amber; red only when every phone failed
+await log({ service: 'push', ok: false, code: 'sent:2 removed:0 failed:1', at: later(-200) });
+o = await ovl();
+const partialHour = row(o, 'push').counts.findIndex(c => c.failed);
+assert.deepEqual([row(o, 'push').state, row(o, 'push').detail, row(o, 'push').cells[partialHour]], ['warn', '1 of 3 phones not reached', 'warn']);
+await log({ service: 'push', ok: false, code: 'sent:0 removed:0 failed:2', at: later(-10) });
+o = await ovl();
+assert.equal(row(o, 'push').state, 'bad'); assert.equal(row(o, 'push').cells[23], 'bad'); assert.match(row(o, 'push').detail, /^Last worked 3 h/);
+await log({ service: 'push', ok: true, code: 'sent:3 removed:0 failed:0', at: later(-5) });
+assert.equal(row(await ovl(), 'push').state, 'warn', 'working again, with a failure in the last hour');
+t.pass('phone alerts: a partly failed batch is amber in the row and the strip; all failed is red');
+
+// 14. Unclear emails: listed once in Needs attention; "the Head confirms" only for proposal replies
+const unclearBox = (id, kind, version) => t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)', id, inq, version, kind, 'uncertain', JSON.stringify({ createdAt: later(-30) }));
+await unclearBox('ob-u-details', 'details', 3001);
+o = await ovl();
+let listed = o.attention.filter(a => a.screen === 'emails');
+assert.equal(listed.length, 1, JSON.stringify(listed)); assert.equal(listed[0].detail, 'Check the Sent folder.');
+await unclearBox('ob-u-proposal', 'proposal', 3002);
+listed = (await ovl()).attention.filter(a => a.screen === 'emails');
+assert.equal(listed.length, 1); assert.equal(listed[0].title, '2 emails may not have been delivered'); assert.equal(listed[0].detail, 'Check the Sent folder. The Head confirms the proposal replies.');
+assert.equal(row(await ovl(), 'email').now, 'Delivery unclear');
+await t.db.run("DELETE FROM outbox WHERE id='ob-u-details'");
+assert.equal((await ovl()).attention.find(a => a.screen === 'emails').detail, 'The Head confirms these after checking the Sent folder.');
+t.pass('unclear emails appear once in Needs attention, and only proposal replies point to the Head');
+
+// 15. Search by inquiry reference number, matched without LIKE (see test-phase4-callsites)
+const byReference = await con.itSearch(admin, inq.slice(-8).toLowerCase());
+assert.ok(byReference.results.some(r => r.screen === 'emails' && r.label === 'Email for ' + inq));
+assert.equal(byReference.results.filter(r => r.screen === 'emails').length, 5);
+assert.deepEqual((await con.itSearch(admin, '%_')).results, [], '% and _ are ordinary characters');
+t.pass('search matches inquiry reference numbers, at most 5 emails, and treats % and _ as text');
+
+// 16. Screen wording and address rules (pure helpers of the console)
+register();
+const source = file => readFile(path.resolve(file), 'utf8');
+const fmt = await import(pathToFileURL(path.resolve('app/it-console-format.ts')).href);
+assert.deepEqual(['#it/reports', '#it/errors', '#problem-reports', '#dashboard', ''].map(fmt.hashScreen), ['reports', 'errors', 'reports', undefined, undefined]);
+const healthy = { name: 'Database', state: 'healthy', detail: 'ok' };
+assert.deepEqual(fmt.fullCheckResult({ services: [healthy, { name: 'Email', state: 'simulated', detail: 'test' }] }), { ok: true, text: 'Full check finished.' });
+assert.deepEqual(fmt.fullCheckResult({ services: [healthy, { name: 'PDF converter', state: 'offline', detail: 'PDF conversion check failed' }, { name: 'Private file storage', state: 'offline', detail: 'Storage is unavailable' }] }),
+  { ok: false, text: 'Not working: PDF converter (PDF conversion check failed), Private file storage (Storage is unavailable)' });
+assert.match(await source('app/it-console-overview.tsx'), /fullCheckResult\(await itApi[^;]*'monitoring-check'[\s\S]{0,120}toast\.error\(result\.text/);
+assert.deepEqual(['proposal', 'details', 'decline'].map(fmt.unclearAsk), ['Ask the Head to confirm', 'Check the Sent folder', 'Check the Sent folder']);
+assert.deepEqual([fmt.attemptsText(0), fmt.attemptsText(2), fmt.noErrorText(0), fmt.noErrorText(1)], ['–', '2', '–', 'None']);
+const screens = await source('app/it-console-screens.tsx');
+assert.ok(screens.includes('Not recorded') && !screens.includes('Over 7 days ago'));
+t.pass('console helpers: alert addresses, what Run full check found, unclear-email advice, dashes and "Not recorded"');
+// The staff app: a notice with no inquiry is only marked read (both handlers), and a console address survives the sign-in screen.
+const staffApp = await source('app/operations-app.tsx');
+assert.equal(staffApp.match(/if\(!n\.inquiryId\)\{await readNotices\(\[n\.id\]\);[^}]*return;[^}]*\}if\(await openRelated\(n\.inquiryId\)\)/g)?.length, 2, 'popover and Notifications page');
+assert.match(staffApp, /const navigate=async\(\)=>\{if\(window\.location\.hash\.startsWith\('#it\/'\)\)return;/);
+t.pass('staff app: notices without an inquiry are marked read and stop; #it/ addresses are left alone before sign-in');
 console.log(t.checks.length + ' checks passed');

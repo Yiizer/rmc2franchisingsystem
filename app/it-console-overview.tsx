@@ -4,7 +4,7 @@ import { RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ItAttention, ItCell, ItHourCount, ItLatestError, ItOverview, ItServiceName, ItServiceRow, ProblemReportStatus } from '@/lib/operations/types';
 import { useItApi } from './it-console-api';
-import { HOUR, MANILA, cellStart, clock, manilaDay, plural, ticks, when } from './it-console-format';
+import { HOUR, MANILA, cellStart, clock, fullCheckResult, manilaDay, plural, ticks, when } from './it-console-format';
 import type { ItGo } from './it-console-shell';
 
 // System health (spec "Screens" 1, mockup v3): one screen at desktop size. GET it/overview; refreshes every 60 s while the tab is visible.
@@ -47,7 +47,10 @@ export function ItOverviewScreen({ onGo }: { onGo: ItGo }) {
   async function run(kind: 'refresh' | 'check' | 'inbox') {
     setBusy(kind);
     try {
-      if (kind === 'check') { await itApi('monitoring-check', {}); toast.success('Full check finished.'); }
+      if (kind === 'check') {
+        const result = fullCheckResult(await itApi<Parameters<typeof fullCheckResult>[0]>('monitoring-check', {}));
+        if (result.ok) toast.success(result.text); else toast.error(result.text, { duration: 15000 });
+      }
       if (kind === 'inbox') { await itApi('inbound/check', {}); toast.success('Inbox checked.'); }
     } catch (error) { toast.error((error as Error).message); }
     await load();
@@ -75,7 +78,7 @@ export function ItOverviewScreen({ onGo }: { onGo: ItGo }) {
           <LatestErrors rows={data?.latestErrors} now={now} onGo={onGo} />
         </div>
         <div className="it-col">
-          <Attention items={data?.attention} onGo={onGo} />
+          <Attention items={data?.attention} checked={data?.verdict.checked} onGo={onGo} />
           <Today today={data?.today} />
           <ActivityCard rows={data?.activity} now={now} onGo={onGo} />
         </div>
@@ -84,8 +87,10 @@ export function ItOverviewScreen({ onGo }: { onGo: ItGo }) {
 }
 
 function Verdict({ data }: { data: ItOverview }) {
-  const { problems, first } = data.verdict;
-  if (!problems) return <span className="it-verdict is-ok"><span className="it-dot" />All working</span>;
+  const { problems, checked, first } = data.verdict;
+  // No green without a current database and storage check: a gap reads as a gap.
+  if (!problems) return checked ? <span className="it-verdict is-ok"><span className="it-dot" />All working</span>
+    : <span className="it-verdict is-none" title="The database and file storage have not been checked in the last 15 minutes."><span className="it-dot" />Not checked yet</span>;
   const bad = data.services.some(row => row.state === 'bad'), text = `${plural(problems, 'problem')}${first ? ' · ' + first.replace(/\.\s*$/, '') : ''}`;
   return <span className={'it-verdict ' + (bad ? 'is-bad' : 'is-warn')} title={text}><span className="it-dot" /><span className="it-verdict-text">{text}</span></span>;
 }
@@ -182,13 +187,13 @@ function LatestErrors({ rows, now, onGo }: { rows?: ItLatestError[]; now: number
   </Card>;
 }
 
-function Attention({ items, onGo }: { items?: ItAttention[]; onGo: ItGo }) {
+function Attention({ items, checked, onGo }: { items?: ItAttention[]; checked?: boolean; onGo: ItGo }) {
   return <Card title="Needs attention" note={items ? String(items.length) : undefined} className="it-attn">
     {items ? items.length ? items.map((item, i) => <div key={i} className="it-attn-item">
       <span className={'it-dot t-' + item.tone} aria-hidden="true" />
       <div><b>{item.title}</b><small title={item.detail}>{item.detail}</small></div>
       <button type="button" className="it-btn is-sm" onClick={() => onGo(item.screen, item.ref)}>{item.action}</button>
-    </div>) : <div className="it-attn-item is-clear"><span className="it-dot t-ok" aria-hidden="true" /><div><b>Nothing needs attention</b><small>No service is failing or slow.</small></div></div>
+    </div>) : <div className="it-attn-item is-clear"><span className={'it-dot t-' + (checked ? 'ok' : 'unknown')} aria-hidden="true" /><div><b>Nothing needs attention</b><small>{checked ? 'No service is failing or slow.' : 'Database and storage are not checked yet.'}</small></div></div>
       : [0, 1, 2].map(i => <div key={i} className="it-attn-item"><span className="it-dot t-unknown" aria-hidden="true" /><div className="it-sk-stack"><Bar w="60%" /><Bar w="85%" /></div><Bar w={44} h={26} /></div>)}
   </Card>;
 }

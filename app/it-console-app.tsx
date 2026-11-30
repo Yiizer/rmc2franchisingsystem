@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Toaster, toast } from 'sonner';
 import type { CrashReport, ItBootstrap, ItScreen, ProblemReport } from '@/lib/operations/types';
 import { ItApiContext, makeItApi, type ItApi } from './it-console-api';
+import { hashScreen } from './it-console-format';
 import { useTheme } from './operations-theme';
 import { AccountSettings } from './operations-settings';
 import type { AppEnvironment } from './operations-app';
@@ -16,7 +17,7 @@ import './it-console.css';
 // The IT Admin's app (spec 2026-11-29 "Screens"). It loads only from GET it/bootstrap: the franchising bootstrap and workspace
 // answer 403 to the Admin. A temporary-password Admin gets Settings only (the other it/* routes answer 403 until then).
 const SCREENS = Object.keys(SCREEN_LABELS) as ItScreen[];
-const screenFromHash = (hash: string): ItScreen => { const name = /^#it\/([a-z]+)$/.exec(hash)?.[1] as ItScreen | undefined; return name && SCREENS.includes(name) ? name : 'overview'; };
+const screenFromHash = (hash: string): ItScreen => { const name = hashScreen(hash) as ItScreen | undefined; return name && SCREENS.includes(name) ? name : 'overview'; };
 type Target = { screen: ItScreen; ref?: string };
 async function fetchCounts(itApi: ItApi): Promise<ItCounts | null> {
   try {
