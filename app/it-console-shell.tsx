@@ -1,29 +1,27 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Activity, CircleAlert, Database, Inbox, KeyRound, LogOut, Mail, Menu, MessageSquare, Plug, ScrollText, Settings2, ShieldCheck, Users, X, type LucideIcon } from 'lucide-react';
+import { Activity, CircleAlert, Database, Mail, Menu, ScrollText, Settings, Users, X, type LucideIcon } from 'lucide-react';
 import type { ItScreen, MailStatus, Staff } from '@/lib/operations/types';
 import { initials } from './operations-common';
-import { ItSearch } from './it-console-search';
 import { mailBadge } from './operations-shell';
 import { ReportProblemButton } from './operations-report-problem';
 import { ThemeToggle } from './operations-theme';
+import { SECTION_LABELS, SECTION_VIEWS, sectionOf, type ItSection } from './it-console-format';
 import type { AppEnvironment } from './operations-app';
 import './it-console.css';
 
-// The IT console frame (spec "Screens", mockup v3): a 208px sidebar and a 44px top bar on one tint, the white sheet beside them.
-// Phones (<=760px) fold the sidebar into a 48px top bar with a menu sheet.
-export const SCREEN_LABELS: Record<ItScreen, string> = {
-  overview: 'System health', errors: 'Errors', reports: 'Problem reports', emails: 'Emails', inbox: 'Inbox check', signins: 'Sign-ins & security',
-  sessions: 'Who is signed in', storage: 'Storage & files', activity: 'Activity log', accounts: 'Accounts', integrations: 'Integrations', settings: 'Settings',
-};
-const GROUPS: { title?: string; items: { screen: ItScreen; Icon: LucideIcon }[] }[] = [
-  { items: [{ screen: 'overview', Icon: Activity }] },
-  { title: 'What to fix', items: [{ screen: 'errors', Icon: CircleAlert }, { screen: 'reports', Icon: MessageSquare }] },
-  { title: 'Check', items: [{ screen: 'emails', Icon: Mail }, { screen: 'inbox', Icon: Inbox }, { screen: 'signins', Icon: ShieldCheck }, { screen: 'sessions', Icon: Users }, { screen: 'storage', Icon: Database }, { screen: 'activity', Icon: ScrollText }] },
-  { title: 'Manage', items: [{ screen: 'accounts', Icon: KeyRound }, { screen: 'integrations', Icon: Plug }] },
+// The IT console frame (redesign 2026-11-30, mockup v5): the franchising app's own frame. A 224px navy sidebar with the RMC2
+// logo, six menu items and the account at its foot (the gear opens Settings), a white 56px top bar with the screen name, the
+// environment, Report a problem and the theme toggle, and the canvas beside them. Phones (<=760px) fold the sidebar into the
+// top bar's menu button, which opens it as a sheet.
+const NAV: { section: Exclude<ItSection, 'settings'>; Icon: LucideIcon }[] = [
+  { section: 'overview', Icon: Activity }, { section: 'problems', Icon: CircleAlert }, { section: 'email', Icon: Mail },
+  { section: 'people', Icon: Users }, { section: 'storage', Icon: Database }, { section: 'activity', Icon: ScrollText },
 ];
+/** New problems: app errors and staff reports nobody has opened yet. */
 export type ItCounts = { errors: number; reports: number };
 export type ItGo = (screen: ItScreen, ref?: string) => void;
+const ROLE: Partial<Record<Staff['role'], string>> = { Admin: 'IT Admin' };
 
 /** "Test version" on the test site, "Local test" on this computer, nothing on production (unless email is not live there). */
 function environmentChip(environment: AppEnvironment, mail?: MailStatus) {
@@ -35,21 +33,21 @@ function environmentChip(environment: AppEnvironment, mail?: MailStatus) {
   return null;
 }
 
-export default function ItConsoleShell({ user, screen, counts, onGo, onSignOut, children, mail, environment = 'local', limited = false }: {
-  user: Staff; screen: ItScreen; counts: ItCounts; onGo: ItGo; onSignOut: () => void; children: ReactNode; mail?: MailStatus; environment?: AppEnvironment;
-  /** A temporary-password session: only Settings is reachable, so the navigation and search are left out. */
+export default function ItConsoleShell({ user, screen, counts, onGo, children, mail, environment = 'local', limited = false }: {
+  user: Staff; screen: ItScreen; counts: ItCounts; onGo: ItGo; children: ReactNode; mail?: MailStatus; environment?: AppEnvironment;
+  /** A temporary-password session: only Settings is reachable, so the menu is left out. */
   limited?: boolean;
 }) {
-  const [menu, setMenu] = useState(false), [account, setAccount] = useState(false);
-  const side = useRef<HTMLElement>(null), menuButton = useRef<HTMLButtonElement>(null), accountArea = useRef<HTMLDivElement>(null);
-  const chip = environmentChip(environment, mail);
-  const go = (target: ItScreen, ref?: string) => { setMenu(false); setAccount(false); onGo(target, ref); };
+  const [menu, setMenu] = useState(false);
+  const side = useRef<HTMLElement>(null), menuButton = useRef<HTMLButtonElement>(null);
+  const chip = environmentChip(environment, mail), section = sectionOf(screen), label = SECTION_LABELS[section];
+  const go = (target: ItScreen) => { setMenu(false); onGo(target); };
 
   // Phone menu sheet: focus moves in, Tab stays inside, Escape closes and focus returns to the menu button.
   useEffect(() => {
     if (!menu) return;
     const el = side.current!, button = menuButton.current;
-    const items = () => [...el.querySelectorAll<HTMLElement>('a[href],button:not(:disabled),input')].filter(x => x.getClientRects().length);
+    const items = () => [...el.querySelectorAll<HTMLElement>('a[href],button:not(:disabled)')].filter(x => x.getClientRects().length);
     items()[0]?.focus();
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { setMenu(false); return; }
@@ -61,52 +59,42 @@ export default function ItConsoleShell({ user, screen, counts, onGo, onSignOut, 
     document.addEventListener('keydown', key);
     return () => { document.removeEventListener('keydown', key); if (button?.isConnected && button.getClientRects().length) button.focus(); };
   }, [menu]);
-  // Account menu: closes on a click outside or Escape.
-  useEffect(() => {
-    if (!account) return;
-    const click = (e: PointerEvent) => { if (!accountArea.current?.contains(e.target as Node)) setAccount(false); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setAccount(false); accountArea.current?.querySelector('button')?.focus(); } };
-    document.addEventListener('pointerdown', click); document.addEventListener('keydown', key);
-    return () => { document.removeEventListener('pointerdown', click); document.removeEventListener('keydown', key); };
-  }, [account]);
 
-  const count = (target: ItScreen) => target === 'errors' ? counts.errors : target === 'reports' ? counts.reports : 0;
+  const problems = counts.errors + counts.reports, role = ROLE[user.role] || user.role;
   return <div className={'it-app' + (menu ? ' it-menu-open' : '')}>
     <aside ref={side} id="it-nav" className="it-side" aria-label="IT console">
-      <div className="it-brand"><Mark /><span><b>RMC2 IT console</b><small>Franchising system</small></span></div>
+      <div className="it-brand">
+        {/* eslint-disable-next-line @next/next/no-img-element -- the same static logo the franchising sidebar shows */}
+        <img src="/rmc2-logo.png" alt="" width={44} height={44} />
+        <span><b>RMC2</b><small>IT CONSOLE</small></span>
+      </div>
       {limited ? <p className="it-side-note">Set your own password in Settings to open the rest of the console.</p> : <nav aria-label="Console sections">
-        {GROUPS.map((group, g) => <div key={g} className="it-nav-group">
-          {group.title && <h2 className="it-nav-title">{group.title}</h2>}
-          {group.items.map(({ screen: target, Icon }) => { const n = count(target); return <a key={target} href={'#it/' + target} className={'it-nav' + (screen === target ? ' is-on' : '')} aria-current={screen === target ? 'page' : undefined} onClick={e => { e.preventDefault(); go(target); }}>
-            <Icon aria-hidden="true" />{SCREEN_LABELS[target]}{n > 0 && <span className="it-count"><span className="sr-only">, </span>{n > 99 ? '99+' : n} new</span>}
-          </a>; })}
-        </div>)}
+        {NAV.map(({ section: target, Icon }) => {
+          const first = SECTION_VIEWS[target][0].screen, on = section === target, n = target === 'problems' ? problems : 0;
+          return <a key={target} href={'#it/' + first} className={'it-nav' + (on ? ' is-on' : '')} aria-current={on ? 'page' : undefined} onClick={e => { e.preventDefault(); go(first); }}>
+            <Icon aria-hidden="true" /><span>{SECTION_LABELS[target]}</span>
+            {n > 0 && <span className="it-count"><span className="sr-only">, </span>{n > 99 ? '99+' : n}<span className="sr-only"> new</span></span>}
+          </a>;
+        })}
       </nav>}
       {chip && <span className="it-env it-env-side" title={chip.title}>{chip.label}</span>}
-      <div ref={accountArea} className="it-account">
-        {account && <div className="it-menu" role="menu" aria-label="Account">
-          <button role="menuitem" onClick={() => go('settings')}><Settings2 aria-hidden="true" />Settings</button>
-          <button role="menuitem" onClick={() => { setAccount(false); onSignOut(); }}><LogOut aria-hidden="true" />Sign out</button>
-        </div>}
-        <button className="it-account-trigger" aria-haspopup="menu" aria-expanded={account} aria-label={'Account menu, ' + user.name} onClick={() => setAccount(open => !open)}>
-          <span className="it-avatar" aria-hidden="true">{initials(user.name) || 'IT'}</span>
-          <span className="it-account-text"><b>{user.name}</b><small>{user.email || user.role}</small></span>
-        </button>
-      </div>
+      <a href="#it/settings" className={'it-account' + (section === 'settings' ? ' is-on' : '')} aria-current={section === 'settings' ? 'page' : undefined} onClick={e => { e.preventDefault(); go('settings'); }}>
+        <span className="it-avatar" aria-hidden="true">{initials(user.name) || 'IT'}</span>
+        <span className="it-account-text"><b>{user.name}</b><small>{role}</small></span>
+        <Settings aria-hidden="true" /><span className="sr-only">: Settings and sign out</span>
+      </a>
     </aside>
-    <header className="it-top">
-      <button ref={menuButton} type="button" className="ops-icon it-menu-button" aria-label={menu ? 'Close menu' : 'Open menu'} aria-expanded={menu} aria-controls="it-nav" onClick={() => setMenu(open => !open)}>{menu ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}</button>
-      {limited ? <span className="it-top-title">Settings</span> : <ItSearch onGo={go} labels={SCREEN_LABELS} />}
-      <div className="it-top-tools">
-        {chip && <span className="it-env it-env-top" title={chip.title}>{chip.label}</span>}
-        <ReportProblemButton page={'IT console · ' + SCREEN_LABELS[screen]} />
-        <ThemeToggle />
-      </div>
-    </header>
-    <main className="it-sheet" aria-label={SCREEN_LABELS[screen]}>{children}</main>
+    <div className="it-frame">
+      <header className="it-top">
+        <button ref={menuButton} type="button" className="ops-icon it-menu-button" aria-label={menu ? 'Close menu' : 'Open menu'} aria-expanded={menu} aria-controls="it-nav" onClick={() => setMenu(open => !open)}>{menu ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}</button>
+        <span className="it-crumb">{label}</span>
+        <div className="it-top-tools">
+          {chip && <span className="it-env it-env-top" title={chip.title}>{chip.label}</span>}
+          <ReportProblemButton page={'IT console · ' + label} />
+          <ThemeToggle />
+        </div>
+      </header>
+      <main className="it-main" aria-label={label}>{children}</main>
+    </div>
   </div>;
-}
-
-function Mark() {
-  return <span className="it-mark" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16"><path d="M2 12 L5.5 7 L8.5 9.5 L14 3" /></svg></span>;
 }
