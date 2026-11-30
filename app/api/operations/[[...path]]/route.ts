@@ -63,6 +63,8 @@ async function staff(request:NextRequest):Promise<Staff> {
   const user=(await allUsers()).find(u=>u.id===session.user_id&&u.active);if(!user)throw new AppError('This staff account is inactive.',401);return user;
 }
 function response(data:unknown,status=200){return NextResponse.json(data,{status,headers:{'Cache-Control':'no-store'}});}
+/** A body that is not JSON is the caller's mistake (400), not a server failure: no log entry, no alert. */
+const json=(request:NextRequest):Promise<unknown>=>request.json().catch(()=>{throw new AppError('The request could not be read.',400);});
 /** Which request failed, for the App errors log and the IT Admin's alert (filled in as the handler learns it). */
 type Failing={method:'GET'|'POST';route:string[];user?:Staff};
 /** 5xx responses are logged on Problem Reports (source "server") after the response is sent; the first of each kind alerts the IT Admin. */
@@ -104,13 +106,13 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
   if(route[0]==='workspace'){const checking=!user.mustChangePassword&&await claimInboxCheck();if(checking)after(runClaimedInboxCheck);if(await claimHealthSample())after(runHealthSample);if(!user.mustChangePassword){if(await claimReminderSlot())after(runClaimedReminders);after(sweepTransfers);}const view=await workspaceView(user,request.nextUrl.searchParams);return response(checking?{...view,inboxChecking:true}:view);}
   if(user.mustChangePassword){if(route[0]!=='bootstrap'&&!(route[0]==='it'&&route[1]==='bootstrap'&&route.length===2))throw new AppError('Set your own password in Settings to activate your account.',403);if(route[0]==='it'){if(!canSeeItConsole(user))throw new AppError('Only the IT Admin can use the IT console.',403);return response({user,users:[user],notices:[],mail:mailStatus()});}return response({user,users:[user],inquiries:[],clientStates:{},packageRenderers:{},activity:[],templates:[],notifications:[],integrations:{database:'',gmail:'',ai:'',documents:''},mail:mailStatus()});}
 
-  // IT console data (IT Admin only; each function answers 403 to anyone else). Opening the console also starts the 5-minute health sample, like the workspace.
+  // IT console data (IT Admin only; each function answers 403 to anyone else). Opening the console also starts the 5-minute health sample, as the workspace does.
   if(route[0]==='it'&&route.length===2){
     const views:Record<string,()=>Promise<unknown>>={overview:()=>itOverview(user),emails:()=>itEmails(user),inbox:()=>itInbox(user),signins:()=>itSignins(user),sessions:()=>itSessions(user),activity:()=>itActivity(user),search:()=>itSearch(user,request.nextUrl.searchParams.get('q')||''),bootstrap:()=>itBootstrap(user)};
     const view=Object.hasOwn(views,route[1])?views[route[1]]:undefined;
     if(!view)throw new AppError('Not found',404);
     const data=await view();
-    // Opening the console keeps the inbox checked and the health sampled, like the workspace does.
+    // Opening the console keeps the inbox checked and the health sampled, as the workspace does.
     const checking=await claimInboxCheck();if(checking)after(runClaimedInboxCheck);
     if(await claimHealthSample())after(runHealthSample);
     return response(data);
@@ -152,9 +154,9 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
 export async function POST(request:NextRequest,context:Context){const ctx:Failing={method:'POST',route:[]};try{
   await ensureReady();
   const origin=request.headers.get('origin');
-  if(origin){const from=new URL(origin),host=new URL(request.nextUrl.protocol+'//'+(request.headers.get('host')||request.nextUrl.host));const loopback=['localhost','127.0.0.1','[::1]'];const sameHost=from.host===host.host||(loopback.includes(from.hostname)&&loopback.includes(host.hostname)&&from.port===host.port);if(!sameHost||from.protocol!==host.protocol)throw new AppError('Use the application on the same origin.',403);}
+  if(origin){let from:URL;try{from=new URL(origin);}catch{throw new AppError('The request could not be read.',400);}const host=new URL(request.nextUrl.protocol+'//'+(request.headers.get('host')||request.nextUrl.host));const loopback=['localhost','127.0.0.1','[::1]'];const sameHost=from.host===host.host||(loopback.includes(from.hostname)&&loopback.includes(host.hostname)&&from.port===host.port);if(!sameHost||from.protocol!==host.protocol)throw new AppError('Use the application on the same origin.',403);}
   const route=(await context.params).path||[];ctx.route=route;
-  if(route[0]==='login'){const user=await authenticate(await request.json(),(request.headers.get('x-forwarded-for')||'').split(',')[0].trim()),token=randomBytes(32).toString('hex');await db.run('INSERT INTO sessions (token,user_id,expires) VALUES (?,?,?)',tokenHash(token),user.id,new Date(Date.now()+12*3600000).toISOString());const result=response({user});result.cookies.set('rmc2_session',token,{httpOnly:true,sameSite:'strict',secure:request.nextUrl.protocol==='https:',path:'/',maxAge:12*3600});return result;}
+  if(route[0]==='login'&&route.length===1){const user=await authenticate(await json(request),(request.headers.get('x-forwarded-for')||'').split(',')[0].trim()),token=randomBytes(32).toString('hex');await db.run('INSERT INTO sessions (token,user_id,expires) VALUES (?,?,?)',tokenHash(token),user.id,new Date(Date.now()+12*3600000).toISOString());const result=response({user});result.cookies.set('rmc2_session',token,{httpOnly:true,sameSite:'strict',secure:request.nextUrl.protocol==='https:',path:'/',maxAge:12*3600});return result;}
   const user=await staff(request);ctx.user=user;
   assertItAdminRoute(user,'POST',route);
   if(user.mustChangePassword&&!['account-settings','logout'].includes(route[0]))throw new AppError('Change your temporary password in Settings before continuing.',403);
@@ -163,35 +165,35 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     assertOwnerScopedRoute(user,'POST',route);
     if(route[0]==='my-clients'){const form=await resolveUploads(user,await request.formData()),file=form.get('file');const text=(name:string)=>{const value=form.get(name);return typeof value==='string'&&value.trim()?value:undefined;};await addProgressReport(route[1],user,{requestId:text('requestId'),sentAt:text('sentAt'),summary:form.get('summary'),reference:form.get('reference')},file instanceof File?file:undefined);return response({client:await ownerClient(user,route[1])},201);}
   }
-  if(route[0]==='uploads'&&route[1]==='start'&&route.length===2)return response(await startUpload(user,await request.json()));
+  if(route[0]==='uploads'&&route[1]==='start'&&route.length===2)return response(await startUpload(user,await json(request)));
   if(route[0]==='inbound'&&route[1]==='check'){if(!canRunInboxCheck(user))throw new AppError('Your role cannot review incoming email.',403);return response(await checkInbox());}
-  if(route[0]==='inbound'&&route[1]&&route[2]==='import'){const body=z.object({index:z.number().int().min(0).max(50)}).parse(await request.json());return response({inquiry:await importInbound(user,route[1],body.index)},201);}
-  if(route[0]==='inbound'&&route[1]&&route[2]==='create'&&route.length===3)return response({inquiry:await createFromInbound(user,route[1],await request.json())},201);
+  if(route[0]==='inbound'&&route[1]&&route[2]==='import'){const body=z.object({index:z.number().int().min(0).max(50)}).parse(await json(request));return response({inquiry:await importInbound(user,route[1],body.index)},201);}
+  if(route[0]==='inbound'&&route[1]&&route[2]==='create'&&route.length===3)return response({inquiry:await createFromInbound(user,route[1],await json(request))},201);
   if(route[0]==='inbound'&&route[1]&&route[2]==='dismiss'){await dismissInbound(user,route[1]);return response({ok:true});}
-  if(route[0]==='account-settings'){const updated=await updateOwnAccount(user,await request.json());const result=response({user:updated});result.cookies.delete('rmc2_session');return result;}
-  if(route[0]==='directory'&&route[1]&&route[2]==='edit')return response({record:await editDirectoryRecord(route[1],user,await request.json())});
-  if(route[0]==='create-account')return response(await createAccount(user,await request.json()),201);
-  if(route[0]==='reset-password')return response(await resetPassword(user,await request.json()));
-  if(route[0]==='unlock-account')return response(await unlockAccount(user,await request.json()));
+  if(route[0]==='account-settings'){const updated=await updateOwnAccount(user,await json(request));const result=response({user:updated});result.cookies.delete('rmc2_session');return result;}
+  if(route[0]==='directory'&&route[1]&&route[2]==='edit')return response({record:await editDirectoryRecord(route[1],user,await json(request))});
+  if(route[0]==='create-account')return response(await createAccount(user,await json(request)),201);
+  if(route[0]==='reset-password')return response(await resetPassword(user,await json(request)));
+  if(route[0]==='unlock-account')return response(await unlockAccount(user,await json(request)));
   if(route[0]==='monitoring-check'){const view=await monitoring(user,true);await runHealthSample();return response(view);}
 
   if(route[0]==='stored-files'&&route[1]==='scan'&&route.length===2)return response(await scanFiles(user));
 
   if(route[0]==='stored-files'&&route[1]==='delete'&&route.length===2)return response(await deleteUnusedFiles(user));
   if(route[0]==='template-upload')return response(await stageTemplate(user,await resolveUploads(user,await request.formData())),201);
-  if(route[0]==='template-publish')return response({template:await publishTemplate(user,await request.json())});
-  if(route[0]==='template-active')return response({template:await setTemplateActive(user,await request.json())});
-  if(route[0]==='divisions')return response(await saveDivisionTable(user,await request.json()));
-  if(route[0]==='problem-reports'&&route.length===1)return response(await submitProblemReport(user,await request.json(),request.headers.get('user-agent')||''),201);
-  if(route[0]==='problem-reports'&&route[1]&&route[2]==='status'&&route.length===3)return response(await updateProblemReport(user,route[1],await request.json()));
-  if(route[0]==='push'&&route[1]==='subscribe')return response(await savePushSubscription(user,await request.json()));
-  if(route[0]==='push'&&route[1]==='unsubscribe')return response(await removePushSubscription(user,await request.json()));
+  if(route[0]==='template-publish')return response({template:await publishTemplate(user,await json(request))});
+  if(route[0]==='template-active')return response({template:await setTemplateActive(user,await json(request))});
+  if(route[0]==='divisions')return response(await saveDivisionTable(user,await json(request)));
+  if(route[0]==='problem-reports'&&route.length===1)return response(await submitProblemReport(user,await json(request),request.headers.get('user-agent')||''),201);
+  if(route[0]==='problem-reports'&&route[1]&&route[2]==='status'&&route.length===3)return response(await updateProblemReport(user,route[1],await json(request)));
+  if(route[0]==='push'&&route[1]==='subscribe')return response(await savePushSubscription(user,await json(request)));
+  if(route[0]==='push'&&route[1]==='unsubscribe')return response(await removePushSubscription(user,await json(request)));
   if(route[0]==='push'&&route[1]==='test')return response(await sendTestPush(user));
-  if(route[0]==='push'&&route[1]==='mute')return response(await setPushMuted(user,await request.json()));
+  if(route[0]==='push'&&route[1]==='mute')return response(await setPushMuted(user,await json(request)));
   if(route[0]==='inquiries'&&route[1]&&route[2]==='bor-transfer')return response({inquiry:await transferWithBor(route[1],user,await resolveUploads(user,await request.formData()))});
 
   if(route[0]==='proposal-preview'){
-    const body=z.object({templateId:z.string().max(30),fields:z.record(z.string().max(2000)).refine(values=>Object.keys(values).length<=Object.keys(LABELS).length&&Object.keys(values).every(key=>key in LABELS),'Use supported proposal fields only'),original:z.boolean().optional(),inquiryId:z.string().max(100).optional(),customEdits:customEditsSchema.optional()}).strict().parse(await request.json());
+    const body=z.object({templateId:z.string().max(30),fields:z.record(z.string().max(2000)).refine(values=>Object.keys(values).length<=Object.keys(LABELS).length&&Object.keys(values).every(key=>key in LABELS),'Use supported proposal fields only'),original:z.boolean().optional(),inquiryId:z.string().max(100).optional(),customEdits:customEditsSchema.optional()}).strict().parse(await json(request));
     const previewRecord=body.inquiryId?await inquiry(body.inquiryId):undefined;const template=previewRecord?.supervisorEdit&&previewRecord.templateId===body.templateId?await chosen(previewRecord):(await catalog()).find(t=>t.id===body.templateId&&t.active);if(!template)throw new AppError('Template not found',404);
     if(body.fields.requestDate&&!/^\d{4}-\d{2}-\d{2}$/.test(body.fields.requestDate))throw new AppError('Use a valid date for the proposal preview.');
     const bytes=body.original?await templateBytes(template):await fillDocx(template,body.fields,true);
@@ -203,7 +205,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     return fileResponse(pdf.bytes,'application/pdf',template.sourceId+'-preview.pdf',false);
   }
   if(route[0]==='custom-document'){
-    const body=z.object({inquiryId:z.string().max(100),templateId:z.string().max(100),fields:z.record(z.string().max(3000)).refine(values=>Object.keys(values).every(key=>key in LABELS),'Use supported proposal fields only'),edits:customEditsSchema}).strict().parse(await request.json());
+    const body=z.object({inquiryId:z.string().max(100),templateId:z.string().max(100),fields:z.record(z.string().max(3000)).refine(values=>Object.keys(values).every(key=>key in LABELS),'Use supported proposal fields only'),edits:customEditsSchema}).strict().parse(await json(request));
     const record=await inquiry(body.inquiryId),template=record.supervisorEdit&&record.templateId===body.templateId?await chosen(record):(await catalog()).find(t=>t.id===body.templateId&&t.active);
     if(!template||!record.customization||record.customization.templateId!==template.id||record.customization.sourceHash!==template.sourceHash)throw new AppError('Create a customized copy before editing this document.',409);
     const result=customDocument(await fillDocx(template,body.fields,true),body.edits,true);
@@ -211,20 +213,20 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
   }
   if(route[0]==='logout'){const token=request.cookies.get('rmc2_session')?.value;if(token)await db.run('DELETE FROM sessions WHERE token=?',tokenHash(token));const result=response({ok:true});result.cookies.delete('rmc2_session');return result;}
   if(route[0]==='intake'){const form=await resolveUploads(user,await request.formData()),file=form.get('file');if(!(file instanceof File))throw new AppError('Choose the agent’s submitted PDF or Excel form.');const ownerField=form.get('ownerId'),options=!isOwnerScoped(user)&&typeof ownerField==='string'&&ownerField?{ownerId:ownerField}:{};const record=await intake(user,file,String(form.get('sender')||''),options);return isOwnerScoped(user)?response(await ownerIntakeResult(record),201):response({inquiry:record},201);}
-  if(route[0]==='intake-fields'&&route.length===1){const record=await intakeFields(user,await request.json());return isOwnerScoped(user)?response(await ownerIntakeResult(record),201):response({inquiry:record},201);}
+  if(route[0]==='intake-fields'&&route.length===1){const record=await intakeFields(user,await json(request));return isOwnerScoped(user)?response(await ownerIntakeResult(record),201):response({inquiry:record},201);}
   if(route[0]==='my-team'){ // Division Head only (division-team.ts answers 403 for anyone else, with one message for every failure)
-    if(route.length===2&&route[1]==='create')return response(await createSoa(user,await request.json()),201);
-    if(route.length===3&&route[2]==='deactivate')return response(await deactivateSoa(user,route[1],await request.json()));
-    if(route.length===3&&route[2]==='reset-password')return response(await resetSoaPassword(user,route[1],await request.json()));
-    if(route.length===3&&route[2]==='branch')return response(await setSoaBranch(user,route[1],await request.json()));
+    if(route.length===2&&route[1]==='create')return response(await createSoa(user,await json(request)),201);
+    if(route.length===3&&route[2]==='deactivate')return response(await deactivateSoa(user,route[1],await json(request)));
+    if(route.length===3&&route[2]==='reset-password')return response(await resetSoaPassword(user,route[1],await json(request)));
+    if(route.length===3&&route[2]==='branch')return response(await setSoaBranch(user,route[1],await json(request)));
   }
-  if(route[0]==='email-templates'&&route.length===1)return response(await saveEmailTemplates(user,await request.json()));
-  if(route[0]==='notifications'){const body=z.union([z.object({all:z.literal(true)}).strict(),z.object({ids:z.array(z.string()).max(500)}).strict()]).parse(await request.json());if('all' in body){await transaction(async()=>{await db.all(`SELECT id FROM notifications WHERE id IN (SELECT notice_id FROM notice_recipients WHERE user_id=? AND is_read=0) ORDER BY id${forUpdate(db)}`,user.id);await db.run(`UPDATE notifications SET data=${jsonAppend(db,'data','readBy')} WHERE id IN (SELECT notice_id FROM notice_recipients WHERE user_id=? AND is_read=0) AND NOT COALESCE(${jsonArrayHas(db,'data','readBy')},false)`,user.id,user.id,user.id);});return response({ok:true});}await transaction(async()=>{for(const id of [...new Set(body.ids)].sort()){const row=await db.get('SELECT data FROM notifications WHERE id=?'+forUpdate(db),id) as {data:string}|undefined;if(!row)continue;const notice=JSON.parse(row.data) as Notice;if(notice.recipientIds.includes(user.id)&&!notice.readBy.includes(user.id)){notice.readBy.push(user.id);await db.run('UPDATE notifications SET data=? WHERE id=?',JSON.stringify(notice),id);}}});return response({ok:true});}
-  if(route[0]==='users')return response(await updateAccount(user,await request.json()));
-  if(route[0]==='inquiries'&&route[1]&&route[2]==='progress-report'&&route[3]&&route[4]==='decision'&&route.length===5)return response({inquiry:await withHistoricalHold(await decideProgressReport(route[1],route[3],user,await request.json()))});
+  if(route[0]==='email-templates'&&route.length===1)return response(await saveEmailTemplates(user,await json(request)));
+  if(route[0]==='notifications'){const body=z.union([z.object({all:z.literal(true)}).strict(),z.object({ids:z.array(z.string()).max(500)}).strict()]).parse(await json(request));if('all' in body){await transaction(async()=>{await db.all(`SELECT id FROM notifications WHERE id IN (SELECT notice_id FROM notice_recipients WHERE user_id=? AND is_read=0) ORDER BY id${forUpdate(db)}`,user.id);await db.run(`UPDATE notifications SET data=${jsonAppend(db,'data','readBy')} WHERE id IN (SELECT notice_id FROM notice_recipients WHERE user_id=? AND is_read=0) AND NOT COALESCE(${jsonArrayHas(db,'data','readBy')},false)`,user.id,user.id,user.id);});return response({ok:true});}await transaction(async()=>{for(const id of [...new Set(body.ids)].sort()){const row=await db.get('SELECT data FROM notifications WHERE id=?'+forUpdate(db),id) as {data:string}|undefined;if(!row)continue;const notice=JSON.parse(row.data) as Notice;if(notice.recipientIds.includes(user.id)&&!notice.readBy.includes(user.id)){notice.readBy.push(user.id);await db.run('UPDATE notifications SET data=? WHERE id=?',JSON.stringify(notice),id);}}});return response({ok:true});}
+  if(route[0]==='users')return response(await updateAccount(user,await json(request)));
+  if(route[0]==='inquiries'&&route[1]&&route[2]==='progress-report'&&route[3]&&route[4]==='decision'&&route.length===5)return response({inquiry:await withHistoricalHold(await decideProgressReport(route[1],route[3],user,await json(request)))});
   // Filing is for the owning Division Head / SOA only (through my-clients/:id/progress-report); staff, and owner-scoped users here, are refused.
   if(route[0]==='inquiries'&&route[1]&&route[2]==='progress-report'&&route.length===3)throw new AppError('Only the Division Head or SOA who owns this client can file a progress report.',403);
-  if(route[0]==='inquiries'&&route[1]){const id=route[1],action=route[2],body=await request.json();
+  if(route[0]==='inquiries'&&route[1]){const id=route[1],action=route[2],body=await json(request);
     if(action==='activity')return response(await updateInquiryActivity(id,user,tokenHash(request.cookies.get('rmc2_session')!.value),body));
     const result=action==='request-expired-transfer'?await requestExpiredTransfer(id,user,body):action==='review-historical'?await reviewHistorical(id,user,body):action==='agent-transfer-decision'?await decideAgentTransfer(id,user,body):action==='decline'?await declineInquiry(id,user,body):action==='begin-review-edit'?await beginSupervisorEdit(id,user,body):action==='cancel-review-edit'?await cancelSupervisorEdit(id,user,body):action==='review-client'?await reviewClientRegistration(id,user,body):action==='customize'?await customize(id,user,body):action==='save'?await saveDraft(id,user,body):action==='generate'?await generate(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='submit'?await submit(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='decision'?await decide(id,user,body):action==='retry'?await retry(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='owner'?await setInquiryOwner(id,user,body):action==='request-details'?await requestDetails(id,user,body):action==='confirm-sent'?await confirmSent(id,user,body):action==='confirm-not-sent'?await confirmNotSent(id,user,body):null;
     if(!result)throw new AppError('Action not found',404);return response({inquiry:await withHistoricalHold(result)});}
