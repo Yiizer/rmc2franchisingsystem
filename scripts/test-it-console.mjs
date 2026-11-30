@@ -18,7 +18,7 @@ const none24 = Array(24).fill('none');
 // Every overview answer: each row has its plain and technical name and a plain sentence of at most 70 characters; every
 // attention item has a title, a sentence, one action and the details block for the developer.
 const NAMES = { inbox: ['Receiving forms', 'inbox check'], database: ['Saving data', 'database'], storage: ['Storing files', 'file storage'], pdf: ['Making PDFs', 'PDF converter'], email: ['Sending emails', 'outgoing email'], push: ['Phone alerts', 'push notifications'] };
-const PILLS = ['Working', 'Some failed', 'Some waiting', 'Unclear', 'Not working', 'Not set up', 'Waiting for the first check', 'Not checked lately'];
+const PILLS = ['Working', 'Some failed', 'Some waiting', 'Unclear', 'Not working', 'Not set up', 'No activity', 'Waiting for the first check', 'Not checked lately'];
 function shape(view) {
   for (const s of view.services) {
     assert.deepEqual([s.name, s.tech], NAMES[s.service], s.service);
@@ -30,6 +30,8 @@ function shape(view) {
     assert.ok(a.title && a.say && a.action?.label && (a.action.run || a.action.screen), JSON.stringify(a));
     assert.ok(a.details?.what && a.details.version, JSON.stringify(a.details));
   }
+  // The verdict counts what Needs your attention lists, so it never says everything works next to an item.
+  assert.equal(view.verdict.attention, view.attention.length);
   return view;
 }
 const ov = async (opts = {}) => shape(await con.itOverview(admin, NOW, { inboxConnected: true, ...opts }));
@@ -41,6 +43,8 @@ assert.deepEqual(o.services.map(s => s.service), ['inbox', 'database', 'storage'
 for (const s of o.services) assert.deepEqual(s.cells, none24, s.service);
 assert.equal(o.verdict.problems, 0); assert.equal(o.errors.total, 0); assert.deepEqual(o.attention, []);
 assert.equal(o.verdict.checked, false, 'nothing checked: no "All working"');
+assert.deepEqual(o.services.map(s => s.now), ['No activity', 'Waiting for the first check', 'Waiting for the first check', 'No activity', 'No activity', 'No activity'], 'idle is not unchecked');
+assert.deepEqual(o.services.filter(s => s.service === 'email' || s.service === 'push').map(s => s.say), ['No email sent in the last 24 hours.', 'No phone alert sent in the last 24 hours.']);
 assert.equal(o.errors.perHour.length, 24); assert.equal(o.errors.spike, undefined);
 for (const s of o.services) assert.deepEqual(s.counts, zero24, s.service);
 t.pass('fresh database: 24 empty cells per service, no problems, no errors, no attention');
@@ -163,6 +167,7 @@ await log({ service: 'pdf', ok: true, at: iso(-12) }); await log({ service: 'pdf
 o = await ov();
 assert.equal(o.today.signedIn, 1); assert.equal(o.today.wrongPasswords, 1); assert.equal(o.today.lockedNow, 0); assert.equal(o.today.emailsWaiting, 0);
 assert.equal(o.services.find(s => s.service === 'pdf').say, '1 made today, 1 failed since 11:09.');
+assert.deepEqual([o.services.find(s => s.service === 'pdf').state, o.services.find(s => s.service === 'pdf').now], ['warn', 'Some failed'], 'one failure is amber, not red');
 assert.equal(o.today.pdfsMade, 1); assert.equal(o.today.pdfsFailed, 1); assert.equal(o.today.emailsSent, 1);
 t.pass('today counters start at midnight Manila');
 
@@ -213,6 +218,18 @@ await mk('err-nasty', nasty);
 await t.db.run('INSERT INTO problem_reports(id,at,user_id,status,data) VALUES (?,?,?,?,?)', 'err-broken', iso(-1), 'cryssa', 'new', '{not json');
 await log({ service: 'error', ok: false, ref: 'err-nasty', at: iso(-3) });
 await t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)', 'ob-odd', inq, 150, 'proposal', 'cancelled', JSON.stringify({ createdAt: iso(-2) }));
+// Review 2026-11-30: a page with a query string and a fragment, and a message naming a client, reach the copied details clean.
+await t.db.run('INSERT INTO problem_reports(id,at,user_id,status,data) VALUES (?,?,?,?,?)', 'err-paged', iso(-2), 'cryssa', 'new',
+  JSON.stringify({ kind: 'error', source: 'error', description: 'Lookup failed for "Acme Corp" by \'Juan Dela Cruz\'', page: 'Client list?company=Acme Corp&agent=juan@acme.test#Juan Dela Cruz', role: 'Employee', version: 'local', browser: 'x', count: 5, lastAt: iso(-1), userIds: ['cryssa'] }));
+for (let i = 0; i < 5; i++) await log({ service: 'error', ok: false, ref: 'err-paged', at: iso(-2) });
+const paged = await ov();
+assert.equal(paged.latestErrors[0].id, 'err-paged'); assert.equal(paged.latestErrors[0].page, 'Client list');
+for (const item of paged.attention.filter(a => a.details.errorId === 'err-paged')) assert.deepEqual([item.details.page, item.details.what], ['Client list', 'Lookup failed for "…" by \'…\''], item.title);
+const pagedItem = paged.attention.find(a => a.details.errorId === 'err-paged' && / not looked at yet$/.test(a.title));
+assert.ok(pagedItem, 'the newest new error is in Needs your attention');
+assert.deepEqual([pagedItem.details.page, pagedItem.details.what, pagedItem.say], ['Client list', 'Lookup failed for "…" by \'…\'', 'The newest: Lookup failed for "…" by \'…\'']);
+assert.equal(con.cleanPage('Client list?company=Acme Corp#Juan'), 'Client list');
+assert.equal(con.cleanPage('Inquiry 20261129123456 · "Acme Corp"'), 'Inquiry # · "…"');
 const texts = JSON.stringify([await ov(), await con.itSearch(admin, 'err-n'), await con.itSearch(admin, 'err-broken')]);
 for (const bad of ['Acme Corp', 'Juan Dela Cruz', '09171234567', 'juan@', 'acme.test', 'stack line two']) assert.ok(!texts.includes(bad), bad);
 assert.ok((await ov()).errors.kinds.some(k => k.message === 'Cannot read \'…\' of "…" # mail [email]'), 'quotes, digits and address replaced; first line only');
@@ -250,7 +267,7 @@ const row = (view, service) => view.services.find(s => s.service === service);
 await t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)', 'ob-old', inq, 3000, 'proposal', 'sent', JSON.stringify({ createdAt: later(-3 * 1440) }));
 o = await ovl();
 assert.equal(o.verdict.problems, 0); assert.equal(o.verdict.checked, false);
-assert.deepEqual([row(o, 'email').state, row(o, 'email').now, row(o, 'email').say], ['unknown', 'Waiting for the first check', 'No email sent in the last 24 hours.'], 'an email sent 3 days ago says nothing about today');
+assert.deepEqual([row(o, 'email').state, row(o, 'email').now, row(o, 'email').say], ['unknown', 'No activity', 'No email sent in the last 24 hours.'], 'an email sent 3 days ago says nothing about today');
 await log({ service: 'database', ok: true, ms: 2, at: later(-20) }); await log({ service: 'storage', ok: true, ms: 9, at: later(-20) });
 o = await ovl();
 assert.deepEqual([row(o, 'database').state, row(o, 'storage').state, o.verdict.checked], ['unknown', 'unknown', false], 'samples older than 15 minutes');
@@ -278,6 +295,27 @@ await log({ service: 'push', ok: true, code: 'sent:3 removed:0 failed:0', at: la
 assert.equal(row(await ovl(), 'push').state, 'warn', 'working again, with a failure in the last hour');
 t.pass('phone alerts: a partly failed batch is amber in the row and the strip; all failed is red');
 
+// 13b. Making PDFs (review 2026-11-30): red only after 3 failures in a row; amber when some failed today but later ones worked.
+await log({ service: 'pdf', ok: true, at: later(-50) });
+await log({ service: 'pdf', ok: false, code: 'http-500', at: later(-40) }); await log({ service: 'pdf', ok: false, code: 'http-500', at: later(-39) });
+assert.deepEqual([row(await ovl(), 'pdf').state, row(await ovl(), 'pdf').now], ['warn', 'Some failed'], 'two failures in a row stay amber');
+await log({ service: 'pdf', ok: false, code: 'http-500', at: later(-38) });
+o = await ovl();
+assert.deepEqual([row(o, 'pdf').state, row(o, 'pdf').now, row(o, 'pdf').say], ['bad', 'Not working', '1 made today, 3 failed since 10:40.'], 'three failures in a row are red');
+assert.ok(o.attention.some(a => a.title === "PDFs can't be made" && a.action.run === 'check' && a.details.code === 'http-500'));
+await log({ service: 'pdf', ok: true, at: later(-30) });
+o = await ovl();
+assert.deepEqual([row(o, 'pdf').state, row(o, 'pdf').say], ['warn', '2 made today, 3 failed since 10:40.'], 'a later success makes it amber');
+assert.ok(o.attention.some(a => a.title === 'Some PDFs failed (3 times)'));
+// The monitoring check's probe is not a PDF someone made: it adds no health row, worked or failed.
+const renderer = await t.load('document-renderer');
+const pdfRows = async () => Number((await t.db.get("SELECT COUNT(*) AS n FROM health_events WHERE service='pdf'")).n);
+const beforeProbe = await pdfRows();
+await renderer.pdfFromDocx(Buffer.from('not a docx'), true, { log: false }).then(() => assert.fail('should not convert'), () => {});
+assert.equal(await pdfRows(), beforeProbe);
+assert.match(await readFile(path.resolve('lib/operations/monitoring.ts'), 'utf8'), /pdfFromDocx\(await templateBytes\(template\),true,\{log:false\}\)/);
+t.pass('Making PDFs: red only after 3 failures in a row, amber when later ones worked; the Check now probe logs no PDF');
+
 // 14. Unclear emails: listed once in Needs attention; "the Head confirms" only for proposal replies
 const unclearBox = (id, kind, version) => t.db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)', id, inq, version, kind, 'uncertain', JSON.stringify({ createdAt: later(-30) }));
 await unclearBox('ob-u-details', 'details', 3001);
@@ -301,7 +339,11 @@ await event('se-files', 'admin', 'Deleted 6 unused stored files', -6);
 await event('se-own', 'cryssa', 'Changed own account credentials; all sessions revoked', -5);
 await event('se-head-reset', 'emerson', 'Reset password and signed out cryssa', -4);
 await event('se-odd', 'emerson', 'Exported something new for ops@rmc2.test', -3);
-const plain = (await con.itActivity(admin, LATER)).rows.slice(0, 7).map(r => r.text);
+await event('se-self', 'emerson', 'Updated staff account emerson (Head)', -2);
+await event('se-branch', 'emerson', 'Set branch of SOA cryssa to Makati Branch in Division 4', -1);
+const allPlain = (await con.itActivity(admin, LATER)).rows.map(r => r.text);
+assert.deepEqual(allPlain.slice(0, 2), [`${first(head)} moved ${first(cryssa)} to the Makati branch.`, `${first(head)} changed their own account.`], 'no "branch branch", "their own" for oneself');
+const plain = allPlain.slice(2, 9);
 assert.deepEqual(plain, [
   'Exported something new for [email]',
   `${first(head)} reset ${first(cryssa)}'s password.`,
@@ -312,8 +354,8 @@ assert.deepEqual(plain, [
   `You reset ${first(cryssa)}'s password. The Head was told.`,
 ]);
 const overviewActivity = (await ovl()).activity;
-assert.equal(overviewActivity.length, 5); assert.equal(overviewActivity[1].text, `${first(head)} reset ${first(cryssa)}'s password.`);
-assert.equal(overviewActivity[0].action, 'Exported something new for [email]');
+assert.equal(overviewActivity.length, 5); assert.equal(overviewActivity[3].text, `${first(head)} reset ${first(cryssa)}'s password.`);
+assert.equal(overviewActivity[2].action, 'Exported something new for [email]');
 assert.ok(!JSON.stringify(overviewActivity).includes('@'));
 t.pass('activity reads as plain sentences with first names and "You", unknown actions keep their stored text (addresses masked)');
 
@@ -340,6 +382,16 @@ assert.deepEqual([fmt.attemptsText(0), fmt.attemptsText(2), fmt.noErrorText(0), 
 assert.deepEqual(['overview', 'errors', 'reports', 'emails', 'inbox', 'signins', 'sessions', 'accounts', 'storage', 'activity', 'settings', 'integrations'].map(fmt.sectionOf),
   ['overview', 'problems', 'problems', 'email', 'email', 'people', 'people', 'people', 'storage', 'activity', 'settings', 'settings']);
 assert.deepEqual(Object.values(fmt.SECTION_LABELS), ['System health', 'Problems', 'Email', 'People', 'Storage', 'Activity log', 'Settings']);
+assert.equal(fmt.sectionOf('problems'), 'problems');
+// Problems' Copy details: the page loses its query string and fragment, quoted names and long numbers go, for both kinds.
+const crashEntry = { id: 'err-x', at: iso(-30), userId: 'cryssa', status: 'new', kind: 'error', source: 'render', description: 'Cannot read "Acme Corp"', page: 'Client list?company=Acme Corp#Juan', role: 'Employee', version: 'abc1234', browser: 'x', count: 2, lastAt: iso(-5), userIds: ['cryssa'] };
+const typedEntry = { id: 'pr-1', at: iso(-40), userId: 'cryssa', status: 'new', description: "The PDF for 'Acme Corp' stayed blank\nphone 09171234567", page: 'Inquiry?id=INQ-1', role: 'Employee', version: 'abc1234', browser: 'x' };
+assert.deepEqual(fmt.problemDetails(crashEntry), { what: 'Cannot read "…"', when: iso(-5), service: 'App errors', code: 'render', errorId: 'err-x', version: 'abc1234', page: 'Client list' });
+assert.deepEqual(fmt.problemDetails(typedEntry), { what: "The PDF for '…' stayed blank", when: iso(-40), service: 'Problem report', errorId: 'pr-1', version: 'abc1234', page: 'Inquiry' });
+for (const text of [fmt.detailsText(fmt.problemDetails(crashEntry)), fmt.detailsText(fmt.problemDetails(typedEntry))]) for (const bad of ['Acme', 'Juan', '0917', 'company=']) assert.ok(!text.includes(bad), bad);
+assert.deepEqual(Object.values(fmt.SECTION_HOME), ['overview', 'problems', 'emails', 'signins', 'storage', 'activity', 'settings']);
+assert.deepEqual(['problems', 'errors', 'reports'].map(fmt.problemFilter), ['all', 'app', 'staff'], 'old Errors / Problem reports addresses open the matching filter');
+assert.deepEqual(['2026-11-29T01:00:00Z', '2026-11-28T01:00:00Z', '2026-11-20T01:00:00Z'].map(at => fmt.dayLabel(at, NOW)), ['Today', 'Yesterday', 'Friday 20 November']);
 assert.equal(fmt.detailsText({ what: "New franchise forms aren't coming in", when: '2026-11-29T02:58:00Z', service: 'Inbox check', code: 'auth', version: 'abc1234' }),
   "What: New franchise forms aren't coming in\nWhen: 29 Nov 2026, 10:58 (Manila)\nService: Inbox check\nCode: auth\nApp version: abc1234");
 assert.equal(fmt.detailsText({ what: 'TypeError', errorId: 'err-1', version: 'local', page: 'Dashboard' }), 'What: TypeError\nError ID: err-1\nApp version: local\nPage: Dashboard');

@@ -95,16 +95,15 @@ function StaffAdminRow({ person, onReset }: { person: Staff; onReset: (p: Staff)
   </div>;
 }
 
-/** `inConsole` (the IT console's Accounts screen, an Admin): a console table, the line about the Head's notice, `focus` marks one account. */
+/** `inConsole` (the IT console's People › Reset a password, an Admin): a console table of Employees only (the accounts an Admin
+ * may reset), under the console's own heading and the line about the Head's notice; `focus` marks one account. */
 export default function UsersAndRoles({ user, users, onRefresh, inConsole = false, focus }: { user: Staff; users: Staff[]; onRefresh: () => Promise<void>; inConsole?: boolean; focus?: string }) {
   const [reset, setReset] = useState<Staff | null>(null);
   const head = canManageAccounts(user), list = head ? users.filter(p => p.role !== 'Admin') : users;
   if (inConsole && !head) return <div className="it-page">
-    <div className="it-titlerow"><h1>Accounts</h1></div>
-    <p className="it-lead">Reset an Employee&apos;s password or unlock an account in an emergency; role changes are made by the Head. The Head is told about every password reset.</p>
-    <div className="it-scroll-x"><table className="it-table it-list" aria-label="Accounts">
+    <div className="it-scroll-x"><table className="it-table it-rows" aria-label="Employee accounts">
       <thead><tr><th scope="col">Name</th><th scope="col">Username</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
-      <tbody>{list.map(p => <AdminRow key={p.id} person={p} onReset={setReset} focus={p.id === focus} />)}</tbody>
+      <tbody>{list.filter(p => p.role === 'Employee').map(p => <AdminRow key={p.id} person={p} onReset={setReset} focus={p.id === focus} />)}</tbody>
     </table></div>
     {reset && <ResetPassword target={reset} onClose={() => setReset(null)} />}
   </div>;

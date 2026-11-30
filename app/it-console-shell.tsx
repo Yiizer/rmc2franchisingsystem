@@ -6,7 +6,7 @@ import { initials } from './operations-common';
 import { mailBadge } from './operations-shell';
 import { ReportProblemButton } from './operations-report-problem';
 import { ThemeToggle } from './operations-theme';
-import { SECTION_LABELS, SECTION_VIEWS, sectionOf, type ItSection } from './it-console-format';
+import { SECTION_HOME, SECTION_LABELS, sectionOf, type ItSection } from './it-console-format';
 import type { AppEnvironment } from './operations-app';
 import './it-console.css';
 
@@ -70,7 +70,7 @@ export default function ItConsoleShell({ user, screen, counts, onGo, children, m
       </div>
       {limited ? <p className="it-side-note">Set your own password in Settings to open the rest of the console.</p> : <nav aria-label="Console sections">
         {NAV.map(({ section: target, Icon }) => {
-          const first = SECTION_VIEWS[target][0].screen, on = section === target, n = target === 'problems' ? problems : 0;
+          const first = SECTION_HOME[target], on = section === target, n = target === 'problems' ? problems : 0;
           return <a key={target} href={'#it/' + first} className={'it-nav' + (on ? ' is-on' : '')} aria-current={on ? 'page' : undefined} onClick={e => { e.preventDefault(); go(first); }}>
             <Icon aria-hidden="true" /><span>{SECTION_LABELS[target]}</span>
             {n > 0 && <span className="it-count"><span className="sr-only">, </span>{n > 99 ? '99+' : n}<span className="sr-only"> new</span></span>}

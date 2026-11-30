@@ -1,7 +1,7 @@
 /* IT console (redesign 2026-11-30, mockup v5): the franchising app's own frame. A 224px navy sidebar, a white 56px top bar,
    the app canvas and white cards with the app's card shadow and a 10px radius. Colours map to app/operations-tokens.css where the
    app has the same value. Dark mode: scripts/theme-tokenize.mjs wraps every raw colour here, as in every app/*.css.
-   The detail screens (inside .it-panel) keep their earlier look until they are rebuilt (R2). */
+   The detail screens (R2) use the same heading, cards and tables. */
 .it-app{
  --it-canvas:var(--ops-canvas); --it-surface:var(--ops-surface); --it-line:var(--ops-line); --it-rule:var(--dk-line-edf0f4,#edf0f4); --it-control-line:var(--dk-line-b9c5d4,#b9c5d4); --it-control-hover-line:var(--dk-line-9fb0c4,#9fb0c4);
  --it-active-bg:var(--dk-bg-e3e8f0,#e3e8f0); --it-nav-hover-bg:var(--dk-bg-eef2f8,#eef2f8); --it-row-hover-bg:var(--dk-bg-fafbfd,#fafbfd); --it-btn-hover-bg:var(--dk-bg-eef2f8,#eef2f8); --it-avatar-bg:var(--dk-bg-dfe7f3,#dfe7f3); --it-soft-bg:var(--dk-bg-f3f6fa,#f3f6fa);
@@ -93,7 +93,7 @@
 .it-booting .it-side .it-nav .it-sk{opacity:.25}
 .it-empty{padding:12px 18px 16px;font-size:13px;color:var(--it-muted-text);border-top:1px solid var(--it-rule)}
 
-/* Cards: white, the app's card shadow, 10px radius. Inside the bridge panel the older screens keep a hairline instead. */
+/* Cards: white, the app's card shadow, 10px radius. */
 .it-card{background:var(--it-surface);border-radius:10px;box-shadow:var(--ops-shadow-card);display:flex;flex-direction:column;min-height:0;min-width:0}
 .it-card-head{display:flex;align-items:baseline;gap:10px;padding:14px 18px 10px;min-width:0}
 .it-card-head h2{font-size:16px;line-height:22px;font-weight:650;color:var(--it-ink);white-space:nowrap}
@@ -177,153 +177,130 @@
 .it-log-row>span{min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 .it-log-row small{display:inline;font-size:12px;color:var(--it-muted-text)}
 .it-load-error{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 18px;background:var(--it-surface);border-radius:10px;box-shadow:var(--ops-shadow-card);align-self:start}
+.it-load-error p{color:var(--it-bad-ink);margin-right:auto}
 
-/* Bridge (R1): each menu item's older screens as views over one white card, until R2 rebuilds them. */
-.it-bridge{display:flex;flex-direction:column;gap:12px;min-width:0}
-.it-bridge-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
-.it-views{display:flex;gap:4px;flex-wrap:wrap}
-.it-views a{min-height:36px;display:inline-flex;align-items:center;padding:0 14px;border-radius:6px;color:var(--it-text);text-decoration:none;font-size:14px;font-weight:500}
-.it-views a:hover{background:var(--it-btn-hover-bg)}
-.it-views a[aria-current=page]{background:var(--it-surface);color:var(--it-ink);font-weight:600;box-shadow:var(--ops-shadow-card)}
-.it-bridge-tools{margin-left:auto;display:flex;align-items:center;gap:10px;min-width:0;flex:0 1 440px;justify-content:flex-end}
-.it-panel{background:var(--it-surface);border-radius:10px;box-shadow:var(--ops-shadow-card);padding:18px 22px;min-width:0;font-size:13px;line-height:18px}
-.it-panel .it-card{box-shadow:none;border:1px solid var(--it-line);flex:none}
-.it-panel .it-card-head{align-items:center;gap:8px;padding:11px 14px 9px}
-.it-panel .it-card-head h2{font-size:13px;line-height:18px;font-weight:600}
-.it-panel .it-card-head>span{font-size:12px;color:var(--it-muted-text);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.it-panel .it-btn{min-height:30px;height:30px;padding:0 12px;border-radius:7px;font-weight:500;font-size:12px;gap:6px}
-.it-panel .it-btn.is-sm{min-height:26px;height:26px;padding:0 9px}
-.it-panel .it-btn svg{width:13px;height:13px}
-.it-panel .it-pill{font-size:12px;font-weight:500;line-height:20px;padding:0 8px}
-.it-panel .it-load-error{box-shadow:none;border:1px solid var(--it-line)}
-.it-page>.it-titlerow{display:flex;align-items:center;gap:14px;min-width:0;min-height:30px}
-.it-titlerow h1{font-size:20px;line-height:28px;font-weight:600;color:var(--it-ink);letter-spacing:-.01em;white-space:nowrap}
-.it-title-tools{margin-left:auto;display:flex;align-items:center;gap:10px;flex:none}
-.it-panel .it-stamp{font-size:12px}
-.it-panel .it-table th{font:400 12px/16px var(--ops-font);color:var(--it-muted-text);text-align:left;padding:0 14px 6px;white-space:nowrap}
-.it-panel .it-table td{padding:0 14px;border-top:1px solid var(--it-rule);white-space:nowrap;font-size:13px}
-.it-panel .it-table tbody tr:hover td{background:var(--it-row-hover-bg)}
+/* Detail screens (R2): the screen's one heading (as on System health), then cards; tabs and chips are addresses. */
+.it-screen{display:flex;flex-direction:column;gap:16px;min-width:0;max-width:1240px}
+.it-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.it-card-tools{margin-left:auto;display:flex;align-items:center;gap:8px;flex:none}
+.it-card-note{padding:0 18px 12px;font-size:13px;line-height:18px;color:var(--it-text)}
+.it-card-body{padding:0 18px 16px}
+.it-tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--it-line)}
+.it-tabs a{min-height:40px;display:inline-flex;align-items:center;padding:0 14px;margin-bottom:-1px;border-bottom:3px solid transparent;color:var(--it-text);text-decoration:none;font-size:14px;font-weight:500}
+.it-tabs a:hover{color:var(--it-ink);border-bottom-color:var(--it-line)}
+.it-tabs a[aria-current=page]{color:var(--it-ink);font-weight:600;border-bottom-color:var(--ops-orange)}
+.it-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:0 18px 12px}
+.it-chips{display:flex;gap:6px;flex-wrap:wrap}
+.it-chips a{min-height:32px;display:inline-flex;align-items:center;gap:6px;padding:0 12px;border-radius:999px;border:1px solid var(--it-control-line);background:var(--it-surface);color:var(--it-text);text-decoration:none;font-size:13px;font-weight:500}
+.it-chips a:hover{background:var(--it-btn-hover-bg)}
+.it-chips a[aria-current=true]{background:var(--it-side-hover);border-color:var(--it-side-hover);color:var(--it-side-on-ink)}
+.it-chips b{font-weight:600;opacity:.8}
+.it-toolbar .it-search{flex:0 1 400px;margin-left:auto}
 
-/* Search (on Problems until R2 gives it its own place there) */
-.it-search{position:relative;flex:1 1 auto;min-width:0;height:36px;border:1px solid var(--it-line);background:var(--it-surface);border-radius:7px;display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--it-muted-text)}
+/* Tables on cards: the Services table's rhythm (44px rows, 18px sides). */
+.it-rows th{font:500 12px/16px var(--ops-font);color:var(--it-muted-text);text-align:left;padding:0 12px 8px;white-space:nowrap}
+.it-rows td{height:44px;padding:6px 12px;border-top:1px solid var(--it-rule);font-size:14px;line-height:18px;vertical-align:middle}
+.it-rows :is(th,td):first-child{padding-left:18px}
+.it-rows :is(th,td):last-child{padding-right:18px}
+.it-rows tbody tr:hover td{background:var(--it-row-hover-bg)}
+.it-rows tr.is-focus td{background:var(--it-active-bg)}
+.it-table .is-num{text-align:right}
+.it-strong{font-weight:600;color:var(--it-ink)}
+.it-when{color:var(--it-muted-text);white-space:nowrap}
+.it-none{color:var(--it-muted-text)}
+.it-ask{color:var(--it-warn-ink);font-weight:600}
+.it-wrap{white-space:normal}
+.it-act{text-align:right;width:1%;white-space:nowrap}
+.it-id{font:12px/16px var(--it-mono);color:var(--it-muted-text)}
+.it-pill.p-wait{background:var(--it-none-tint);color:var(--it-ink)}
+.it-select{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--it-muted-text)}
+.it-select select{min-height:38px;border:1px solid var(--it-control-line);border-radius:6px;background:var(--it-surface);color:var(--it-ink);font:inherit;font-size:14px;padding:0 10px;min-width:190px;max-width:100%}
+
+/* Email: the two status lines, then the list, then the inbox strip. */
+.it-status-line{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 18px;border-top:1px solid var(--it-rule)}
+.it-status-line>b{min-width:132px;color:var(--it-ink);font-weight:600}
+.it-status-say{color:var(--it-text);min-width:0;flex:1 1 240px}
+.it-status-line .it-btn{margin-left:auto}
+.it-status-say .is-look{color:var(--it-warn-ink);font-weight:600}
+.it-strip-row{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:8px 18px 12px;border-top:1px solid var(--it-rule)}
+.it-strip-row .it-status-say{flex:0 1 auto;color:var(--it-muted-text);font-size:13px}
+
+/* Problems: a row opens its details underneath. */
+.it-problem-what{white-space:normal;min-width:260px}
+.it-problem-what>.it-dot{display:inline-block;margin-right:10px;vertical-align:top;margin-top:5px}
+.it-problem-what>span{display:inline-block;max-width:calc(100% - 22px);vertical-align:top}
+.it-problem-what small{display:block;font-size:12px;line-height:16px;color:var(--it-muted-text)}
+.it-row-link{border:0;background:transparent;padding:0;font-weight:600;color:var(--it-ink);text-align:left;overflow-wrap:anywhere}
+.it-row-link:hover{text-decoration:underline}
+.it-col-where{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--it-muted-text)}
+.it-problem-list tr.is-open td{border-bottom:0}
+.it-rows tbody tr.it-detail:hover td,.it-rows tbody tr.it-detail td{background:var(--it-soft-bg)}
+.it-detail td{height:auto;padding:14px 18px 18px 40px;white-space:normal;border-top:0}
+.it-detail-text{color:var(--it-ink);white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:12px;max-width:760px}
+.it-detail dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px 24px;margin:0 0 12px}
+.it-app .it-detail dl>div{display:block;min-width:0;padding:0;border:0;margin:0}
+.it-detail dl>div.is-wide{grid-column:span 2}
+.it-app .it-detail dt{font-size:12px;line-height:16px;font-weight:500;color:var(--it-muted-text);margin:0}
+.it-app .it-detail dd{margin:0;color:var(--it-ink);text-align:left;overflow-wrap:anywhere;font-size:13px}
+.it-detail-status{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;margin-bottom:14px;font-size:13px;color:var(--it-muted-text)}
+.it-seg{display:inline-flex;border:1px solid var(--it-control-line);border-radius:6px;overflow:hidden;background:var(--it-surface)}
+.it-seg button{min-height:34px;padding:0 14px;border:0;background:transparent;color:var(--it-text);font-size:13px;font-weight:500}
+.it-seg button+button{border-left:1px solid var(--it-control-line)}
+.it-seg button:hover:not(:disabled){background:var(--it-btn-hover-bg)}
+.it-seg button[aria-pressed=true]{background:var(--it-side-hover);color:var(--it-side-on-ink);font-weight:600}
+.it-stack{font:12px/18px var(--it-mono);color:var(--it-text);background:var(--it-surface);border:1px solid var(--it-line);border-radius:6px;padding:10px 12px;margin:0;white-space:pre;overflow:auto;max-height:260px;max-width:100%}
+
+/* Activity log: grouped by day. */
+.it-day{border-top:1px solid var(--it-rule)}
+.it-day h3{margin:0;padding:12px 18px 4px;font-size:13px;line-height:18px;font-weight:650;color:var(--it-ink)}
+.it-day .it-log-row:first-of-type{border-top:0}
+.it-activity-log .it-log-row>span{-webkit-line-clamp:unset;display:block}
+
+/* Search (Problems): error IDs, staff names, reference numbers. */
+.it-search{position:relative;flex:1 1 auto;min-width:0;height:38px;border:1px solid var(--it-control-line);background:var(--it-surface);border-radius:6px;display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--it-muted-text)}
 .it-search:focus-within{border-color:var(--it-control-hover-line)}
-.it-search>svg{width:14px;height:14px;stroke-width:1.6;flex:none}
-.it-search input{flex:1;min-width:0;height:34px;border:0;background:transparent;color:var(--it-ink);font:inherit;outline:none;padding:0}
+.it-search>svg{width:15px;height:15px;stroke-width:1.6;flex:none}
+.it-search input{flex:1;min-width:0;height:36px;border:0;background:transparent;color:var(--it-ink);font:inherit;outline:none;padding:0}
 .it-search input::placeholder{color:var(--it-muted-text)}
 .it-search input::-webkit-search-cancel-button{display:none}
 .it-search:has(input:focus-visible){outline:2px solid var(--ops-orange);outline-offset:2px}
 .it-app .it-search input:focus-visible{outline:none}
 .it-search kbd{flex:none;font:11px/16px var(--ops-font);border:1px solid var(--it-line);border-radius:4px;padding:0 5px}
 .it-search-pop{position:absolute;left:-1px;right:-1px;top:calc(100% + 4px);background:var(--it-surface);border:1px solid var(--it-line);border-radius:10px;padding:4px;z-index:30;box-shadow:var(--ops-shadow-raised);max-height:min(360px,70vh);overflow:auto}
-.it-search-pop ul{list-style:none}
-.it-search-pop li{display:flex;align-items:baseline;gap:10px;padding:7px 10px;border-radius:7px;cursor:pointer;font-size:13px}
+.it-search-pop ul{list-style:none;margin:0;padding:0}
+.it-search-pop li{display:flex;align-items:baseline;gap:10px;padding:8px 10px;border-radius:6px;cursor:pointer;font-size:13px}
 .it-search-pop li.is-active{background:var(--it-active-bg)}
 .it-search-pop li b{font-weight:500;color:var(--it-ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .it-search-pop li small{display:inline;margin-left:auto;flex:none;font-size:12px;color:var(--it-muted-text)}
 .it-search-note{padding:8px 10px;font-size:12px;color:var(--it-muted-text)}
 .it-search-note.is-bad{color:var(--it-bad-ink)}
 
-.it-table .is-num{text-align:right}
-.it-row-link{border:0;background:transparent;padding:0;font-weight:500;color:var(--it-ink);text-align:left;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
-.it-row-link:hover{text-decoration:underline}
-.it-id{font:12px/16px var(--it-mono);color:var(--it-muted-text)}
-
-.it-chart-wrap{display:grid;grid-template-columns:200px minmax(0,1fr);gap:8px;padding:0 14px 12px;align-items:end}
-.it-chart-sum{min-width:0;display:grid;gap:4px;align-content:end}
-.it-big{font-size:28px;line-height:34px;font-weight:500;color:var(--it-ink)}
-.it-chart-box{min-width:0}
-
-/* Embedded app screens */
-.it-load-error p{color:var(--it-bad-ink);margin-right:auto}
+/* Reused app components inside console cards (Reset a password, unused files, account settings, email connection). */
 .it-app .ops-app.it-embed{min-height:0;background:transparent}
-
-/* Detail screens (Task 6), inside the bridge panel: the screen name, one grey line, then the table. */
-.it-page{display:flex;flex-direction:column;gap:12px;min-width:0}
-.it-page>.it-titlerow{min-height:30px}
-.it-lead{color:var(--it-muted-text);margin-top:-6px}
-.it-h2{font-size:13px;line-height:18px;font-weight:600;color:var(--it-ink);margin:6px 0 6px}
-.it-h2 small{display:inline;font-size:12px;font-weight:400;color:var(--it-muted-text);margin-left:6px}
-.it-filter{display:flex;gap:2px;flex-wrap:wrap}
-.it-filter button{height:28px;padding:0 10px;border-radius:7px;border:0;background:transparent;color:var(--it-text);font-size:12px;font-weight:500;display:inline-flex;gap:6px;align-items:center}
-.it-filter button:hover{background:var(--it-nav-hover-bg)}
-.it-filter button[aria-pressed=true]{background:var(--it-active-bg);color:var(--it-ink)}
-.it-filter b{font-weight:500;color:var(--it-muted-text)}
-.it-list th{background:transparent}
-.it-list td{height:38px}
-.it-list th:first-child,.it-list td:first-child{padding-left:2px}
-.it-list th:last-child,.it-list td:last-child{padding-right:2px}
-.it-list tbody tr:last-child td{border-bottom:1px solid var(--it-rule)}
-.it-list tr.is-focus td{background:var(--it-active-bg)}
-.it-cell-grow{width:100%;max-width:0;overflow:hidden;text-overflow:ellipsis}
-.it-cell-where{max-width:220px;overflow:hidden;text-overflow:ellipsis;color:var(--it-muted-text)}
-.it-strong{font-weight:500;color:var(--it-ink)}
-.it-when{color:var(--it-muted-text)}
-.it-code{color:var(--it-text)}
-.it-ask{color:var(--it-warn-ink);font-weight:500}
-.it-ask .it-code{font-weight:400;color:var(--it-muted-text)}
-.it-none{color:var(--it-muted-text)}
-.it-act{text-align:right;width:1%}
-.it-act .it-none{font-size:12px}
-.it-empty-line{padding:2px 2px 0;font-size:12px;color:var(--it-muted-text)}
-.it-foot{font-size:12px;color:var(--it-muted-text)}
-.it-link.is-inline{margin:0;font-size:inherit}
-.it-pill.p-wait{background:var(--it-faint-fill);color:var(--it-ink)}
-.it-inbox-result{font-size:12px;color:var(--it-muted-text);margin-top:-4px}
-.it-inbox-result.is-ok{color:var(--it-ok-ink)}
-.it-inbox-result.is-bad{color:var(--it-bad-ink)}
-.it-tiles{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);border:1px solid var(--it-line);border-radius:10px}
-.it-list.is-narrow{max-width:560px}
-.it-tile{padding:10px 14px;min-width:0;display:grid;gap:1px}
-.it-tile+.it-tile{border-left:1px solid var(--it-rule)}
-.it-tile>span{font-size:12px;line-height:16px;color:var(--it-muted-text)}
-.it-tile>b{font-size:18px;line-height:24px;font-weight:500;color:var(--it-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.it-tile>b.t-bad{color:var(--it-bad-ink)}
-.it-tile>small{font-size:12px;line-height:16px;color:var(--it-muted-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:16px}
-.it-split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px;align-items:start}
-.it-split>section{min-width:0}
-.it-select{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--it-muted-text);align-self:flex-start}
-.it-select select{height:28px;border:1px solid var(--it-control-line);border-radius:7px;background:var(--it-surface);color:var(--it-ink);font:inherit;font-size:13px;padding:0 8px;min-width:180px;max-width:100%}
-.it-chart-wrap.is-hours{grid-template-columns:140px minmax(0,1fr)}
-.it-kv.t-bad{color:var(--it-bad-ink)}
-.it-chart .it-bar-bad{fill:var(--it-bad-fill)}
-/* Errors and Problem reports: a row opens its details underneath. */
-.it-reports tr.is-open td{border-bottom:0}
-.it-reports .it-row-link{font-weight:500}
-.it-table tbody tr.it-detail:hover td{background:transparent}
-.it-detail td{height:auto;padding:4px 2px 16px;white-space:normal;border-top:0}
-.it-detail-text{color:var(--it-ink);white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:10px;max-width:760px}
-.it-detail dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px 20px;margin:0 0 12px}
-.it-app .it-detail dl>div{display:block;min-width:0;padding:0;border:0;margin:0}
-.it-detail dl>div.is-wide{grid-column:span 2}
-.it-app .it-detail dt{font-size:12px;line-height:16px;font-weight:400;color:var(--it-muted-text);margin:0}
-.it-app .it-detail dd{margin:0;color:var(--it-ink);text-align:left;overflow-wrap:anywhere}
-.it-detail-status{display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;color:var(--it-muted-text)}
-.it-seg{display:inline-flex;border:1px solid var(--it-control-line);border-radius:7px;overflow:hidden}
-.it-seg button{height:28px;padding:0 12px;border:0;background:var(--it-surface);color:var(--it-text);font-size:12px;font-weight:500}
-.it-seg button+button{border-left:1px solid var(--it-control-line)}
-.it-seg button:hover:not(:disabled){background:var(--it-btn-hover-bg)}
-.it-seg button[aria-pressed=true]{background:var(--it-active-bg);color:var(--it-ink);font-weight:600}
-.it-stack{font:12px/18px var(--it-mono);color:var(--it-text);background:var(--it-canvas);border:1px solid var(--it-line);border-radius:7px;padding:10px 12px;margin:0;white-space:pre;overflow:auto;max-height:260px;max-width:100%}
-
-/* Accounts: one row per account; only the actions the IT Admin may take. */
-.it-person{display:flex;align-items:center;gap:9px;min-width:0}
-.it-person b{font-weight:500;color:var(--it-ink);overflow:hidden;text-overflow:ellipsis}
-.it-row-actions{display:inline-flex;gap:6px;justify-content:flex-end}
-/* Reused staff components inside the console (Storage & files, Integrations, Settings, dialogs): the console's sizes and lines. */
-.it-app .it-embed .ops-card{border:1px solid var(--it-line);border-radius:10px;box-shadow:none;background:var(--it-surface)}
-.it-app .it-embed .ops-pad{padding:12px 14px}
-.it-app .it-embed .ops-card .ops-pad>h2{font-size:13px;line-height:18px;font-weight:600;color:var(--it-ink);margin:0 0 4px}
-.it-app .it-embed .ops-card .ops-pad>p:not(.ops-message){font-size:13px;line-height:18px;color:var(--it-muted-text);margin:0 0 8px}
-.it-app .it-embed .ops-btn{min-height:30px;height:30px;padding:0 12px;border-radius:7px;font-weight:500}
+.it-person{display:flex;align-items:center;gap:10px;min-width:0}
+.it-person b{font-weight:600;color:var(--it-ink);overflow:hidden;text-overflow:ellipsis}
+.it-rows .it-avatar{width:30px;height:30px;border-radius:50%;background:var(--it-avatar-bg);color:var(--it-ink);font-size:11px;font-weight:600;display:grid;place-items:center;flex:none}
+.it-row-actions{display:inline-flex;gap:8px;justify-content:flex-end}
+.it-app .it-embed .ops-card{border:0;border-radius:0;box-shadow:none;background:transparent}
+.it-app .it-embed .ops-pad{padding:0 18px 16px}
+.it-app .it-embed .ops-card .ops-pad>p:not(.ops-message){font-size:13px;line-height:18px;color:var(--it-text);margin:0 0 10px}
+.it-app .it-embed .ops-btn{min-height:38px;padding:0 15px;border-radius:6px;font-weight:600}
 .it-app .it-embed .ops-btn:not(.primary):not(.danger){border-color:var(--it-control-line);color:var(--it-ink);background:var(--it-surface)}
 .it-app .it-embed .ops-btn:not(.primary):not(.danger):hover:not(:disabled){background:var(--it-btn-hover-bg);border-color:var(--it-control-hover-line)}
-.it-app .it-embed .ops-btn svg{width:13px;height:13px}
-.it-app .it-embed .ops-service-list>div{padding:10px 14px;gap:10px;border-bottom-color:var(--it-rule)}
-.it-app .it-embed .ops-service-list b{text-transform:none;min-width:150px;font-weight:500;color:var(--it-ink)}
-.it-app .it-embed .ops-service-list span{font-size:13px}
-.it-app .it-embed .ops-service-list svg{width:15px;height:15px;color:var(--it-muted-text)}
-.it-app .it-embed .ops-settings-head h1{font-size:20px;line-height:28px;font-weight:600;color:var(--it-ink);letter-spacing:-.01em}
-.it-app .it-embed .ops-settings-head p{font-size:13px;color:var(--it-muted-text)}
+.it-app .it-embed .ops-btn svg{width:16px;height:16px}
+/* Unused files: the card carries the heading and the count; the component keeps its explanation and Scan / Delete. */
+.it-sweep #stored-files-title{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+/* Email connection: read-only rows. */
+.it-app .it-embed .ops-service-list>div{padding:12px 18px;gap:12px;border-bottom:0;border-top:1px solid var(--it-rule)}
+.it-app .it-embed .ops-service-list b{text-transform:none;min-width:160px;font-weight:600;color:var(--it-ink)}
+.it-app .it-embed .ops-service-list span{font-size:14px}
+.it-app .it-embed .ops-service-list svg{width:16px;height:16px;color:var(--it-muted-text)}
+.it-app .it-embed .ops-service-list~*{padding:0 18px}
+#it-email-connection .it-embed{padding-bottom:16px}
+/* Your account: Settings' own title would repeat the screen's heading. */
+.it-account-card .ops-settings-head{display:none}
+.it-account-card .ops-settings{padding:0 18px 18px}
+.it-account-card .ops-settings-layout{margin-top:0}
 
 /* At desktop size Needs your attention takes the height the Services card sets and scrolls inside it. */
 @media (min-width:1181px){.it-row1>.it-attn{contain:size}}
@@ -332,12 +309,9 @@
  .it-overview{height:auto}
  .it-row1{grid-template-columns:minmax(0,1fr)}
  .it-row2{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .it-cards{grid-template-columns:minmax(0,1fr)}
  .it-row2>.it-errors{grid-column:1/-1}
  .it-head{flex-wrap:wrap;row-gap:10px}
-}
-@media (max-width:1000px){
- .it-chart-wrap,.it-chart-wrap.is-hours{grid-template-columns:minmax(0,1fr)}
- .it-split{grid-template-columns:minmax(0,1fr);gap:16px}
 }
 /* Phones: the sidebar folds into the top bar's menu button and opens as a sheet under it; cards stack. */
 @media (max-width:760px){
@@ -360,18 +334,12 @@
  .it-svc-say{min-width:200px}
  .it-btn{min-height:40px}
  .it-btn.is-sm{min-height:36px}
- .it-panel{padding:16px}
- .it-bridge-tools{flex-basis:100%;margin-left:0}
  .it-search kbd{display:none}
- .it-titlerow{flex-wrap:wrap;gap:10px}
- .it-title-tools{margin-left:0;flex-wrap:wrap}
  .it-col-where{display:none}
- .it-chart-box{position:relative;overflow-x:auto}
- .it-chart-box .it-chart{min-width:520px}
- .it-tiles{grid-auto-flow:row}
- .it-tile+.it-tile{border-left:0;border-top:1px solid var(--it-rule)}
- .it-cell-where{display:none}
- .it-cell-grow{min-width:180px}
  .it-detail dl>div.is-wide{grid-column:auto}
+ .it-detail td{padding:12px 16px 16px}
+ .it-toolbar .it-search{flex-basis:100%;margin-left:0}
+ .it-status-line .it-btn{margin-left:0}
+ .it-problem-what{min-width:220px}
 }
 @media (prefers-reduced-motion:reduce){.it-spin{animation:none}}

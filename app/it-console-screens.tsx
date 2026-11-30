@@ -1,26 +1,28 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { LockOpen, RefreshCw } from 'lucide-react';
+import { LockOpen, LogOut, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
-import type { ItActivity, ItEmails, ItEmailStatus, ItInbox, ItScreen, ItSessions, ItSignins, MailStatus, Staff } from '@/lib/operations/types';
+import type { ItActivity, ItEmails, ItEmailStatus, ItInbox, ItOverview, ItScreen, ItSessions, ItSignins, MailStatus, Staff } from '@/lib/operations/types';
 import { useItApi } from './it-console-api';
-import { HOUR, MANILA, attemptsText, cellStart, clock, noErrorText, plural, ticks, unclearAsk, when } from './it-console-format';
+import { clock, dayLabel, plural, unclearAsk, when } from './it-console-format';
+import { Card, Legend, Strip } from './it-console-overview';
+import type { ItGo } from './it-console-shell';
 import { ROLE_LABEL } from './operations-accounts';
+import UsersAndRoles from './operations-accounts';
 import { StoredFiles, type SweepView } from './operations-administration';
 import { IntegrationsPanel } from './operations-integrations';
+import { AccountSettings } from './operations-settings';
 
-// The IT console's detail screens (spec 2026-11-29 "Screens" 4-9 and 11). Each list screen: the screen name, one grey line about
-// the data, then the table on the sheet. Loading shows grey bars at the real size, a failed load keeps what was on screen and
-// says when it was last updated. No screen shows an email recipient, subject or body, a client or a company name.
-type Go = (screen: ItScreen, ref?: string) => void;
+// The IT console's detail screens (redesign 2026-11-30 R2, mockup v5 style): one heading per screen, white cards under it,
+// every figure in plain words. Loading shows grey bars at the real size; a failed reload keeps what was on screen and says when
+// it was last updated. No screen shows an email recipient, subject or body, a client or a company name.
 
-const dayFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 const Bar = ({ w, h = 10 }: { w: number | string; h?: number }) => <span className="it-sk" aria-hidden="true" style={{ width: w, height: h }} />;
 
 // ---- Shared pieces ----
 
-type View<T> = { data?: T; error?: string; at?: number; busy: boolean; reload: () => Promise<void> };
-/** GET one it/* view. State is set only when the answer arrives (never synchronously in the effect); a failed reload keeps the data. */
+export type View<T> = { data?: T; error?: string; at?: number; busy: boolean; reload: () => Promise<void> };
+/** GET one view. State is set only when the answer arrives (never synchronously in the effect); a failed reload keeps the data. */
 export function useView<T>(path: string): View<T> {
   const itApi = useItApi();
   const [state, setState] = useState<{ data?: T; error?: string; at?: number }>({}), [busy, setBusy] = useState(false);
@@ -39,289 +41,252 @@ export function useView<T>(path: string): View<T> {
   }, [fetchOnce, apply]);
   return { ...state, busy, reload };
 }
-
-/** Title row: the screen name, the freshness stamp, Refresh and any screen action; the grey line under it. */
-export function PageHead({ title, lead, view, what, children }: { title: string; lead: ReactNode; view: Pick<View<unknown>, 'data' | 'error' | 'at' | 'busy' | 'reload'>; what: string; children?: ReactNode }) {
-  const stale = !!(view.data && view.error);
-  return <>
-    <div className="it-titlerow">
-      <h1>{title}</h1>
-      <div className="it-title-tools">
-        {stale ? <span className="it-stamp is-bad" role="alert">Couldn&apos;t load {what}. Last updated {clock(view.at!)}.</span>
-          : view.data ? <span className="it-stamp">Updated {clock(view.at!)}</span> : !view.error && <span className="sr-only" role="status">Loading {what}…</span>}
-        <button type="button" className="it-btn" onClick={() => void view.reload()} disabled={view.busy}><RefreshCw aria-hidden="true" className={view.busy ? 'it-spin' : ''} />{stale ? 'Retry' : 'Refresh'}</button>
-        {children}
-      </div>
-    </div>
-    <p className="it-lead">{lead}</p>
-  </>;
+type Loadable = Pick<View<unknown>, 'data' | 'error' | 'at' | 'busy' | 'reload'>;
+/** Several views read as one: loaded when all are, failed when any failed, reloaded together. */
+function joined(views: Loadable[]): Loadable {
+  const ats = views.map(view => view.at || 0);
+  return { data: views.every(view => view.data) ? true : undefined, error: views.find(view => view.error)?.error, at: ats.length ? Math.min(...ats) : 0, busy: views.some(view => view.busy), reload: async () => { await Promise.all(views.map(view => view.reload())); } };
 }
-/** The whole screen failed to load (nothing on screen yet). */
-export function LoadError({ what, view }: { what: string; view: Pick<View<unknown>, 'error' | 'busy' | 'reload'> }) {
+
+/** The screen's one heading, the freshness stamp, Refresh (Retry after a failed reload) and any screen tools. */
+export function ScreenHead({ title, view, what, children }: { title: string; view?: Loadable; what?: string; children?: ReactNode }) {
+  const stale = !!(view?.data && view.error);
+  return <div className="it-head">
+    <h1>{title}</h1>
+    <div className="it-head-tools">
+      {view && (stale ? <span className="it-stamp is-bad" role="alert">Couldn&apos;t update {what}. Last updated {clock(view.at!)}.</span>
+        : view.data ? <span className="it-stamp">Updated {clock(view.at!)}</span> : !view.error && <span className="sr-only" role="status">Loading {what}…</span>)}
+      {view && <button type="button" className="it-btn" onClick={() => void view.reload()} disabled={view.busy}><RefreshCw aria-hidden="true" className={view.busy ? 'it-spin' : ''} />{stale ? 'Retry' : 'Refresh'}</button>}
+      {children}
+    </div>
+  </div>;
+}
+/** Nothing on screen yet and the load failed. */
+export function LoadError({ what, view }: { what: string; view: Pick<Loadable, 'error' | 'busy' | 'reload'> }) {
   return <div className="it-load-error" role="alert"><p>Couldn&apos;t load {what}. {view.error}</p><button type="button" className="it-btn" disabled={view.busy} onClick={() => void view.reload()}>Retry</button></div>;
 }
 /** Loading rows: grey bars at the size of the real cells. */
-export function SkRows({ widths, rows = 6, num = [] }: { widths: (number | string)[]; rows?: number; num?: number[] }) {
-  return <>{Array.from({ length: rows }, (_, r) => <tr key={r} aria-hidden="true">{widths.map((w, c) => <td key={c} className={num.includes(c) ? 'is-num' : undefined}><Bar w={typeof w === 'number' ? w : `${Math.max(30, parseInt(w) - ((r * 7 + c * 5) % 18))}%`} /></td>)}</tr>)}</>;
+export function SkRows({ widths, rows = 5 }: { widths: (number | string)[]; rows?: number }) {
+  return <>{Array.from({ length: rows }, (_, r) => <tr key={r} aria-hidden="true">{widths.map((w, c) => <td key={c}><Bar w={typeof w === 'number' ? w : `${Math.max(30, parseInt(w) - ((r * 7 + c * 5) % 18))}%`} /></td>)}</tr>)}</>;
 }
-/** A focused row (from search or a link) scrolls into view once the rows are on screen. */
+const Empty = ({ children }: { children: ReactNode }) => <p className="it-empty">{children}</p>;
+/** A focused row (from the search or a link) scrolls into view once the rows are on screen. */
 function useScrollTo(focus: string | undefined, ready: boolean) {
   useEffect(() => {
     if (!focus || !ready) return;
-    const row = [...document.querySelectorAll<HTMLElement>('[data-row]')].find(el => el.dataset.row === focus);
-    row?.scrollIntoView({ block: 'center' });
+    [...document.querySelectorAll<HTMLElement>('[data-row]')].find(el => el.dataset.row === focus)?.scrollIntoView({ block: 'center' });
   }, [focus, ready]);
 }
-function Filter<K extends string>({ label, value, options, onChange }: { label: string; value: K; options: { key: K; label: string; count?: number }[]; onChange: (key: K) => void }) {
-  return <div className="it-filter" role="group" aria-label={label}>{options.map(option => <button key={option.key} type="button" aria-pressed={value === option.key} onClick={() => onChange(option.key)}>
-    {option.label}{option.count !== undefined && <b>{option.count}</b>}
-  </button>)}</div>;
-}
-function Card({ title, note, link, className = '', children }: { title: string; note?: ReactNode; link?: { label: string; onClick: () => void }; className?: string; children: ReactNode }) {
-  return <section className={'it-card ' + className} aria-label={title}>
-    <div className="it-card-head"><h2>{title}</h2>{note !== undefined && <span>{note}</span>}{link && <button type="button" className="it-link" onClick={link.onClick}>{link.label} <span aria-hidden="true">→</span></button>}</div>
-    {children}
-  </section>;
+/** Tabs that are addresses: each opens its own #it/<screen>, so a link or an alert can open one directly. */
+function Tabs({ label, tabs, current, onGo }: { label: string; tabs: { screen: ItScreen; label: string }[]; current: ItScreen; onGo: ItGo }) {
+  return <nav className="it-tabs" aria-label={label}>{tabs.map(tab => <a key={tab.screen} href={'#it/' + tab.screen} aria-current={tab.screen === current ? 'page' : undefined} onClick={e => { e.preventDefault(); onGo(tab.screen); }}>{tab.label}</a>)}</nav>;
 }
 
-const X0 = 24, X1 = 636, BASE = 104, TOP = 10, SLOT = (X1 - X0) / 24, BAR = 17;
-/** Per-hour bars for the last 24 hours, ok in the data hue with failures stacked on top in red. */
-function HourBars({ perHour, at, noun }: { perHour?: { ok: number; failed: number }[]; at: number; noun: [string, string] }) {
-  const hours = perHour || Array.from({ length: 24 }, () => ({ ok: 0, failed: 0 }));
-  const ok = hours.reduce((n, h) => n + h.ok, 0), failed = hours.reduce((n, h) => n + h.failed, 0);
-  const scale = ticks(Math.max(0, ...hours.map(h => h.ok + h.failed))), top = scale[3];
-  const y = (n: number) => BASE - (n / top) * (BASE - TOP), cx = (i: number) => X0 + i * SLOT + SLOT / 2;
-  const busy = hours.map((h, i) => ({ ...h, i })).filter(h => h.ok + h.failed);
-  const label = !perHour ? 'Loading' : busy.length ? `Last 24 hours: ${plural(ok + failed, noun[0], noun[1])}, ${failed} failed` : `No ${noun[1]} in the last 24 hours`;
-  return <div className="it-chart-wrap is-hours">
-    <div className="it-chart-sum">
-      {perHour ? <><div className="it-big">{ok + failed}</div><p className="it-kv">{noun[1]} in 24 hours</p><p className={'it-kv' + (failed ? ' t-bad' : '')}>{failed} failed</p></>
-        : <><div className="it-big"><Bar w={40} h={28} /></div><span className="it-sk-stack is-lines"><Bar w="70%" /><Bar w="50%" /></span></>}
-    </div>
-    <div className="it-chart-box"><svg className="it-chart" viewBox="0 0 640 124" role="img" aria-label={label}>
-      {scale.slice(1).map(t => <line key={t} className="it-grid" x1={X0} x2={X1} y1={y(t)} y2={y(t)} />)}
-      <line className="it-base" x1={X0} x2={X1} y1={BASE} y2={BASE} />
-      {scale.map(t => <text key={t} x={16} y={y(t) + 4} textAnchor="end">{t}</text>)}
-      {perHour && busy.map(h => { const start = cellStart(at, h.i), tip = `${clock(start)}–${clock(start + HOUR)} · ${plural(h.ok + h.failed, noun[0], noun[1])}${h.failed ? `, ${h.failed} failed` : ''}`; return <g key={h.i}>
-        <title>{tip}</title>
-        {h.ok > 0 && <rect className="it-bar" x={cx(h.i) - BAR / 2} y={y(h.ok)} width={BAR} height={BASE - y(h.ok)} />}
-        {h.failed > 0 && <rect className="it-bar-bad" x={cx(h.i) - BAR / 2} y={y(h.ok + h.failed)} width={BAR} height={y(h.ok) - y(h.ok + h.failed)} />}
-      </g>; })}
-      {at > 0 && hours.map((_, i) => { const start = cellStart(at, i); return Math.floor((start + MANILA) / HOUR) % 4 === 0 && <text key={'x' + i} x={cx(i)} y={120} textAnchor="middle">{clock(start)}</text>; })}
-    </svg></div>
-  </div>;
-}
-
-// ---- 4. Emails ----
+// ---- Email ----
 
 const KIND: Record<string, string> = { proposal: 'Proposal reply', details: 'Details request', decline: 'Decline notice' };
-const EMAIL_STATUS: Record<ItEmailStatus, { label: string; tone: string }> = { sent: { label: 'Sent', tone: 'done' }, waiting: { label: 'Waiting', tone: 'wait' }, failed: { label: 'Failed', tone: 'new' }, unclear: { label: 'Unclear', tone: 'prog' } };
-export function ItEmailsScreen({ focus }: { focus?: string }) {
-  const view = useView<ItEmails>('it/emails'), { data } = view;
-  const [filter, setFilter] = useState<ItEmailStatus | 'all'>('all');
-  const rows = data?.rows.filter(row => filter === 'all' || row.status === filter || row.id === focus);
-  useScrollTo(focus, !!data);
-  return <div className="it-page it-emails" aria-busy={!data && !view.error}>
-    <PageHead title="Emails" what="emails" view={view} lead="Emails the app sent or tried to send in the last 7 days, newest first. Recipients, subjects and message text are never shown." />
-    {!data && view.error ? <LoadError what="emails" view={view} /> : <>
-      <Filter label="Show emails" value={filter} onChange={setFilter} options={[
-        { key: 'all', label: 'All', count: data?.rows.length }, ...(['sent', 'waiting', 'failed', 'unclear'] as const).map(key => ({ key, label: EMAIL_STATUS[key].label, count: data?.counts[key] }))]} />
-      <div className="it-scroll-x"><table className="it-table it-list">
-        <thead><tr><th scope="col">Kind</th><th scope="col">Inquiry</th><th scope="col">Status</th><th scope="col" className="is-num">Attempts</th><th scope="col">Last error</th><th scope="col">Queued</th><th scope="col">Last update</th></tr></thead>
-        <tbody>{!rows ? <SkRows widths={[110, 120, 60, 20, 90, 70, 70]} num={[3]} />
-          : rows.map(row => <tr key={row.id} data-row={row.id} className={row.id === focus ? 'is-focus' : undefined}>
-            <td>{KIND[row.kind] || 'Email'}</td>
-            <td>{row.reference}</td>
-            <td><span className={'it-pill p-' + EMAIL_STATUS[row.status].tone}>{EMAIL_STATUS[row.status].label}</span></td>
-            <td className="is-num">{attemptsText(row.attempts)}</td>
-            <td className="it-cell-grow">{row.status === 'unclear' ? <span className="it-ask">{unclearAsk(row.kind)}{row.code ? <span className="it-code"> · {row.code}</span> : null}</span> : row.code ? <span className="it-code">{row.code}</span> : <span className="it-none">{noErrorText(row.attempts)}</span>}</td>
-            <td>{when(row.createdAt, view.at!)}</td>
-            <td>{when(row.updatedAt, view.at!)}</td>
-          </tr>)}</tbody>
-      </table></div>
-      {rows && !rows.length && <p className="it-empty-line">{filter === 'all' ? 'No emails in the last 7 days.' : `No ${EMAIL_STATUS[filter].label.toLowerCase()} emails in the last 7 days.`}</p>}
-      {!!data?.counts.unclear && <p className="it-foot">An unclear email may or may not have reached the agent. Check the Sent folder; for a proposal reply the Head then confirms it from the inquiry.</p>}
-    </>}
-  </div>;
-}
-
-// ---- 5. Inbox check ----
-
+const EMAIL_STATUS: Record<ItEmailStatus, { label: string; tone: string }> = { sent: { label: 'Sent', tone: 'ok' }, waiting: { label: 'Waiting', tone: 'none' }, failed: { label: 'Failed', tone: 'bad' }, unclear: { label: 'Unclear', tone: 'warn' } };
+const PILL: Record<string, string> = { ok: 'p-ok', warn: 'p-warn', bad: 'p-bad', unknown: 'p-none' };
 type InboxRun = { added: number; imported: number; checkedAt: string; connected: boolean };
-export function ItInboxScreen() {
-  const view = useView<ItInbox>('it/inbox'), { data } = view, itApi = useItApi();
-  const [run, setRun] = useState<{ busy?: boolean; text?: string; tone?: 'ok' | 'bad' }>({});
+export function ItEmailScreen({ screen, focus }: { screen: ItScreen; focus?: string }) {
+  const overview = useView<ItOverview>('it/overview'), emails = useView<ItEmails>('it/emails'), inbox = useView<ItInbox>('it/inbox'), itApi = useItApi();
+  const view = joined([overview, emails, inbox]), [checking, setChecking] = useState(false);
+  const row = overview.data?.services.find(service => service.service === 'inbox'), today = overview.data?.today, at = emails.at || 0;
+  const lastCheck = inbox.data ? [inbox.data.lastOk, inbox.data.lastFailure?.at].filter(Boolean).sort().at(-1) : undefined;
+  useScrollTo(focus, !!emails.data);
+  useEffect(() => { if (screen === 'inbox' && view.data) document.getElementById('it-inbox')?.scrollIntoView({ block: 'start' }); }, [screen, view.data]);
   async function check() {
-    setRun({ busy: true });
+    setChecking(true);
     try {
       const result = await itApi<InboxRun>('inbound/check', {});
-      setRun(result.connected ? { text: `Checked at ${clock(Date.parse(result.checkedAt))}: ${plural(result.added, 'new message')}, ${result.imported} imported.`, tone: 'ok' } : { text: 'The inbox is not set up on this server, so there was nothing to check.' });
-    } catch (error) { setRun({ text: `Couldn't check the inbox. ${(error as Error).message}`, tone: 'bad' }); }
-    await view.reload();
+      if (!result.connected) toast.message('No inbox is connected to this app, so there was nothing to check.');
+      else toast.success(`Inbox checked at ${clock(Date.parse(result.checkedAt))}: ${plural(result.added, 'new message')}, ${result.imported} added as inquiries.`);
+    } catch (error) { toast.error(`Couldn't check the inbox. ${(error as Error).message}`); }
+    await Promise.all([overview.reload(), inbox.reload()]);
+    setChecking(false);
   }
-  const at = view.at || 0;
-  const failingNow = !!(data?.lastFailure && (!data.lastOk || data.lastFailure.at > data.lastOk));
-  return <div className="it-page it-inbox" aria-busy={!data && !view.error}>
-    <PageHead title="Inbox check" what="the inbox check" view={view} lead="How often the app read the shared inbox for agents' forms, and how many messages it found. Counts only, no senders or subjects.">
-      <button type="button" className="it-btn is-primary" disabled={!!run.busy} onClick={() => void check()}>{run.busy ? 'Checking…' : 'Check now'}</button>
-    </PageHead>
-    {run.text && <p className={'it-inbox-result' + (run.tone ? ' is-' + run.tone : '')} role={run.tone === 'bad' ? 'alert' : 'status'}>{run.text}</p>}
-    {!data && view.error ? <LoadError what="the inbox check" view={view} /> : <>
-      <div className="it-tiles">
-        <Tile label="Last successful check" value={data ? data.lastOk ? when(data.lastOk, at) : 'None' : undefined} sub={data && !data.lastOk ? 'in the last 7 days' : undefined} />
-        <Tile label="Last failure" bad={failingNow} value={data ? data.lastFailure ? when(data.lastFailure.at, at) : 'None' : undefined} sub={data ? data.lastFailure ? 'Code: ' + data.lastFailure.code + (failingNow ? ' · still failing' : '') : 'in the last 7 days' : undefined} />
-      </div>
-      <Card title="Checks per hour" note="last 24 hours"><HourBars perHour={data?.perHour} at={at} noun={['check', 'checks']} /></Card>
-      <section aria-label="Messages per day">
-        <h2 className="it-h2">Messages per day <small>last 7 days</small></h2>
-        <table className="it-table it-list is-narrow">
-          <thead><tr><th scope="col">Day</th><th scope="col" className="is-num">Messages added</th><th scope="col" className="is-num">Imported as inquiries</th></tr></thead>
-          <tbody>{data ? [...data.addedPerDay].reverse().map((day, i) => <tr key={day.day}>
-            <td>{i === 0 ? 'Today' : i === 1 ? 'Yesterday' : dayFmt.format(new Date(day.day + 'T00:00:00Z'))}</td><td className="is-num">{day.added}</td><td className="is-num">{day.imported}</td>
-          </tr>) : <SkRows widths={[90, 20, 20]} rows={7} num={[1, 2]} />}</tbody>
-        </table>
-      </section>
+  return <div className="it-screen it-email" aria-busy={!view.data && !view.error}>
+    <ScreenHead title="Email" view={view} what="email" />
+    {!view.data && view.error ? <LoadError what="email" view={view} /> : <>
+      <Card title="Now" className="it-status-card">
+        <div className="it-status-line">
+          <b>Receiving forms</b>
+          {row ? <><span className={'it-pill ' + PILL[row.state]}>{row.now}</span><span className="it-status-say">{row.say}{lastCheck ? ` Last checked ${when(lastCheck, at)}.` : ''}</span></> : <Bar w="50%" />}
+          <button type="button" className="it-btn is-sm" disabled={checking || !row} onClick={() => void check()}><RefreshCw aria-hidden="true" className={checking ? 'it-spin' : ''} />{checking ? 'Checking…' : 'Check now'}</button>
+        </div>
+        <div className="it-status-line">
+          <b>Sending emails</b>
+          {today ? <span className="it-status-say">{plural(today.emailsSent, 'email')} sent today, <span className={today.emailsWaiting ? 'is-look' : undefined}>{today.emailsWaiting} waiting</span>, <span className={today.emailsFailed ? 'is-look' : undefined}>{today.emailsFailed} failed</span>.</span> : <Bar w="40%" />}
+        </div>
+      </Card>
+      <Card title="Recent emails" hint="the last 7 days, newest first. Recipients, subjects and message text are never shown.">
+        <div className="it-scroll-x"><table className="it-table it-rows">
+          <thead><tr><th scope="col">Email</th><th scope="col">Reference number</th><th scope="col">Status</th><th scope="col">What to do</th><th scope="col">When</th></tr></thead>
+          <tbody>{!emails.data ? <SkRows widths={[120, 130, 60, '40%', 70]} />
+            : emails.data.rows.map(email => <tr key={email.id} data-row={email.id} className={email.id === focus ? 'is-focus' : undefined}>
+              <td className="it-strong">{KIND[email.kind] || 'Email'}</td>
+              <td>{email.reference}</td>
+              <td><span className={'it-pill p-' + EMAIL_STATUS[email.status].tone}>{EMAIL_STATUS[email.status].label}</span></td>
+              <td className="it-wrap">{email.status === 'unclear' ? <span className="it-ask">{unclearAsk(email.kind)}</span> : email.status === 'failed' ? 'It was not sent again.' : email.status === 'waiting' ? 'Still in the queue.' : <span className="it-none">Nothing</span>}</td>
+              <td className="it-when">{when(email.updatedAt || email.createdAt, at)}</td>
+            </tr>)}</tbody>
+        </table></div>
+        {emails.data && !emails.data.rows.length && <Empty>No emails in the last 7 days.</Empty>}
+      </Card>
+      <Card title="Inbox checks" hint="last 24 hours, one block per hour" id="it-inbox">
+        <div className="it-strip-row">{row && overview.data ? <Strip service="inbox" cells={row.cells} counts={row.counts} now={Date.parse(overview.data.checkedAt)} /> : <Bar w={214} h={20} />}
+          {row && <span className="it-status-say">{plural(row.counts.reduce((n, c) => n + c.ok + c.failed, 0), 'check')}, {row.counts.reduce((n, c) => n + c.failed, 0)} failed</span>}</div>
+        <Legend />
+      </Card>
     </>}
   </div>;
 }
-function Tile({ label, value, sub, bad = false }: { label: string; value?: string; sub?: string; bad?: boolean }) {
-  return <div className="it-tile"><span>{label}</span>{value === undefined ? <b><Bar w={70} h={18} /></b> : <b className={bad ? 't-bad' : undefined}>{value}</b>}<small>{sub ?? (value === undefined ? <Bar w={90} /> : ' ')}</small></div>;
-}
 
-// ---- 6. Sign-ins & security ----
+// ---- People ----
 
-/** The IT Admin may unlock anyone but the Head and other Admins (server rule in lib/operations/accounts.ts). A locked row
- * carries no role, and `users` (every staff account, inactive ones too) is read when the console opens, so an account made
- * since then is not in it: it gets the button and the server applies the rule. */
+const PEOPLE_TABS: { screen: ItScreen; label: string }[] = [{ screen: 'signins', label: 'Sign-in problems' }, { screen: 'sessions', label: 'Signed in now' }, { screen: 'accounts', label: 'Reset a password' }];
+/** The IT Admin may unlock anyone but the Head and other Admins (server rule in lib/operations/accounts.ts). */
 const canUnlock = (person?: Staff) => person?.role !== 'Head' && person?.role !== 'Admin';
-export function ItSigninsScreen({ users, onGo }: { users: Staff[]; onGo: Go }) {
+export function ItPeopleScreen({ screen, user, users, focus, onGo, onRefresh }: { screen: ItScreen; user: Staff; users: Staff[]; focus?: string; onGo: ItGo; onRefresh: () => Promise<void> }) {
+  // One heading for the screen; its Refresh reloads the open tab.
+  const head = (view?: Loadable, what?: string) => <><ScreenHead title="People" view={view} what={what} /><Tabs label="People" tabs={PEOPLE_TABS} current={screen} onGo={onGo} /></>;
+  return <div className="it-screen it-people">
+    {screen === 'sessions' ? <SignedIn head={head} /> : screen === 'accounts' ? <>{head()}<Card title="Reset a password" hint="Employees only. The Head resets everyone else.">
+      <p className="it-card-note">The Head is told about every password reset.</p>
+      <div className="ops-app it-embed"><UsersAndRoles user={user} users={users} onRefresh={onRefresh} inConsole focus={focus} /></div>
+    </Card></> : <SignInProblems users={users} head={head} />}
+  </div>;
+}
+type Head = (view?: Loadable, what?: string) => ReactNode;
+function SignInProblems({ users, head }: { users: Staff[]; head: Head }) {
   const view = useView<ItSignins>('it/signins'), { data } = view, itApi = useItApi();
-  const [unlocking, setUnlocking] = useState('');
-  const at = view.at || 0, byId = useMemo(() => new Map(users.map(person => [person.id, person])), [users]);
+  const [unlocking, setUnlocking] = useState(''), at = view.at || 0, byId = useMemo(() => new Map(users.map(person => [person.id, person])), [users]);
   async function unlock(id: string, name: string) {
     setUnlocking(id);
     try { await itApi('unlock-account', { userId: id }); toast.success('Sign-in unlocked for ' + name); await view.reload(); }
     catch (error) { toast.error((error as Error).message); }
     finally { setUnlocking(''); }
   }
-  return <div className="it-page it-signins" aria-busy={!data && !view.error}>
-    <PageHead title="Sign-ins & security" what="sign-ins" view={view} lead="The last 24 hours of sign-ins, accounts locked after wrong passwords, and the accounts with the most failed attempts." />
-    {!data && view.error ? <LoadError what="sign-ins" view={view} /> : <>
-      <Card title="Sign-ins per hour" note="last 24 hours, failed in red"><HourBars perHour={data?.perHour} at={at} noun={['sign-in', 'sign-ins']} /></Card>
-      <div className="it-split">
-        <section aria-label="Locked now">
-          <h2 className="it-h2">Locked now</h2>
-          <table className="it-table it-list">
-            <thead><tr><th scope="col">Account</th><th scope="col">Locked until</th><th scope="col"><span className="sr-only">Action</span></th></tr></thead>
-            <tbody>{data ? data.locked.map(row => <tr key={row.id}>
-              <td>{row.name}</td><td>{when(row.until, at)}</td>
-              <td className="it-act">{canUnlock(byId.get(row.id)) ? <button type="button" className="it-btn is-sm" disabled={unlocking === row.id} onClick={() => void unlock(row.id, row.name)}><LockOpen aria-hidden="true" />{unlocking === row.id ? 'Unlocking…' : 'Unlock'}</button> : <span className="it-none">Unlocks by itself</span>}</td>
-            </tr>) : <SkRows widths={[120, 80, 60]} rows={2} />}</tbody>
-          </table>
-          {data && !data.locked.length && <p className="it-empty-line">No account is locked.</p>}
-        </section>
-        <section aria-label="Failed sign-ins">
-          <h2 className="it-h2">Failed sign-ins <small>last 24 hours, by account</small></h2>
-          <table className="it-table it-list">
-            <thead><tr><th scope="col">Account</th><th scope="col" className="is-num">Failed</th><th scope="col">Last failed</th></tr></thead>
-            <tbody>{data ? data.failures.map(row => <tr key={row.id || 'unknown'}>
-              <td className={row.id ? undefined : 'it-none'}>{row.name}</td><td className="is-num">{row.count}</td><td>{when(row.lastAt, at)}</td>
-            </tr>) : <SkRows widths={[120, 20, 70]} rows={3} num={[1]} />}</tbody>
-          </table>
-          {data && !data.failures.length && <p className="it-empty-line">No failed sign-ins in the last 24 hours.</p>}
-        </section>
-      </div>
-      <p className="it-foot">Password resets, unlocks and account changes are in the <button type="button" className="it-link is-inline" onClick={() => onGo('activity')}>Activity log</button>.</p>
-    </>}
-  </div>;
+  if (!data && view.error) return <>{head()}<LoadError what="sign-in problems" view={view} /></>;
+  return <>{head(view, 'sign-in problems')}<div className="it-cards" aria-busy={!data && !view.error}>
+    <Card title="Locked accounts" hint="after too many wrong passwords">
+      <table className="it-table it-rows">
+        <thead><tr><th scope="col">Account</th><th scope="col">Unlocks by itself at</th><th scope="col"><span className="sr-only">Action</span></th></tr></thead>
+        <tbody>{data ? data.locked.map(row => <tr key={row.id}>
+          <td className="it-strong">{row.name}</td><td>{when(row.until, at)}</td>
+          <td className="it-act">{canUnlock(byId.get(row.id)) ? <button type="button" className="it-btn is-sm" disabled={unlocking === row.id} onClick={() => void unlock(row.id, row.name)}><LockOpen aria-hidden="true" />{unlocking === row.id ? 'Unlocking…' : 'Unlock'}</button> : <span className="it-none">The Head can unlock this account</span>}</td>
+        </tr>) : <SkRows widths={[120, 80, 60]} rows={2} />}</tbody>
+      </table>
+      {data && !data.locked.length && <Empty>No account is locked.</Empty>}
+    </Card>
+    <Card title="Wrong passwords today" hint="since midnight, by account">
+      <table className="it-table it-rows">
+        <thead><tr><th scope="col">Account</th><th scope="col" className="is-num">Times</th><th scope="col">Last time</th></tr></thead>
+        <tbody>{data ? data.failures.map(row => <tr key={row.id || 'unknown'}>
+          <td className={row.id ? 'it-strong' : 'it-none'}>{row.id ? row.name : 'A username no account has'}</td><td className="is-num">{row.count}</td><td>{when(row.lastAt, at)}</td>
+        </tr>) : <SkRows widths={[120, 20, 70]} rows={3} />}</tbody>
+      </table>
+      {data && !data.failures.length && <Empty>No wrong passwords today.</Empty>}
+    </Card>
+  </div></>;
 }
-
-// ---- 7. Who is signed in ----
-
-export function ItSessionsScreen() {
+function SignedIn({ head }: { head: Head }) {
   const view = useView<ItSessions>('it/sessions'), { data } = view, at = view.at || 0;
   const total = data?.rows.reduce((n, row) => n + row.sessions, 0) || 0;
-  return <div className="it-page it-sessions" aria-busy={!data && !view.error}>
-    <PageHead title="Who is signed in" what="sessions" view={view} lead={data ? `${plural(data.rows.length, 'account')} with ${plural(total, 'session')} that ${total === 1 ? 'has' : 'have'} not expired. A session ends when its time runs out or the person signs out.` : 'Accounts with a session that has not expired.'} />
-    {!data && view.error ? <LoadError what="sessions" view={view} /> : <>
-      <div className="it-scroll-x"><table className="it-table it-list">
-        <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col" className="is-num">Sessions</th><th scope="col">Last sign-in</th><th scope="col">Session ends</th></tr></thead>
-        <tbody>{data ? data.rows.map(row => <tr key={row.id}>
-          <td className="it-strong">{row.name}</td><td>{ROLE_LABEL[row.role] || row.role}</td><td className="is-num">{row.sessions}</td>
-          <td>{row.lastSignIn ? when(row.lastSignIn, at) : <span className="it-none">Not recorded</span>}</td><td>{when(row.expires, at)}</td>
-        </tr>) : <SkRows widths={[130, 70, 20, 80, 80]} rows={5} num={[2]} />}</tbody>
-      </table></div>
-      {data && !data.rows.length && <p className="it-empty-line">Nobody is signed in.</p>}
-    </>}
-  </div>;
+  if (!data && view.error) return <>{head()}<LoadError what="who is signed in" view={view} /></>;
+  return <>{head(view, 'who is signed in')}<Card title="Signed in now" hint={data ? `${plural(data.rows.length, 'person', 'people')}, ${plural(total, 'session')}. A session ends when its time runs out or the person signs out.` : undefined}>
+    <div className="it-scroll-x" aria-busy={!data && !view.error}><table className="it-table it-rows">
+      <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col" className="is-num">Sessions</th><th scope="col">Last sign-in</th></tr></thead>
+      <tbody>{data ? data.rows.map(row => <tr key={row.id}>
+        <td className="it-strong">{row.name}</td><td>{ROLE_LABEL[row.role] || row.role}</td><td className="is-num">{row.sessions}</td>
+        <td>{row.lastSignIn ? when(row.lastSignIn, at) : <span className="it-none">Not recorded</span>}</td>
+      </tr>) : <SkRows widths={[130, 70, 20, 80]} rows={4} />}</tbody>
+    </table></div>
+    {data && !data.rows.length && <Empty>Nobody is signed in.</Empty>}
+  </Card></>;
 }
 
-// ---- 8. Storage & files ----
+// ---- Storage ----
 
 type Health = { checkedAt: string; services: { name: string; state: 'healthy' | 'available' | 'offline' | 'simulated'; detail: string }[] };
-const STATE_WORD: Record<Health['services'][number]['state'], { label: string; tone: string }> = { healthy: { label: 'Working', tone: 'ok' }, available: { label: 'Ready', tone: 'ok' }, simulated: { label: 'Test mode', tone: 'warn' }, offline: { label: 'Not working', tone: 'bad' } };
+/** File storage in plain words: working and private, or what is wrong. */
+function storageWords(service?: Health['services'][number]): { tone: string; text: string } {
+  if (!service) return { tone: 'unknown', text: 'Not checked yet.' };
+  if (service.state === 'healthy' || service.state === 'available') return { tone: 'ok', text: 'Working and private. Files can be saved and read.' };
+  if (/public/i.test(service.detail)) return { tone: 'bad', text: 'Anyone with a link can open stored files. The storage must be made private.' };
+  return { tone: 'bad', text: "Not working. Files can't be saved or read right now, so uploads and PDFs fail." };
+}
 export function ItStorageScreen() {
   const view = useView<Health>('monitoring'), { data } = view;
-  // Refresh (and Retry) reload both the storage check and the unused-files block below.
+  // Refresh (and Retry) reload both the storage check and the unused-files part.
   const [refreshKey, setRefreshKey] = useState(0), both = { ...view, reload: async () => { setRefreshKey(n => n + 1); await view.reload(); } };
   const [{ sweep, at }, setSweep] = useState<{ sweep?: SweepView; at: number }>({ at: 0 });
   const onSweep = useCallback((next: SweepView) => setSweep({ sweep: next, at: Date.now() }), []);
-  const storage = data?.services.find(service => /storage/i.test(service.name)), state = storage ? STATE_WORD[storage.state] : undefined;
-  const folders = sweep ? Object.entries(sweep.byFolder).sort((a, b) => b[1] - a[1]) : [];
-  return <div className="it-page it-storage" aria-busy={!data && !view.error}>
-    <PageHead title="Storage & files" what="file storage" view={both} lead="Where forms, PDFs and attachments are kept. Files that no record uses can be cleared after a 24-hour wait." />
-    {!data && view.error ? <LoadError what="file storage" view={both} /> : <div className="it-tiles">
-      <Tile label="File storage" bad={state?.tone === 'bad'} value={state ? state.label : data ? 'Not checked' : undefined} sub={storage?.detail} />
-      <Tile label="Stored files" value={sweep ? sweep.scannedAt ? String(sweep.total) : 'Not scanned' : undefined} sub={sweep ? sweep.scannedAt ? 'at the last scan, ' + when(sweep.scannedAt, at) : 'Scan to count them' : undefined} />
-      <Tile label="Unused files" value={sweep ? sweep.scannedAt ? String(sweep.unused) : '–' : undefined} sub={sweep ? !sweep.scannedAt ? 'Scan to find them' : sweep.ready ? `${sweep.ready} can be deleted now` : sweep.unused ? 'waiting out the 24 hours' : 'nothing to clear' : undefined} />
-    </div>}
-    {folders.length > 0 && <section aria-label="Unused files by folder">
-      <h2 className="it-h2">Unused files by folder <small>from the last scan</small></h2>
-      <table className="it-table it-list"><thead><tr><th scope="col">Folder</th><th scope="col" className="is-num">Unused files</th></tr></thead>
-        <tbody>{folders.map(([folder, count]) => <tr key={folder}><td>{folder}</td><td className="is-num">{count}</td></tr>)}</tbody></table>
-    </section>}
-    <div className="ops-app it-embed"><StoredFiles onChange={onSweep} inConsole refreshKey={refreshKey} /></div>
+  const words = storageWords(data?.services.find(service => /storage/i.test(service.name)));
+  return <div className="it-screen it-storage" aria-busy={!data && !view.error}>
+    <ScreenHead title="Storage" view={both} what="file storage" />
+    {!data && view.error ? <LoadError what="file storage" view={both} /> : <Card title="File storage" hint="where forms, PDFs and attachments are kept">
+      <div className="it-status-line">{data ? <><span className={'it-pill ' + PILL[words.tone]}>{words.tone === 'ok' ? 'Working' : 'Not working'}</span><span className="it-status-say">{words.text}</span></> : <Bar w="50%" />}</div>
+    </Card>}
+    <Card title="Unused files" hint={sweep ? sweep.scannedAt ? `${plural(sweep.unused, 'file')} left over from stopped uploads, found ${when(sweep.scannedAt, at)}` : 'not scanned yet' : undefined} className="it-sweep">
+      <div className="ops-app it-embed"><StoredFiles onChange={onSweep} inConsole refreshKey={refreshKey} /></div>
+    </Card>
   </div>;
 }
 
-// ---- 9. Activity log ----
+// ---- Activity log ----
 
 export function ItActivityScreen() {
   const view = useView<ItActivity>('it/activity'), { data } = view, at = view.at || 0;
   const [actor, setActor] = useState('');
   const actors = useMemo(() => [...new Map((data?.rows || []).map(row => [row.actorId, row.actor])).entries()].sort((a, b) => a[1].localeCompare(b[1])), [data]);
-  const rows = data?.rows.filter(row => !actor || row.actorId === actor);
-  return <div className="it-page it-activity" aria-busy={!data && !view.error}>
-    <PageHead title="Activity log" what="the activity log" view={view} lead="Admin and security events, newest first: locks, password resets, unlocks and account changes (the latest 200)." />
-    {!data && view.error ? <LoadError what="the activity log" view={view} /> : <>
-      <label className="it-select">Who
+  const groups = useMemo(() => {
+    const out: { day: string; rows: ItActivity['rows'] }[] = [];
+    for (const row of data?.rows.filter(r => !actor || r.actorId === actor) || []) { const day = dayLabel(row.at, at); if (out.at(-1)?.day === day) out.at(-1)!.rows.push(row); else out.push({ day, rows: [row] }); }
+    return out;
+  }, [data, actor, at]);
+  return <div className="it-screen it-activity-log" aria-busy={!data && !view.error}>
+    <ScreenHead title="Activity log" view={view} what="the activity log">
+      <label className="it-select">Person
         <select value={actor} onChange={e => setActor(e.target.value)} disabled={!data}>
           <option value="">Everyone</option>{actors.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
       </label>
-      <div className="it-scroll-x"><table className="it-table it-list">
-        <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">What happened</th></tr></thead>
-        <tbody>{rows ? rows.map((row, i) => <tr key={i}>
-          <td className="it-when"><time dateTime={row.at}>{when(row.at, at)}</time></td><td>{row.actor}</td><td className="it-cell-grow" title={row.text}>{row.text}</td>
-        </tr>) : <SkRows widths={[80, 110, '70%']} rows={8} />}</tbody>
-      </table></div>
-      {rows && !rows.length && <p className="it-empty-line">{actor ? 'Nothing from this person in the log.' : 'No admin or security activity yet.'}</p>}
-    </>}
+    </ScreenHead>
+    {!data && view.error ? <LoadError what="the activity log" view={view} /> : <Card title="What people did" hint="sign-in, account and setup changes, newest first (the latest 200)">
+      {!data ? <div className="it-day"><SkList /></div> : groups.length ? groups.map(group => <section key={group.day} className="it-day" aria-label={group.day}>
+        <h3>{group.day}</h3>
+        {group.rows.map((row, i) => <div key={i} className="it-log-row"><time dateTime={row.at}>{clock(Date.parse(row.at))}</time><span>{row.text === row.action ? <>{row.text} <small>· {row.actor}</small></> : row.text}</span></div>)}
+      </section>) : <Empty>{actor ? 'Nothing from this person in the log.' : 'Nothing in the log yet.'}</Empty>}
+    </Card>}
   </div>;
 }
+const SkList = () => <>{[0, 1, 2, 3, 4].map(i => <div key={i} className="it-log-row" aria-hidden="true"><Bar w={36} /><Bar w={['70%', '55%', '62%', '48%', '66%'][i]} /></div>)}</>;
 
-// ---- 11. Integrations ----
+// ---- Settings ----
 
-/** Read-only: mail and service settings come from the server's environment variables; there is no in-app editor. */
-export function ItIntegrationsScreen({ mail }: { mail?: MailStatus }) {
+const STATE_WORD: Record<Health['services'][number]['state'], string> = { healthy: 'Working', available: 'Ready', simulated: 'Test mode', offline: 'Not working' };
+/** Your account (profile, password, phone notifications) and the read-only Email connection. Sign out sits by the heading. */
+export function ItSettingsScreen({ screen, user, mail, limited, onSignedOut, onSignOut }: { screen: ItScreen; user: Staff; mail?: MailStatus; limited: boolean; onSignedOut: () => void; onSignOut: () => void }) {
+  return <div className="it-screen it-settings">
+    <ScreenHead title="Settings"><button type="button" className="it-btn" onClick={onSignOut}><LogOut aria-hidden="true" />Sign out</button></ScreenHead>
+    <Card title="Your account" hint="profile, password and phone notifications" className="it-account-card">
+      <div className="ops-app it-embed"><AccountSettings user={user} onSignedOut={onSignedOut} /></div>
+    </Card>
+    {!limited && <EmailConnection mail={mail} focus={screen === 'integrations'} />}
+  </div>;
+}
+/** Read-only: mail and service settings come from the server's environment variables; there is no editor in the app. */
+function EmailConnection({ mail, focus }: { mail?: MailStatus; focus: boolean }) {
   const view = useView<Health>('monitoring'), { data } = view;
+  // #it/integrations (the old Integrations address) opens Settings at this card, once its rows are on screen.
+  useEffect(() => { if (focus && data) document.getElementById('it-email-connection')?.scrollIntoView({ block: 'start' }); }, [focus, data]);
   // monitoring's own Email line is the local-test wording; the mail status from it/bootstrap says how this server sends.
   const email = !mail ? undefined : mail.mode === 'smtp' ? `${mail.env === 'production' ? 'Live email' : 'Test email, every message goes to the test inbox'}${mail.dryRun ? ' · dry run, nothing is sent' : ''}` : 'Local test mailbox · nothing is sent';
-  const rows = data ? Object.fromEntries([...data.services.filter(service => service.name !== 'Email').map(service => [service.name, `${STATE_WORD[service.state].label} · ${service.detail}`]), ...(email ? [['Email', email]] : [])]) : undefined;
-  return <div className="it-page it-integrations" aria-busy={!data && !view.error}>
-    <PageHead title="Integrations" what="integrations" view={view} lead="Read-only. Email and service settings come from the server's environment variables; there is no editor in the app." />
-    {!data && view.error ? <LoadError what="integrations" view={view} /> : rows
-      ? <div className="ops-app it-embed"><IntegrationsPanel mail={mail} integrations={rows} inConsole /></div>
-      : <table className="it-table it-list"><tbody><SkRows widths={[120, '60%']} rows={4} /></tbody></table>}
-  </div>;
+  const rows = data ? Object.fromEntries([...data.services.filter(service => service.name !== 'Email').map(service => [service.name, `${STATE_WORD[service.state]} · ${service.detail}`]), ...(email ? [['Email', email]] : [])]) : undefined;
+  return <Card title="Email connection" hint="read-only: set in the server's settings, not in the app" id="it-email-connection">
+    {!data && view.error ? <div className="it-card-body"><LoadError what="the email connection" view={view} /></div>
+      : rows ? <div className="ops-app it-embed"><IntegrationsPanel mail={mail} integrations={rows} inConsole /></div>
+        : <div className="it-card-body it-sk-stack"><Bar w="60%" /><Bar w="50%" /><Bar w="55%" /></div>}
+  </Card>;
 }

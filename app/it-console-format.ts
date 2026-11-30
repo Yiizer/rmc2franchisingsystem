@@ -1,6 +1,7 @@
 // Manila time, wording and address rules shared by the IT console's screens. A leaf module: it imports nothing from the app
-// (types only).
-import type { ItAttentionDetails, ItScreen } from '@/lib/operations/types';
+// (types, and the pure redact helpers it shares with the server).
+import type { CrashReport, ItAttentionDetails, ItScreen, ProblemReport } from '@/lib/operations/types';
+import { cleanPage, redact } from '@/lib/operations/redact';
 export const HOUR = 3600000, DAY = 86400000, MANILA = 8 * HOUR;
 const clockFmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Manila' });
 const weekdayFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: 'Asia/Manila' });
@@ -48,18 +49,24 @@ export const noErrorText = (attempts: number) => attempts ? 'None' : '–';
 export type ItSection = 'overview' | 'problems' | 'email' | 'people' | 'storage' | 'activity' | 'settings';
 /** System health, Problems, Email, People, Storage, Activity log in the sidebar; Settings behind the gear at its foot. */
 export const SECTION_LABELS: Record<ItSection, string> = { overview: 'System health', problems: 'Problems', email: 'Email', people: 'People', storage: 'Storage', activity: 'Activity log', settings: 'Settings' };
-/** Bridge until the detail screens are rebuilt (R2): each menu item shows the old screens it replaces as views, first one by
- * default. Every old #it/<screen> address therefore still opens, inside its new menu item. */
-export const SECTION_VIEWS: Record<ItSection, { screen: ItScreen; label: string }[]> = {
-  overview: [{ screen: 'overview', label: 'System health' }],
-  problems: [{ screen: 'errors', label: 'Found by the app' }, { screen: 'reports', label: 'Reported by staff' }],
-  email: [{ screen: 'emails', label: 'Sent emails' }, { screen: 'inbox', label: 'Receiving forms' }],
-  people: [{ screen: 'signins', label: 'Sign-in problems' }, { screen: 'sessions', label: 'Signed in now' }, { screen: 'accounts', label: 'Reset a password' }],
-  storage: [{ screen: 'storage', label: 'Storage' }],
-  activity: [{ screen: 'activity', label: 'Activity log' }],
-  settings: [{ screen: 'settings', label: 'Your account' }, { screen: 'integrations', label: 'Email connection' }],
+/** Which menu item each address opens. The detail screens (R2) read their tab or filter from the same address, so every
+ * earlier #it/<screen> still lands on the matching screen and tab: errors and reports filter Problems, sessions and accounts
+ * are People's tabs, inbox is Email's receiving part, integrations is Settings' Email connection. */
+const SECTIONS: Record<ItSection, ItScreen[]> = {
+  overview: ['overview'], problems: ['problems', 'errors', 'reports'], email: ['emails', 'inbox'], people: ['signins', 'sessions', 'accounts'],
+  storage: ['storage'], activity: ['activity'], settings: ['settings', 'integrations'],
 };
-export const sectionOf = (screen: ItScreen): ItSection => (Object.keys(SECTION_VIEWS) as ItSection[]).find(section => SECTION_VIEWS[section].some(view => view.screen === screen)) || 'overview';
+/** Where a menu item opens. */
+export const SECTION_HOME: Record<ItSection, ItScreen> = { overview: 'overview', problems: 'problems', email: 'emails', people: 'signins', storage: 'storage', activity: 'activity', settings: 'settings' };
+export const ALL_SCREENS = Object.values(SECTIONS).flat();
+export const sectionOf = (screen: ItScreen): ItSection => (Object.keys(SECTIONS) as ItSection[]).find(section => SECTIONS[section].includes(screen)) || 'overview';
+/** Problems' filter chips; each is an address of its own. */
+export type ProblemFilter = 'all' | 'app' | 'staff';
+export const PROBLEM_FILTER: Record<ProblemFilter, { screen: ItScreen; label: string }> = { all: { screen: 'problems', label: 'All' }, app: { screen: 'errors', label: 'Found by the app' }, staff: { screen: 'reports', label: 'Reported by staff' } };
+export const problemFilter = (screen: ItScreen): ProblemFilter => screen === 'errors' ? 'app' : screen === 'reports' ? 'staff' : 'all';
+/** Activity log groups: "Today", "Yesterday", then the date (Manila). */
+const fullDayFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Manila' });
+export const dayLabel = (iso: string, now: number) => { const ms = Date.parse(iso), days = manilaDay(now) - manilaDay(ms); return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : fullDayFmt.format(new Date(ms)); };
 
 const fullFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Manila' });
 /** "Copy details for the developer": one plain-text block, a line per known fact (what, when, service, code, error ID, app
@@ -69,4 +76,19 @@ export function detailsText(details: ItAttentionDetails): string {
   const lines: [string, string | undefined][] = [['What', details.what], ['When', Number.isFinite(ms) ? fullFmt.format(new Date(ms)) + ' (Manila)' : undefined], ['Service', details.service],
     ['Code', details.code], ['Error ID', details.errorId], ['App version', details.version], ['Page', details.page]];
   return lines.filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`).join('\n');
+}
+
+// ---- Problems: one entry, an app error or a staff report ----
+
+export type ProblemEntry = ProblemReport | CrashReport;
+export const isCrash = (report: ProblemEntry): report is CrashReport => (report as CrashReport).kind === 'error';
+export const latest = (report: ProblemEntry) => isCrash(report) ? report.lastAt || report.at : report.at;
+/** The first line of what was reported, or the masked error message. */
+export const titleOf = (report: ProblemEntry) => (isCrash(report) ? report.description : String(report.description || '').split(/\r?\n/)[0]) || 'Error with no message';
+/** The page in plain words: nothing after "?" or "#", redacted; server entries read "Server: /route". */
+export const whereOf = (report: ProblemEntry) => cleanPage(report.page).replace(/^Server · /, 'Server: ') || 'Unknown page';
+/** What Copy details for the developer copies for one entry: codes, ids, version, the cleaned page, and the message through
+ * the same redact() the overview uses (a staff report's first line too: it was typed, and can name a client). */
+export function problemDetails(report: ProblemEntry): ItAttentionDetails {
+  return { what: redact(titleOf(report)), when: latest(report), service: isCrash(report) ? 'App errors' : 'Problem report', ...(isCrash(report) ? { code: report.source } : {}), errorId: report.id, version: report.version || 'unknown', page: whereOf(report) };
 }
