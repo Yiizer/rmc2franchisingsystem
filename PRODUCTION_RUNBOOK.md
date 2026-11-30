@@ -65,6 +65,7 @@ Vercel and Supabase dashboards and in git-ignored env files. Decisions behind th
    `RMC2_CONVERTER_SECRET`.
 4. Add the **Vercel Firewall rate-limit rule** in front of `POST /api/operations/login` (PO decision 2026-11-11).
    The app's own limits stay in place behind it.
+5. Before deploying the IT console: apply `supabase/migrations/20261129000000_health_events.sql` (the code expects the table). With Pro, a 5-minute schedule for the health sample can be added (PO approval).
 5. Pro runs the daily cron in `vercel.json`. For every-minute inbox checks, change the schedule to `* * * * *`
    (Pro only).
 

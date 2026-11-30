@@ -452,3 +452,16 @@ Format: **Decision** — why — where it applies.
 - Division Heads and SOAs will present the app to users for a while. **PO choice: one shared demo pair** (the sample Division Head and SOA, Division 4), not one pair per division.
 - The demo lives on **TEST only**; production never gets demo data. `scripts/demo-division-online.mjs` adds fictional clients in every state those two roles show. It is add-only and skips companies already there, so it never touches real beta records.
 - Every demo record uses an `@agents.example.test` or `@rmc2.local` agent address, so the move script and the clean-up script treat it as fictional. Remove them with `clear-test-inquiries-online.mjs` once the presentations are over.
+
+## 2026-11-29/30: IT console for the IT Admin (PO)
+- The IT Admin only monitors; they do not touch the franchising workflow. They get a separate IT console (plain, light,
+  compact, one screen at 1440×860) instead of the franchising menu, and no access to inquiries or client data (server whitelist).
+- Kept for the IT Admin: password reset (Employees) and unlock, read-only Integrations, unused-file cleanup, error/report status.
+- History comes from an in-app health log (approach A), kept 30 days; hours with no checks show grey, never green.
+- Unclear-delivery confirmation moves to the Head (proposal emails), with an in-app notice.
+- After the security review: every password reset by the IT Admin sends each active Head an in-app notice (no push);
+  the reset fails if the notice can't be written.
+- Typed "Report a problem" text stays visible to the IT Admin; the form asks people not to include client names; alerts no
+  longer quote typed or crash text.
+- Deferred: the 5-minute health check on production (needs Pro; runbook step), storage-used totals, page-speed tracking.
+

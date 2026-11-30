@@ -78,6 +78,18 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## IT console for the IT Admin (2026-11-30; branch `it-console`, live on deployment `rmc2-preview-9eh2qfnv2`, aliased to rmc2-test)
+- The IT Admin now signs in to an IT console only: a one-screen System health overview (services in inquiry order with a
+  24-hour strip, errors per hour, Needs attention, Today, Activity) and screens for Errors, Problem reports, Emails, Inbox
+  check, Sign-ins & security, Who is signed in, Storage & files, Activity log, Accounts, Integrations, Settings; ⌘K search.
+- New `health_events` log (migration `20261129000000_health_events.sql`, applied to TEST 2026-11-30 with PO approval).
+- The IT Admin lost every workflow permission (route whitelist); confirming unclear proposal emails is Head-only, with an
+  in-app "Delivery unclear" notice; every IT Admin password reset sends each Head an in-app notice.
+- Checked: typecheck, lint, build; 47/48 local scripts (inbound-safety pre-existing); HTTP tests incl. workflow 53;
+  test-pg-security 11/11 on TEST. Not run: playwright browser tests (no Chromium on the Mac), local-Postgres tests.
+- Smoke on rmc2-test: app answers, sign-in required. Sign-in as admin / a Head on TEST left to the PO (credentials are not
+  on the Mac).
+
 ## Presentation demo for Division Heads and SOAs (2026-11-23, PO: "for a while because they'll show it to users")
 
 - **PO choice:** one shared pair, the sample Division Head (`divisionhead@rmc2.local`) and SOA (`soa@rmc2.local`), both Division 4. Passwords are in the git-ignored `test-results/online-credentials/CREDENTIALS.txt`. Presenters open TEST through the shareable link (`SHARE-LINK.txt`).
