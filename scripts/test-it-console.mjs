@@ -197,11 +197,15 @@ t.pass('free text is hardened, malformed reports do not break views, unknown out
 // 10. Bootstrap: only alert titles reach the Admin
 const notice = (id, title, recipientIds) => t.db.run('INSERT INTO notifications(id,data) VALUES (?,?)', id, JSON.stringify({ id, inquiryId: '', title, message: 'm', at: iso(-1), recipientIds, readBy: [] }));
 await notice('n1', 'App error', ['admin']); await notice('n2', 'Proposal approved', ['admin', 'emerson']); await notice('n3', 'Server error', ['emerson']);
+// An alert saved before 2026-11-30 quotes what was typed; none of it may reach the Admin's browser.
+await t.db.run('INSERT INTO notifications(id,data) VALUES (?,?)', 'n4', JSON.stringify({ id: 'n4', inquiryId: 'INQ-2026-00129', title: 'New problem report', message: 'Cryssa Kate Aban (Employee) on Dashboard: Acme Corp asked about Juan Dela Cruz', at: iso(-2), recipientIds: ['admin', 'emerson'], readBy: ['emerson'] }));
 const boot = await con.itBootstrap(admin);
-assert.deepEqual(boot.notices.map(n => n.id), ['n1']);
+assert.deepEqual(boot.notices.map(n => n.id), ['n1', 'n4']);
+assert.deepEqual(boot.notices.find(n => n.id === 'n4'), { id: 'n4', title: 'New problem report', at: iso(-2), inquiryId: '', message: '', recipientIds: ['admin'], readBy: [] });
+for (const text of ['Acme', 'Juan', 'Cryssa', 'INQ-2026-00129', 'emerson']) assert.ok(!JSON.stringify(boot.notices).includes(text), text);
 assert.ok(!/pass(?!wordChange)|hash|salt|token|secret/i.test(JSON.stringify(Object.keys(boot.user).concat(...boot.users.map(u => Object.keys(u))).filter(k => k !== 'mustChangePassword'))), 'no credential fields');
 assert.equal(boot.user.id, 'admin'); assert.ok(Array.isArray(boot.users) && boot.mail && boot.mail.mode);
-t.pass('bootstrap lists only alert-title notices for the Admin');
+t.pass('bootstrap lists only alert-title notices for the Admin, with id, title and time only (no stored message text)');
 
 // 11. Authorization
 for (const who of [cryssa, head]) {

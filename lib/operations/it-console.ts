@@ -332,7 +332,9 @@ export async function itBootstrap(user: Staff): Promise<ItBootstrap> {
   guard(user);
   const allowed = new Set<string>(ALERT_TITLES);
   const notices = (await db.all<{ data: string }>('SELECT data FROM notifications')).map(row => JSON.parse(row.data) as Notice)
-    .filter(notice => allowed.has(notice.title) && notice.recipientIds.includes(user.id)).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100);
+    .filter(notice => allowed.has(notice.title) && notice.recipientIds.includes(user.id)).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100)
+    // Id, title and time only: alerts saved before 2026-11-30 quote what was typed or what crashed, so no stored text leaves.
+    .map((notice): Notice => ({ id: notice.id, title: notice.title, at: notice.at, inquiryId: '', message: '', recipientIds: [user.id], readBy: notice.readBy.includes(user.id) ? [user.id] : [] }));
   // Password hashes live in their own column, never in the staff JSON; strip any credential-like field anyway.
   const clean = (person: Staff): Staff => Object.fromEntries(Object.entries(person).filter(([key]) => !/pass|hash|salt|token|secret/i.test(key) || key === 'mustChangePassword')) as Staff;
   return { user: clean(user), users: (await allUsers()).map(clean), notices, mail: mailStatus() };
