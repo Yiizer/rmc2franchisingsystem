@@ -16,6 +16,9 @@ create index if not exists health_events_at on rmc2.health_events (at);
 create index if not exists health_events_service_at on rmc2.health_events (service, at);
 
 grant select, insert, delete on rmc2.health_events to rmc2_app;
+-- The schema's default privileges (20261101000200_security) already gave UPDATE on new tables; a log is never rewritten.
+-- TRUNCATE is listed so this stays true if those defaults ever widen.
+revoke update, truncate on rmc2.health_events from rmc2_app;
 alter table rmc2.health_events enable row level security;
 drop policy if exists app_all on rmc2.health_events;
 create policy app_all on rmc2.health_events for all to rmc2_app using (true) with check (true);

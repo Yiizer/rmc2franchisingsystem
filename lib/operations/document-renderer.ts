@@ -114,9 +114,11 @@ async function convert(bytes: Buffer): Promise<{ bytes: Buffer; pageCount: numbe
  * Source artwork is interpreted directly, with no HTML/logo recreation. */
 export async function pdfFromDocx(bytes: Buffer, preview = false) {
   const started = Date.now();
+  // A cached preview is not a conversion: it says nothing about whether the converter works now, so it is not logged.
+  let cacheHit = false;
   try {
-    const result = await renderPdf(bytes, preview);
-    await logHealth({ service: 'pdf', ok: true, ms: Date.now() - started });
+    const result = await renderPdf(bytes, preview, () => { cacheHit = true; });
+    if (!cacheHit) await logHealth({ service: 'pdf', ok: true, ms: Date.now() - started });
     return result;
   } catch (error) {
     const status = (error as { status?: number })?.status;
@@ -124,15 +126,15 @@ export async function pdfFromDocx(bytes: Buffer, preview = false) {
     throw error;
   }
 }
-async function renderPdf(bytes: Buffer, preview: boolean) {
+async function renderPdf(bytes: Buffer, preview: boolean, onCacheHit: () => void) {
   const hash = createHash('sha256').update(bytes).digest('hex');
   const cached = previews.get(hash);
-  if (cached && cached.expires > Date.now()) return cached;
+  if (cached && cached.expires > Date.now()) { onCacheHit(); return cached; }
   if (pending >= 6) throw new AppError('The document preview is busy. Please try again shortly.', 429);
   pending++;
   const task = converterQueue.then(async () => {
     const ready = previews.get(hash);
-    if (ready && ready.expires > Date.now()) return ready;
+    if (ready && ready.expires > Date.now()) { onCacheHit(); return ready; }
     const result = await convert(bytes);
     if (preview) {
       if (cached) { previewBytes -= cached.bytes.length; previews.delete(hash); }

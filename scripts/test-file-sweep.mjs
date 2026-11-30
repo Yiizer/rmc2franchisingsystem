@@ -30,6 +30,8 @@ const inquiry = (await db.all('SELECT id,data FROM inquiries LIMIT 1'))[0];
 const data = JSON.parse(inquiry.data); data.notes = 'see ' + exact + ' and template hash ' + hash;
 await db.run('UPDATE inquiries SET data=? WHERE id=?', JSON.stringify(data), inquiry.id);
 await db.run('INSERT INTO security_events (id,at,actor_id,action) VALUES (?,?,?,?)', id(), new Date().toISOString(), 'admin', 'mail ' + otherColumn); // a column that is not "data"
+// The health log is never a reference: a row naming a leftover's id does not keep it.
+await db.run('INSERT INTO health_events (id,at,service,ok,code,ref) VALUES (?,?,?,?,?,?)', id(), new Date().toISOString(), 'email', 1, null, orphanA.split('/')[1].split('.')[0]);
 
 for (const who of [head, employee]) assert.equal(await t.status(sweep.scanFiles(who)), 403);
 assert.equal(await t.status(sweep.sweepStatus(head)), 403);

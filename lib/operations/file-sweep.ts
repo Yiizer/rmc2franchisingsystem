@@ -9,7 +9,8 @@ import type { Staff } from './types';
 // its record is saved, or when test data is reset. This is a mark-and-sweep run by the IT Admin from Monitoring; nothing is
 // deleted automatically.
 //
-// A file counts as IN USE when its full name, or any id or hash inside its name, appears in any text column of any table.
+// A file counts as IN USE when its full name, or any id or hash inside its name, appears in any text column of any table
+// except the health log (health_events), which only notes what happened and never owns a file.
 // That is deliberately generous: some names are built in code from an id or hash (a template's Word source is
 // sources/<sourceHash>.docx), so a file is only treated as unused when nothing in the database can point to it at all.
 // The storage layer records no write times, so a file saved a moment before its record would look unused. To rule that out,
@@ -51,6 +52,7 @@ async function databaseText(): Promise<string> {
   }
   const parts: string[] = [];
   for (const { table, column } of columns) {
+    if (table === 'health_events') continue; // a log, not a record: it never keeps a file, and it is the largest table
     const expr = db.dialect === 'postgres' ? quote(column) + '::text' : quote(column);
     // The sweep's own list of candidates lives in settings and must not count as a reference to them.
     const own = table === 'settings' ? ' AND key<>?' : '';

@@ -1,5 +1,6 @@
 // Health log store (IT console task 1). Local only: isolated SQLite and local file store, no network.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { setup } from './feedback-harness.mjs';
 
 const t = await setup('health-log');
@@ -37,6 +38,14 @@ rows = await health.healthRows(hourAgo(), ['database', 'storage']);
 assert.deepEqual(rows.map(r => r.service).sort(), ['database', 'storage']);
 assert.ok(rows.every(r => r.ok && typeof r.ms === 'number'));
 t.pass('runHealthSample records a database row and a storage row');
+
+// Postgres: the log is append-only for the app role; the schema's default privileges would otherwise grant UPDATE.
+const migration = await readFile('supabase/migrations/20261129000000_health_events.sql', 'utf8');
+assert.match(migration, /^grant select, insert, delete on rmc2\.health_events to rmc2_app;$/m);
+assert.match(migration, /^revoke update, truncate on rmc2\.health_events from rmc2_app;$/m);
+assert.ok(migration.indexOf('revoke update') > migration.indexOf('grant select'), 'revoke after the grant');
+assert.match(await readFile('supabase/rollbacks/20261129000000_health_events.down.sql', 'utf8'), /drop table if exists rmc2\.health_events;/);
+t.pass('Migration: rmc2_app may select, insert and delete health rows, never update or truncate them; the rollback drops the table');
 
 await t.db.run('DROP TABLE health_events');
 await health.logHealth({ service: 'pdf', ok: true });

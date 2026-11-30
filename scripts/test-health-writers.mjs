@@ -2,6 +2,7 @@
 //   node scripts/test-health-writers.mjs
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import PizZip from 'pizzip';
 import { setup } from './feedback-harness.mjs';
 
 const t = await setup('health-writers');
@@ -69,12 +70,36 @@ const pdf = await rows('pdf');
 assert.equal(pdf.length, 1); assert.equal(pdf[0].ok, false); assert.ok(pdf[0].code && pdf[0].ms != null);
 t.pass('PDF: a failed conversion adds one pdf row with a code');
 
-// 5b. Sign-in cap: 2100 writes in one hour store 2000.
+// 5a. A cached preview is not a conversion: only the real conversion is logged. The converter is a stubbed fetch (no network).
+const realFetch = globalThis.fetch; let conversions = 0;
+process.env.RMC2_CONVERTER_URL = 'http://converter.invalid'; process.env.RMC2_CONVERTER_SECRET = 'test-only';
+globalThis.fetch = async () => { conversions++; return new Response(Buffer.from('%PDF-1.4\n/Type /Page\n%%EOF')); };
+try {
+  const zip = new PizZip(); zip.file('word/document.xml', '<w:document xmlns:w="urn:w"><w:body/></w:document>');
+  const docx = zip.generate({ type: 'nodebuffer' });
+  for (let i = 0; i < 3; i++) await renderer.pdfFromDocx(docx, true);
+} finally { globalThis.fetch = realFetch; delete process.env.RMC2_CONVERTER_URL; delete process.env.RMC2_CONVERTER_SECRET; }
+const made = await rows('pdf');
+assert.equal(conversions, 1); assert.deepEqual(made.map(r => r.ok), [false, true], 'one real conversion, two cache hits');
+t.pass('PDF: three previews of the same document convert once and log one pdf row');
+
+// 5b. Sign-in cap: failed sign-ins stop at 2000 an hour; successful ones are never capped, even past it.
 const at = new Date().toISOString();
 for (let i = 0; i < 2100; i++) await health.logHealth({ service: 'signin', ok: false, code: 'wrong-password', at });
-const capped = await t.db.get("SELECT COUNT(*) AS n FROM health_events WHERE service='signin' AND at>=?", since());
-assert.equal(Number(capped.n), health.SIGNIN_EVENTS_PER_HOUR);
-t.pass('Sign-in rows stop at 2000 an hour');
+const signins = async ok => Number((await t.db.get('SELECT COUNT(*) AS n FROM health_events WHERE service=? AND ok=? AND at>=?', 'signin', ok, since())).n);
+assert.equal(await signins(0), health.SIGNIN_EVENTS_PER_HOUR);
+const okBefore = await signins(1);
+for (let i = 0; i < 5; i++) await health.logHealth({ service: 'signin', ok: true, ref: 'cryssa', at });
+assert.equal(await signins(1), okBefore + 5);
+t.pass('Failed sign-in rows stop at 2000 an hour; successful sign-ins are still recorded past the cap');
+
+// 5c. A lock is logged once per block window, not on every refused attempt.
+await t.db.run('DELETE FROM health_events'); await t.db.run('DELETE FROM auth_attempts');
+for (let i = 0; i < 15; i++) await accounts.authenticate({ email: 'jefferson', password: 'bad-' + i }).catch(() => {});
+const locked = (await rows('signin')).filter(r => r.code === 'locked');
+assert.deepEqual(locked.map(r => r.ref), ['jefferson'], JSON.stringify(locked));
+assert.equal((await rows('signin')).filter(r => r.code === 'wrong-password').length, 8);
+t.pass('15 wrong passwords on one account: 8 wrong-password rows and one locked row (the later refusals add none)');
 
 // 6. Logging must never change an outcome: drop the table.
 await t.db.run('DROP TABLE health_events');

@@ -13,6 +13,6 @@ begin
   end if;
 end
 $guard$;
-drop table if exists rmc2.health_events;
+drop table if exists rmc2.health_events; -- its grants, revokes and policy go with it
 commit;
 -- Afterwards: supabase migration repair 20261129000000 --status reverted
