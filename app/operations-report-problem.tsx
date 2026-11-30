@@ -35,6 +35,7 @@ export function ReportProblemButton({ page }: { page: string }) {
     {/* Rendered on <body>: inside the sticky top bar the dialog could not rise above the sidebar. */}
     {open && createPortal(<div className="ops-app ops-portal-root"><Modal title="Report a problem" onClose={close}><form className="ops-pad ops-report-form" onSubmit={send}>
       <label>What went wrong?<textarea autoFocus rows={5} maxLength={2000} required minLength={10} value={text} onChange={event => setText(event.target.value)} placeholder="For example: I clicked Generate PDF and nothing happened." /></label>
+      <p className="ops-report-context"><b>Don&apos;t include client names or details.</b></p>
       <p className="ops-report-context">We also send the page (<b>{page}</b>{inquiryId ? <>, inquiry <b>{inquiryId}</b></> : null}), your role, the app version, your window size and browser. No screenshots or form contents.</p>
       {error && <p role="alert" className="ops-message amber">{error}</p>}
       <div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={close}>Cancel</button><button className="ops-btn primary" disabled={busy || text.trim().length < 10}>{busy ? 'Sending…' : 'Send report'}</button></div>

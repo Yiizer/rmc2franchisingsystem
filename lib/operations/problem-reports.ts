@@ -4,6 +4,7 @@ import { AppError, db } from './database';
 import { canSeeProblemReports } from './permissions';
 import { alertAdmins } from './app-alerts';
 import { logHealth } from './health-log';
+import { redact, redactStack } from './redact';
 import type { CrashReport, ProblemReport, ProblemReportStatus, Staff } from './types';
 
 // "Report a problem" (pilot plan 2026-11-16, item 5). Anyone signed in files a short description; the app adds the
@@ -48,7 +49,13 @@ export function appVersion() {
 }
 
 type Row = { id: string; at: string; user_id: string; status: string; data: string };
-const toReport = (row: Row): ProblemReport | CrashReport => ({ ...(JSON.parse(row.data) as Omit<ProblemReport, 'id' | 'at' | 'userId' | 'status'>), id: row.id, at: row.at, userId: row.user_id, status: row.status as ProblemReportStatus });
+// What leaves the server: a typed report as it was written; a crash or server entry with its message and stack lines redacted
+// like the console overview (library errors can carry what someone typed). The stored row is unchanged.
+const toReport = (row: Row): ProblemReport | CrashReport => {
+  const report = { ...(JSON.parse(row.data) as Omit<ProblemReport, 'id' | 'at' | 'userId' | 'status'>), id: row.id, at: row.at, userId: row.user_id, status: row.status as ProblemReportStatus } as ProblemReport | CrashReport;
+  if (!('kind' in report) || report.kind !== 'error') return report;
+  return { ...report, description: redact(report.description), ...(report.stack ? { stack: redactStack(report.stack) } : {}) };
+};
 
 export async function submitProblemReport(user: Staff, input: unknown, userAgent: string) {
   if ((input as { kind?: unknown } | null)?.kind === 'error') return submitCrash(user, input, userAgent);
@@ -59,7 +66,7 @@ export async function submitProblemReport(user: Staff, input: unknown, userAgent
   const id = randomUUID(), at = new Date().toISOString();
   const data = { description: body.description, page: body.page || 'Unknown page', role: user.role, ...(body.inquiryId ? { inquiryId: body.inquiryId } : {}), version: appVersion(), ...(body.viewport ? { viewport: body.viewport } : {}), browser: clean(userAgent).slice(0, 300) };
   await db.run('INSERT INTO problem_reports(id,at,user_id,status,data) VALUES (?,?,?,?,?)', id, at, user.id, 'new', JSON.stringify(data));
-  await alertAdmins('New problem report', `${user.name} (${user.role}) on ${data.page}: ${body.description.slice(0, 160)}`, body.inquiryId);
+  await alertAdmins('New problem report', `${user.name} (${user.role}) on ${data.page}`, body.inquiryId); // never the typed text
   return { id, at };
 }
 
@@ -76,7 +83,7 @@ async function submitCrash(user: Staff, input: unknown, userAgent: string) {
     const data = { kind: 'error', source: body.source, description: body.message, ...(stack ? { stack } : {}), page: body.page || 'Unknown page', role: user.role, ...(body.inquiryId ? { inquiryId: body.inquiryId } : {}), version, ...(body.viewport ? { viewport: body.viewport } : {}), browser: clean(userAgent).slice(0, 300), count: 1, lastAt: now, userIds: [user.id] };
     // Two browsers can hit the same new crash at once; the second insert is skipped (its occurrence is not counted).
     const inserted = await db.run('INSERT INTO problem_reports(id,at,user_id,status,data) VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING', id, now, user.id, 'new', JSON.stringify(data));
-    if (inserted.changes) await alertAdmins('App error', `${data.page} · ${user.role}: ${body.message.slice(0, 160)}`, body.inquiryId);
+    if (inserted.changes) await alertAdmins('App error', `${data.page} · ${user.role}`, body.inquiryId); // never the crash text
     if (inserted.changes) await logHealth({ service: 'error', ok: false, ref: id });
     return { id, at: now, repeat: false };
   }
@@ -84,14 +91,23 @@ async function submitCrash(user: Staff, input: unknown, userAgent: string) {
   const reopen = existing.status === 'fixed';
   const next = { ...data, count: Number(data.count || 1) + 1, lastAt: now, userIds: [...new Set([...(data.userIds || []), user.id])].slice(0, 20), ...(body.inquiryId ? { inquiryId: body.inquiryId } : {}), ...(reopen ? { reopened: true } : {}) };
   await db.run('UPDATE problem_reports SET status=?,data=? WHERE id=?', reopen ? 'new' : existing.status, JSON.stringify(next), id);
-  if (reopen) await alertAdmins('Error happened again', `Marked fixed, then seen again: ${String(data.description || '').slice(0, 160)}`, body.inquiryId);
+  if (reopen) await alertAdmins('Error happened again', `Marked fixed, then seen again: ${data.page} · ${data.role}`, body.inquiryId);
   await logHealth({ service: 'error', ok: false, ref: id });
   return { id, at: existing.at, repeat: true };
 }
 
 export type ServerFailure = { method: string; route: string[]; status: number; error: unknown; user?: Pick<Staff, 'id' | 'role'> };
-/** The route with ids replaced, so one failing action is one entry whichever inquiry it ran on: inquiries/:id/submit. */
-export const routePattern = (route: string[]) => route.slice(0, 4).map(part => /^[a-z][a-z-]{0,30}$/.test(part) ? part : ':id').join('/') || 'root';
+/** Every fixed word in the API's paths (route.ts, scope-guard.ts). Anything else is an id or something a caller made up. */
+export const ROUTE_WORDS: ReadonlySet<string> = new Set(('account-settings activity agent-transfer-decision attachment begin-review-edit bootstrap bor bor-transfer branch '
+  + 'cancel-review-edit check client confirm-not-sent confirm-sent create create-account cron custom-document customize deactivate decision decline delete '
+  + 'details directory dismiss divisions docx edit email-templates emails eml employee file form-preview generate historical-matches import inbound inbox '
+  + 'inquiries intake intake-fields it login login-options logout master monitoring monitoring-check mute my-clients my-team notifications overview owner '
+  + 'pdf pdf-worker pending-bor problem-reports progress progress-report proposal proposal-preview proposals push request-details request-expired-transfer '
+  + 'reset-password retry review-client review-historical sample-form save scan search session sessions signins source start status stored-files submit '
+  + 'subscribe template-active template-history template-publish template-stage template-upload test unlock-account unsubscribe uploads users workspace').split(' '));
+/** The route with everything but those words replaced, so one failing action is one entry whichever inquiry it ran on
+ * (inquiries/:id/submit), and nothing a caller typed into the address is stored or shown. */
+export const routePattern = (route: string[]) => route.slice(0, 4).map(part => ROUTE_WORDS.has(part) ? part : ':id').join('/') || 'root';
 /**
  * A request that ended in a 5xx, as an "App errors" entry with source "server". Keeps the error's class name and code
  * only, never its message (library errors can carry user text), the same as the server log. One entry per failing action
