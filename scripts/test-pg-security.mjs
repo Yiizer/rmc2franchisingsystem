@@ -38,6 +38,8 @@ await check('T9 append-only: rmc2_app holds SELECT+INSERT only on the audit tabl
   for (const t of tables) {
     const dml = {}; for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) dml[priv] = (await app`select has_table_privilege('rmc2_app', ${'rmc2.' + t.relname}, ${priv}) as ok`)[0].ok;
     if (AUDIT.includes(t.relname)) { if (!dml.SELECT || !dml.INSERT || dml.UPDATE || dml.DELETE || dml.TRUNCATE) bad.push(t.relname + ' ' + JSON.stringify(dml)); }
+    // health_events (IT console, 2026-11-29): append and prune only — SELECT, INSERT, DELETE; no UPDATE or TRUNCATE.
+    else if (t.relname === 'health_events') { if (!dml.SELECT || !dml.INSERT || !dml.DELETE || dml.UPDATE || dml.TRUNCATE) bad.push(t.relname + ' ' + JSON.stringify(dml)); }
     else if (!dml.SELECT || !dml.INSERT || !dml.UPDATE || !dml.DELETE) bad.push(t.relname + ' lacks DML ' + JSON.stringify(dml));
   }
   assert.deepEqual(bad, []);
