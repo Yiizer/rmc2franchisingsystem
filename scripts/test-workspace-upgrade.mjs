@@ -19,7 +19,7 @@ const act=(who,record,action,extra={},expected=200)=>call(who,'inquiries/'+recor
 const bootstrap=who=>call(who,'bootstrap');
 const payload=record=>({fields:record.fields,templateId:record.templateId,customization:record.customization?{id:record.customization.id,edits:record.customization.edits}:null,notes:record.notes,email:record.email,emailOverrides:record.emailOverrides});
 for(const who of ['cryssa','jefferson','emerson','zeo','admin'])await call(who,'login',{email:who,password:'Rmc2Local!2026'});
-const initial=await bootstrap('admin'),database=new DatabaseSync(out+'/qa-data/rmc2.sqlite');database.exec('PRAGMA busy_timeout=5000');
+const initial=await bootstrap('emerson'),database=new DatabaseSync(out+'/qa-data/rmc2.sqlite');database.exec('PRAGMA busy_timeout=5000');
 assert.ok(database.prepare('SELECT id FROM users WHERE id=?').get('admin'),'Use the dedicated QA database.');
 const sample=await call('cryssa','sample-form');
 async function intake(company,person,agent='Megan',sender='megan@example.test'){
@@ -31,6 +31,7 @@ const hold=async(who,r)=>{await call(who,'inquiries/'+r.id+'/activity',{action:'
 function fixture(r,values){assert.ok(database.prepare('SELECT id FROM inquiries WHERE id=?').get(r.id));const next={...r,...values,revision:r.revision+1};database.prepare('UPDATE inquiries SET revision=?,data=? WHERE id=?').run(next.revision,JSON.stringify(next),r.id);return next;}
 try{
   pass('CorpoAide is retired from selections while its catalog/source history is retained',initial.templates.filter(t=>t.active).length===11&&initial.templates.filter(t=>['d091','d092','d093'].includes(t.id)).every(t=>!t.active));
+  await call('admin','bootstrap',undefined,403);await call('admin','source/d054',undefined,403);pass('The IT Admin reads no franchising data or template files');
   await call('anonymous','bootstrap',undefined,401);await call('cryssa','monitoring',undefined,403);await call('jefferson','template-history',undefined,403);await call('cryssa','template-upload',new FormData(),403);
   pass('Admin tools, template publishing and health data are protected by server-side role checks');
   assert.deepEqual(await call('anonymous','login-options'),{users:[]});
@@ -89,14 +90,14 @@ try{
   proposal=await act('emerson',proposal,'begin-review-edit',{version:1});await hold('emerson',proposal);
   await act('cryssa',proposal,'save',payload(proposal),409);await call('cryssa','inquiries/'+proposal.id+'/activity',{tab:randomUUID(),action:'start'},403);assert.equal((await bootstrap('emerson')).activity.find(a=>a.inquiryId===proposal.id).userId,'emerson');await call('zeo','inquiries/'+proposal.id+'/activity',{tab:randomUUID(),action:'start'},423);await act('zeo',proposal,'decision',{version:1,action:'approve',note:'',flags:[]},409);
   pass('Only an approving supervisor edits the review copy; employee saves, competing edits and stale approvals are blocked');
-  const master=initial.templates.find(t=>t.id==='d054'),bytes=await call('admin','source/d054'),zip=new PizZip(bytes);zip.file('word/document.xml',zip.file('word/document.xml').asText().replace('appreciate','appreciate very much'));
+  const master=initial.templates.find(t=>t.id==='d054'),bytes=await call('emerson','source/d054'),zip=new PizZip(bytes);zip.file('word/document.xml',zip.file('word/document.xml').asText().replace('appreciate','appreciate very much'));
   const changed=zip.generate({type:'nodebuffer'});
   function uploadForm(file=changed,id='d054'){const form=new FormData();Object.entries({templateId:id,expectedHash:id?master.sourceHash:'',family:master.family,variant:'Standard',sector:'All',annualOnly:'false',warnings:'QA replacement source notes'}).forEach(([key,value])=>form.set(key,value));form.set('file',new File([file],'qa-updated-template.docx'));return form;}
   const unsafe=new PizZip(bytes);unsafe.file('word/vbaProject.bin','fake');await call('emerson','template-upload',uploadForm(unsafe.generate({type:'nodebuffer'})),400);
   const external=new PizZip(bytes);external.file('word/_rels/unsafe.rels','<Relationships><Relationship TargetMode="External" Target="file:///private"/></Relationships>');await call('emerson','template-upload',uploadForm(external.generate({type:'nodebuffer'})),400);
-  const staged=await call('emerson','template-upload',uploadForm(),201);assert.equal((await bootstrap('admin')).templates.find(t=>t.id==='d054').sourceHash,master.sourceHash);
+  const staged=await call('emerson','template-upload',uploadForm(),201);assert.equal((await bootstrap('emerson')).templates.find(t=>t.id==='d054').sourceHash,master.sourceHash);
   await call('emerson','template-publish',{id:staged.id,reviewed:false},400);await call('cryssa','template-publish',{id:staged.id,reviewed:true},403);
-  await call('emerson','template-publish',{id:staged.id,reviewed:true});assert.equal((await bootstrap('admin')).templates.find(t=>t.id==='d054').sourceHash,createHash('sha256').update(changed).digest('hex'));
+  await call('emerson','template-publish',{id:staged.id,reviewed:true});assert.equal((await bootstrap('emerson')).templates.find(t=>t.id==='d054').sourceHash,createHash('sha256').update(changed).digest('hex'));
   pass('Head replacement requires validated DOCX, rendered preview and explicit review; active and previous versions are preserved');
   assert.deepEqual(await call('cryssa','file/'+proposal.id+'/pdf?version=1'),oldPdf);
   const model=await call('emerson','custom-document',{inquiryId:proposal.id,templateId:'d054',fields:proposal.fields,edits:{}}),block=model.blocks.find(block=>block.original.includes('appreciate'));
@@ -110,7 +111,7 @@ try{
   const eml=(await call('zeo','file/'+proposal.id+'/eml?version=2')).toString();assert.ok(eml.replace(/\r\n/g,'').includes(reviewedPdf.toString('base64')));
   pass('Supervisor edits produce a new version; either supervisor approves it; the delivered PDF is exact and the old version is unchanged');
   const added=await call('emerson','template-upload',uploadForm(changed,''),201);await call('emerson','template-publish',{id:added.id,reviewed:true});
-  const addedTemplate=(await bootstrap('admin')).templates.find(t=>t.id===added.template.id);assert.ok(addedTemplate.active);await call('emerson','template-active',{id:addedTemplate.id,expectedHash:addedTemplate.sourceHash,active:false});
+  const addedTemplate=(await bootstrap('emerson')).templates.find(t=>t.id===added.template.id);assert.ok(addedTemplate.active);await call('emerson','template-active',{id:addedTemplate.id,expectedHash:addedTemplate.sourceHash,active:false});
   pass('Head can add a distinct template, view its version history, and retire it without deleting files',(await call('emerson','template-history')).versions.length>=3);
   const health=await call('admin','monitoring-check',{});pass('Admin connectivity checks exercise database, private storage and PDF conversion',health.services.filter(s=>['Database','Private file storage','PDF converter'].includes(s.name)).every(s=>s.state==='healthy'));
   await writeFile(out+'/fixtures.json',JSON.stringify({proposalId:proposal.id,duplicateId:duplicate.id,incomingId:incoming.id,createdUser:created.user.id,run},null,2));
