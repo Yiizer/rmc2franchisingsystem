@@ -177,11 +177,11 @@ export async function reserveSend(config:MailConfig,kind:string,outboxId:string)
     if(await count(3600000)>=config.caps.perHour||await count(86400000)>=config.caps.perDay)throw new MailSendError('RATE_LIMITED',`The sending limit was reached (${config.caps.perHour} per hour, ${config.caps.perDay} per day). Try again later.`,true,false);
     await db.run('INSERT INTO mail_sends (id,at,kind,outbox_id) VALUES (?,?,?,?)',randomUUID(),new Date(now).toISOString(),kind,outboxId);});
 }
-/** Rows stuck in `sending` (crash, lost process) cannot be known to have sent: mark them uncertain, never retry automatically. */
 /** In-app only (no phone push: 'Delivery unclear' has no push type). Every active Head, never the IT Admin. */
 async function noticeDeliveryUnclear(record:InquiryRecord){
   await notify(record,'Delivery unclear','Check the Sent folder, then confirm.',(await allUsers()).filter(u=>u.active&&canConfirmDelivery(u)).map(u=>u.id));
 }
+/** Rows stuck in `sending` (crash, lost process) cannot be known to have sent: mark them uncertain, never retry automatically. */
 export async function recoverStuckMail(){
   const cutoff=new Date(Date.now()-STALE_SENDING_MS).toISOString();
   const rows=await db.all(`SELECT id,inquiry_id,version,kind FROM outbox WHERE status='sending' AND COALESCE(${jsonText(db,'data','sendingAt')},'')<?`,cutoff) as {id:string;inquiry_id:string;version:number;kind:string}[];
@@ -259,7 +259,7 @@ export async function retry(id:string,user:Staff,revision:number) {
   await assertClientReady(record);await deliver(id,record.submissions.at(-1)!.version,user);return await inquiry(id);
 }
 const confirmInput=z.object({revision:z.number().int(),reason:z.string().trim().min(10).max(1000)});
-const needAdmin=(user:Staff)=>{if(!canConfirmDelivery(user))throw new AppError('Only the Head can confirm a delivery.',403);};
+const needDeliveryConfirmer=(user:Staff)=>{if(!canConfirmDelivery(user))throw new AppError('Only the Head can confirm a delivery.',403);};
 const UNCERTAIN_STATUSES=['Approved — sending','Approved — email failed'];
 async function uncertainRow(id:string,record:InquiryRecord){
   const latest=record.submissions.at(-1);
@@ -269,7 +269,7 @@ async function uncertainRow(id:string,record:InquiryRecord){
 }
 /** Head-only: records that a message whose outcome was unknown did arrive. Not verified by SMTP. */
 export async function confirmSent(id:string,user:Staff,input:unknown) {
-  needAdmin(user);const body=confirmInput.parse(input);
+  needDeliveryConfirmer(user);const body=confirmInput.parse(input);
   await recoverStuckMail();
   return await transaction(async()=>{
     const record=await lockedInquiry(id);checkRevision(record,body.revision);
@@ -288,7 +288,7 @@ export async function confirmSent(id:string,user:Staff,input:unknown) {
 }
 /** Head-only: the unknown outcome turned out to be a non-delivery. Re-opens Retry; the duplicate risk is acknowledged in the audit. */
 export async function confirmNotSent(id:string,user:Staff,input:unknown) {
-  needAdmin(user);const body=confirmInput.parse(input);
+  needDeliveryConfirmer(user);const body=confirmInput.parse(input);
   await recoverStuckMail();
   return await transaction(async()=>{
     const record=await inquiry(id);checkRevision(record,body.revision);
