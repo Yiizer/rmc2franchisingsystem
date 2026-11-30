@@ -5,7 +5,7 @@ import { canSeeItConsole } from './permissions';
 import { mailStatus } from './mail-config';
 import { jsonText } from './sql-dialect';
 import { inboundConnected } from './inbound';
-import { maskEmail, redact } from './redact';
+import { cleanPage, maskEmail, redact } from './redact';
 import { appVersion } from './problem-reports';
 import type { ItActivity, ItAttention, ItAttentionAction, ItAttentionDetails, ItBootstrap, ItCell, ItEmails, ItEmailStatus, ItHourCount, ItInbox, ItLatestError, ItOverview, ItSearch, ItServiceName, ItServiceRow, ItSessions, ItSignins, Notice, ProblemReportStatus, Staff } from './types';
 
@@ -43,6 +43,7 @@ const timeWord = (ms: number, now: number) => { const days = Math.round((Date.pa
 const ago = (from: number, now: number) => { const m = Math.max(0, Math.floor((now - from) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min ago` : `${Math.floor(m / 1440)} d ago`; };
 const emptyHours = () => Array.from({ length: 24 }, () => ({ ok: 0, failed: 0 }));
 const many = (n: number, one: string, more = one + 's') => `${n} ${n === 1 ? one : more}`;
+export { cleanPage };
 
 /** 24 hourly counts, oldest first; entry i covers hour [H-23+i, H-22+i) with H the start of the current hour. */
 export function stripCounts(rows: { at: string; ok: boolean }[], now: number): ItHourCount[] {
@@ -100,10 +101,29 @@ function pdfCount(today: HealthRow[]) {
   return failed.length ? `${made} made today, ${failed.length} failed since ${manilaClock(Date.parse(failed[0].at))}.` : `${made} made today. None failed.`;
 }
 
+/** Making PDFs (review 2026-11-30): red only when the last 3 conversions all failed (nothing worked after them); amber when
+ * some failed today or in the last hour but conversions work again; green otherwise. The monitoring probe logs no row. */
+export const PDF_FAILS_FOR_RED = 3;
+function pdfState(rows: HealthRow[], today: HealthRow[], now: number): State {
+  const last = rows[rows.length - 1], when = timeWord(Date.parse(last.at), now), tail = rows.slice(-PDF_FAILS_FOR_RED);
+  const failedToday = today.filter(row => !row.ok), recent = rows.filter(row => !row.ok && Date.parse(row.at) >= now - HOUR);
+  if (tail.length === PDF_FAILS_FOR_RED && tail.every(row => !row.ok))
+    return { state: 'bad', now: 'Not working', say: today.length ? pdfCount(today) : `The last ${PDF_FAILS_FOR_RED} PDFs failed, the last ${when}.`, problem: "PDFs can't be made",
+      attn: { title: "PDFs can't be made", say: `The last ${PDF_FAILS_FOR_RED} tries failed, the last at ${when}. Staff see "PDF couldn't be made".`, action: TRY_CHECK, code: last.code, at: last.at } };
+  const failed = failedToday.length ? failedToday : recent;
+  if (failed.length) {
+    const newest = failed[failed.length - 1];
+    return { state: 'warn', now: 'Some failed', say: today.length ? pdfCount(today) : `${many(failed.length, 'PDF')} failed in the last hour.`, problem: 'some PDFs failed',
+      attn: { title: `Some PDFs failed (${many(failed.length, 'time')})`, say: `The last failed at ${timeWord(Date.parse(newest.at), now)}${last.ok ? '; later ones worked' : ''}. Staff may have seen "PDF couldn't be made".`, action: TRY_CHECK, code: newest.code, at: newest.at } };
+  }
+  return { state: 'ok', now: 'Working', say: today.length ? pdfCount(today) : 'None made today. The last one worked.', problem: '' };
+}
+
 /** The plain state of a service from its rows of the last 24 hours (oldest first). `today` holds the rows since midnight Manila. */
 function generic(service: ItServiceName, rows: HealthRow[], today: HealthRow[], now: number): State {
   const last = rows[rows.length - 1];
-  if (!last) return { state: 'unknown', now: 'Waiting for the first check', say: NOTHING_YET[service], problem: '' };
+  // Only the database and storage samples wait for a first check; nothing sent or made in 24 hours is simply no activity.
+  if (!last) return { state: 'unknown', now: service === 'database' || service === 'storage' ? 'Waiting for the first check' : 'No activity', say: NOTHING_YET[service], problem: '' };
   const lastOk = [...rows].reverse().find(row => row.ok || partly(row)), at = Date.parse(last.at), when = timeWord(at, now);
   if ((service === 'database' || service === 'storage') && now - at > SAMPLE_STALE)
     return { state: 'unknown', now: 'Not checked lately', say: say(`Last checked ${ago(at, now)}.`, 'Checks run while the app is in use.'), problem: '' };
@@ -112,6 +132,7 @@ function generic(service: ItServiceName, rows: HealthRow[], today: HealthRow[], 
     return { state: 'warn', now: 'Some failed', say: `The last alert reached ${numberIn(last.code, 'sent')} of ${many(total, 'phone')}.`, problem: 'some phones missed an alert',
       attn: { title: 'Some phones missed an alert', say: `${failed} of ${many(total, 'phone')} didn't get the alert at ${when}. They may need alerts turned on again.`, action: PHONES, code: last.code, at: last.at } };
   }
+  if (service === 'pdf') return pdfState(rows, today, now);
   if (!last.ok) {
     const since = lastOk ? timeWord(Date.parse(lastOk.at), now) : '';
     const bad = (sayText: string, problem: string, attn: Omit<Attn, 'code' | 'at'>): State => ({ state: 'bad', now: 'Not working', say: sayText, problem, attn: { ...attn, code: last.code, at: last.at } });
@@ -122,8 +143,6 @@ function generic(service: ItServiceName, rows: HealthRow[], today: HealthRow[], 
         { title: "Data can't be saved", say: "The database didn't answer the last check. Staff may see errors when they save.", action: TRY_CHECK });
       case 'storage': return bad(`The last check failed, at ${when}.`, "files can't be stored",
         { title: "Files can't be stored", say: 'The last file storage check failed. Uploads and PDFs may not be saved.', action: TRY_CHECK });
-      case 'pdf': return bad(today.some(row => !row.ok) ? pdfCount(today) : `The last PDF failed, ${when}.`, "PDFs can't be made",
-        { title: "PDFs can't be made", say: `The last one failed at ${when}. Staff may see "PDF couldn't be made".`, action: TRY_CHECK });
       case 'push': return bad(`No phone got the last alert, at ${when}.`, "phone alerts aren't arriving",
         { title: "Phone alerts aren't arriving", say: 'No phone got the last alert. You may miss news of errors.', action: PHONES });
       default: return bad(`The last try failed, at ${when}.`, LABELS[service].toLowerCase() + ' is not working', { title: LABELS[service] + ' is not working', say: 'The last try failed.', action: TRY_CHECK });
@@ -132,12 +151,10 @@ function generic(service: ItServiceName, rows: HealthRow[], today: HealthRow[], 
   const recent = rows.filter(row => !row.ok && Date.parse(row.at) >= now - HOUR);
   if (recent.length) {
     const noun: Record<ItServiceName, [string, string]> = { inbox: ['inbox check', 'inbox checks'], database: ['database check', 'database checks'], storage: ['storage check', 'storage checks'], pdf: ['PDF', 'PDFs'], email: ['email', 'emails'], push: ['alert', 'alerts'] };
-    const [one, more] = noun[service], failedToday = today.filter(row => !row.ok);
-    const sayText = service === 'pdf' ? pdfCount(today) : say(`${many(recent.length, one, more)} failed in the last hour.`, 'The last one worked.');
-    const title = service === 'pdf' ? `Some PDFs failed (${many(Math.max(failedToday.length, recent.length), 'time')})` : `Some ${more} failed`;
-    const attnSay = service === 'pdf' ? `${failedToday.length || recent.length} failed today, the last at ${timeWord(Date.parse(recent[recent.length - 1].at), now)}. Staff may see "PDF couldn't be made".`
-      : `${many(recent.length, one, more)} failed in the last hour. The last one worked, so it may have passed.`;
-    return { state: 'warn', now: 'Some failed', say: sayText, problem: service === 'pdf' ? 'some PDFs failed' : `some ${more} failed`,
+    const [one, more] = noun[service];
+    const sayText = say(`${many(recent.length, one, more)} failed in the last hour.`, 'The last one worked.');
+    const title = `Some ${more} failed`, attnSay = `${many(recent.length, one, more)} failed in the last hour. The last one worked, so it may have passed.`;
+    return { state: 'warn', now: 'Some failed', say: sayText, problem: `some ${more} failed`,
       attn: { title, say: attnSay, action: service === 'inbox' ? TRY_INBOX : service === 'push' ? PHONES : TRY_CHECK, code: recent[recent.length - 1].code, at: recent[recent.length - 1].at } };
   }
   const ok = (sayText: string): State => ({ state: 'ok', now: 'Working', say: sayText, problem: '' });
@@ -145,7 +162,6 @@ function generic(service: ItServiceName, rows: HealthRow[], today: HealthRow[], 
     case 'inbox': return ok(say(`Last checked at ${when}.`, 'New forms are coming in.'));
     case 'database': return ok(last.ms != null ? say(last.ms < 1 ? 'Answers in under 1 ms.' : `Answers in ${last.ms} ms.`, last.ms < 1000 ? 'Normal.' : undefined) : 'Answering normally.');
     case 'storage': return ok(say('Saved and private.', `Last checked ${when}.`));
-    case 'pdf': return ok(today.length ? pdfCount(today) : 'None made today. The last one worked.');
     case 'push': { const sent = numberIn(last.code, 'sent'); return ok(sent ? say(`${sent} ${sent === 1 ? 'phone gets' : 'phones get'} alerts.`, `Last sent ${when}.`) : `Last alert sent ${when}.`); }
     default: return ok(`Last worked ${when}.`);
   }
@@ -225,7 +241,7 @@ async function kindRows(rows: HealthRow[]): Promise<Kind[]> {
     const part = ids.slice(i, i + 50);
     for (const row of await db.all<{ id: string; status: string; data: string }>(`SELECT id,status,data FROM problem_reports WHERE id IN (${part.map(() => '?').join(',')})`, ...part)) {
       const d = parseData(row.data);
-      info.set(row.id, { message: redact(d.description), status: row.status as ProblemReportStatus, page: redact(d.page, 80), version: String(d.version || '').slice(0, 40), lastAt: String(d.lastAt || '') });
+      info.set(row.id, { message: redact(d.description), status: row.status as ProblemReportStatus, page: cleanPage(d.page), version: String(d.version || '').slice(0, 40), lastAt: String(d.lastAt || '') });
     }
   }
   return [...counts].map(([id, count]) => ({ id, count, ...info.get(id), message: info.get(id)?.message || 'Error no longer on file' })).sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
@@ -263,7 +279,9 @@ const firstName = (names: Names, id: string) => names.get(id)?.name.trim().split
 /** The stored action as a plain sentence, or undefined when the console has no wording for it (the stored text then shows). */
 function sentence(event: Event, viewer: Staff, names: Names, templates: Map<string, string>): string | undefined {
   const { action, actor_id: actor } = event, you = actor === viewer.id, who = you ? 'You' : firstName(names, actor);
-  const person = (id: string) => id === viewer.id ? 'you' : firstName(names, id), whose = (id: string) => id === viewer.id ? 'your' : firstName(names, id) + "'s";
+  // The same person on both sides reads "their own" (or "your own" for the viewing Admin), never "Emerson reset Emerson's".
+  const person = (id: string) => id === actor ? (you ? 'yourself' : 'themselves') : id === viewer.id ? 'you' : firstName(names, id);
+  const whose = (id: string) => id === actor ? (you ? 'your own' : 'their own') : id === viewer.id ? 'your' : firstName(names, id) + "'s";
   const template = (id: string) => `"${templates.get(id) || id}"`;
   let m: RegExpExecArray | null;
   if ((m = /^Reset password and signed out (?:SOA )?(\S+)/.exec(action))) return `${who} reset ${whose(m[1])} password.${names.get(actor)?.role === 'Admin' ? ' The Head was told.' : ''}`;
@@ -278,7 +296,7 @@ function sentence(event: Event, viewer: Staff, names: Names, templates: Map<stri
   if ((m = /^Updated staff account (\S+) \(/.exec(action))) return `${who} changed ${whose(m[1])} account.`;
   if ((m = /^Created SOA account (\S+) in /.exec(action))) return `${who} made an SOA account for ${person(m[1])}.`;
   if ((m = /^Deactivated SOA account (\S+) in /.exec(action))) return `${who} turned off ${whose(m[1])} SOA account.`;
-  if ((m = /^Set branch of SOA (\S+) to (.+) in [^ ]+$/.exec(action))) return `${who} moved ${person(m[1])} to the ${m[2]} branch.`;
+  if ((m = /^Set branch of SOA (\S+) to (.+?) in .+$/.exec(action))) return `${who} moved ${person(m[1])} to the ${m[2].replace(/\s+branch$/i, '')} branch.`;
   return undefined;
 }
 /** Each event with its plain sentence (`text`) and the stored action, addresses masked in both. */
@@ -306,7 +324,7 @@ export async function itOverview(user: Staff, now = Date.now(), { inboxConnected
   const spike = await findSpike(perHour, rows, now);
 
   const latest = (await db.all<{ id: string; status: string; data: string }>("SELECT id,status,data FROM problem_reports WHERE id>='err-' AND id<'err.' ORDER BY at DESC LIMIT 50"))
-    .map((row): ItLatestError => { const d = parseData(row.data); return { id: row.id, message: redact(d.description), page: redact(d.page, 80), count: Number(d.count || 1), lastAt: String(d.lastAt || ''), status: row.status as ProblemReportStatus }; })
+    .map((row): ItLatestError => { const d = parseData(row.data); return { id: row.id, message: redact(d.description), page: cleanPage(d.page), count: Number(d.count || 1), lastAt: String(d.lastAt || ''), status: row.status as ProblemReportStatus }; })
     .sort((a, b) => b.lastAt.localeCompare(a.lastAt)).slice(0, 5);
 
   const today = rows.filter(row => Date.parse(row.at) >= dayStart);
@@ -330,7 +348,7 @@ export async function itOverview(user: Staff, now = Date.now(), { inboxConnected
   const events = await db.all<Event>('SELECT at,actor_id,action FROM security_events ORDER BY at DESC LIMIT 5');
   return {
     checkedAt: new Date(now).toISOString(),
-    verdict: { problems: problems.length, checked, ...(lead ? { first: lead.problem } : {}) },
+    verdict: { problems: problems.length, attention: Math.min(attention.length, 5), checked, ...(lead ? { first: lead.problem } : {}) },
     services,
     errors: { total: perHour.reduce((a, b) => a + b, 0), problems: kinds.length, perHour, kinds: kinds.slice(0, 5).map(({ id, message, count: n }) => ({ id, message, count: n })), ...(spike ? { spike } : {}) },
     latestErrors: latest, attention: attention.slice(0, 5),
@@ -383,7 +401,8 @@ export async function itSignins(user: Staff, now = Date.now()): Promise<ItSignin
   const perHour = emptyHours(), failures = new Map<string, { count: number; lastAt: string }>();
   for (const row of rows) {
     const i = cellIndex(row.at, now); if (i >= 0) perHour[i][row.ok ? 'ok' : 'failed']++;
-    if (!row.ok) { const id = row.ref || '', known = failures.get(id); failures.set(id, { count: (known?.count || 0) + 1, lastAt: row.at > (known?.lastAt || '') ? row.at : known!.lastAt }); }
+    // Failed sign-ins by account count from midnight Manila (People › Sign-in problems: "wrong passwords today").
+    if (!row.ok && Date.parse(row.at) >= manilaDayStart(now)) { const id = row.ref || '', known = failures.get(id); failures.set(id, { count: (known?.count || 0) + 1, lastAt: row.at > (known?.lastAt || '') ? row.at : known!.lastAt }); }
   }
   return {
     perHour, locked: await lockedAccounts(now, names),

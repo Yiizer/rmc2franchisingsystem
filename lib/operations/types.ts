@@ -150,7 +150,7 @@ export type CrashReport = ProblemReport & { kind: 'error'; source: CrashSource; 
 
 // ---- IT console (GET it/<view>, IT Admin only). No view carries an email address, an email subject or body, a client name or form content. ----
 export type ItCell = 'ok' | 'warn' | 'bad' | 'none';
-export type ItScreen = 'overview' | 'errors' | 'reports' | 'emails' | 'inbox' | 'signins' | 'sessions' | 'storage' | 'activity' | 'accounts' | 'integrations' | 'settings';
+export type ItScreen = 'overview' | 'problems' | 'errors' | 'reports' | 'emails' | 'inbox' | 'signins' | 'sessions' | 'storage' | 'activity' | 'accounts' | 'integrations' | 'settings';
 export type ItServiceName = 'inbox' | 'database' | 'storage' | 'pdf' | 'email' | 'push';
 /** A service row (redesign 2026-11-30): `name` is the plain name ("Receiving forms"), `tech` the technical one ("inbox check"),
  * `now` the pill text, `say` one plain sentence of at most 70 characters on what the state means.
@@ -167,8 +167,9 @@ export type ItAttention = { tone: 'bad' | 'warn'; title: string; say: string; ac
  * plain sentence ("The spike at 10:00 started right after …"). errors.problems: how many different errors. */
 export type ItOverview = {
   /** verdict.checked: the database and storage rows have a current sample; without it there is no "Everything is working".
-   * verdict.first: the first problem in plain words ("new forms aren't coming in"). */
-  checkedAt: string; verdict: { problems: number; checked: boolean; first?: string }; services: ItServiceRow[];
+   * verdict.first: the first problem in plain words ("new forms aren't coming in"). verdict.attention: the Needs your attention
+   * items, so the pill never says everything works while one is listed. */
+  checkedAt: string; verdict: { problems: number; attention: number; checked: boolean; first?: string }; services: ItServiceRow[];
   errors: { total: number; problems: number; perHour: number[]; kinds: { id: string; message: string; count: number }[]; spike?: { hour: number; label: string } };
   latestErrors: ItLatestError[]; attention: ItAttention[];
   /** Since midnight Manila, except emailsWaiting and lockedNow (right now). */
@@ -180,6 +181,7 @@ export type ItOverview = {
 export type ItEmailStatus = 'sent' | 'waiting' | 'failed' | 'unclear';
 export type ItEmails = { rows: { id: string; kind: string; reference: string; status: ItEmailStatus; attempts: number; code: string | null; createdAt: string; updatedAt: string }[]; counts: Record<ItEmailStatus, number> };
 export type ItInbox = { lastOk?: string; lastFailure?: { at: string; code: string }; perHour: { ok: number; failed: number }[]; addedPerDay: { day: string; added: number; imported: number }[] };
+/** perHour: the last 24 hours; failures: failed sign-ins since midnight Manila, by account. */
 export type ItSignins = { perHour: { ok: number; failed: number }[]; locked: { id: string; name: string; until: string }[]; failures: { id: string; name: string; count: number; lastAt: string }[] };
 export type ItSessions = { rows: { id: string; name: string; role: StaffRole; sessions: number; lastSignIn?: string; expires: string }[] };
 export type ItActivity = { rows: { at: string; actorId: string; actor: string; text: string; action: string }[] };

@@ -112,17 +112,18 @@ async function convert(bytes: Buffer): Promise<{ bytes: Buffer; pageCount: numbe
 
 /** The editor and generated approval package use the same native renderer.
  * Source artwork is interpreted directly, with no HTML/logo recreation. */
-export async function pdfFromDocx(bytes: Buffer, preview = false) {
+/** `log: false` (the monitoring check's probe): the conversion is not a PDF someone made, so it adds no health row either way. */
+export async function pdfFromDocx(bytes: Buffer, preview = false, { log = true }: { log?: boolean } = {}) {
   const started = Date.now();
   // A cached preview is not a conversion: it says nothing about whether the converter works now, so it is not logged.
   let cacheHit = false;
   try {
     const result = await renderPdf(bytes, preview, () => { cacheHit = true; });
-    if (!cacheHit) await logHealth({ service: 'pdf', ok: true, ms: Date.now() - started });
+    if (!cacheHit && log) await logHealth({ service: 'pdf', ok: true, ms: Date.now() - started });
     return result;
   } catch (error) {
     const status = (error as { status?: number })?.status;
-    await logHealth({ service: 'pdf', ok: false, ms: Date.now() - started, code: status ? 'http-' + status : 'convert-failed' });
+    if (log) await logHealth({ service: 'pdf', ok: false, ms: Date.now() - started, code: status ? 'http-' + status : 'convert-failed' });
     throw error;
   }
 }

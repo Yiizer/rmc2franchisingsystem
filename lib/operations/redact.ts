@@ -7,3 +7,6 @@ export const redact = (text: unknown, max = 160) => maskEmail(String(text ?? '')
   .replace(/"[^"]*"/g, '"…"').replace(/'[^']*'/g, "'…'").replace(/`[^`]*`/g, '`…`').replace(/\d{6,}/g, '#'), 10000).slice(0, Math.min(max, 160));
 /** A stack trace line by line, so every frame (and the repeated message on its first line) is treated the same way. */
 export const redactStack = (stack: unknown) => String(stack ?? '').split(/\r?\n/).map(line => redact(line)).join('\n');
+/** A page name as the IT Admin may see and copy it: nothing after "?" or "#" (they can carry search text or record ids), then
+ * redacted like a message. Shared by the console views and the console's "Copy details for the developer". */
+export const cleanPage = (page: unknown, max = 80) => redact(String(page ?? '').split(/[?#]/)[0].trim(), max);

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
-import type { ItAttention, ItCell, ItHourCount, ItOverview, ItServiceName, ItServiceRow } from '@/lib/operations/types';
+import type { ItAttention, ItAttentionDetails, ItCell, ItHourCount, ItOverview, ItScreen, ItServiceName, ItServiceRow } from '@/lib/operations/types';
 import { useItApi } from './it-console-api';
 import { HOUR, MANILA, cellStart, clock, detailsText, fullCheckResult, plural, ticks, when } from './it-console-format';
 import type { ItGo } from './it-console-shell';
@@ -91,17 +91,21 @@ export function ItOverviewScreen({ onGo }: { onGo: ItGo }) {
 }
 
 function Verdict({ data }: { data: ItOverview }) {
-  const { problems, checked, first } = data.verdict;
-  // No green without a current database and storage check: a gap reads as a gap.
+  const { problems, attention, checked, first } = data.verdict;
+  // Never green while Needs your attention lists something, and never green without a current database and storage check.
+  if (!problems && attention) return <span className="it-verdict is-warn"><span className="it-dot" aria-hidden="true" /><span className="it-verdict-text">{attention === 1 ? '1 thing needs your attention' : `${attention} things need your attention`}</span></span>;
   if (!problems) return checked ? <span className="it-verdict is-ok"><span className="it-dot" aria-hidden="true" />Everything is working</span>
     : <span className="it-verdict is-none" title="The database and file storage have not been checked in the last 15 minutes."><span className="it-dot" aria-hidden="true" />Waiting for the first check</span>;
   const bad = data.services.some(row => row.state === 'bad'), text = `${plural(problems, 'problem')}${first ? ' · ' + first : ''}`;
   return <span className={'it-verdict ' + (bad ? 'is-bad' : 'is-warn')} title={text}><span className="it-dot" aria-hidden="true" /><span className="it-verdict-text">{text}</span></span>;
 }
 
-function Card({ title, hint, link, className = '', children }: { title: string; hint?: ReactNode; link?: { label: string; onClick: () => void }; className?: string; children: ReactNode }) {
-  return <section className={'it-card ' + className} aria-label={title}>
-    <div className="it-card-head"><h2>{title}</h2>{hint !== undefined && <span className="it-hint">{hint}</span>}{link && <a href="#" className="it-card-link" onClick={e => { e.preventDefault(); link.onClick(); }}>{link.label} <span aria-hidden="true">→</span></a>}</div>
+/** A white card with its heading; `link` is a real link to another console screen (it opens in place, the address follows). */
+export function Card({ title, hint, link, tools, className = '', id, children }: { title: string; hint?: ReactNode; link?: { label: string; screen: ItScreen; onGo: ItGo }; tools?: ReactNode; className?: string; id?: string; children: ReactNode }) {
+  return <section className={'it-card ' + className} aria-label={title} id={id}>
+    <div className="it-card-head"><h2>{title}</h2>{hint !== undefined && <span className="it-hint">{hint}</span>}
+      {link && <a href={'#it/' + link.screen} className="it-card-link" onClick={e => { e.preventDefault(); link.onGo(link.screen); }}>{link.label} <span aria-hidden="true">→</span></a>}
+      {tools && <div className="it-card-tools">{tools}</div>}</div>
     {children}
   </section>;
 }
@@ -115,7 +119,7 @@ function hourText(service: ItServiceName, cell: ItCell, count?: ItHourCount) {
   if (total) return `${total} ${total === 1 ? one : many}${count?.failed ? `, ${count.failed} failed` : ''}`;
   return cell === 'bad' ? 'no check while the app was in use' : cell === 'warn' ? 'an email was waiting' : 'no activity';
 }
-function Strip({ service, cells, counts, now }: { service: ItServiceName; cells: ItCell[]; counts: ItHourCount[]; now: number }) {
+export function Strip({ service, cells, counts, now }: { service: ItServiceName; cells: ItCell[]; counts: ItHourCount[]; now: number }) {
   const tally = (cell: ItCell) => cells.filter(c => c === cell).length;
   const ok = counts.reduce((n, c) => n + c.ok, 0), failed = counts.reduce((n, c) => n + c.failed, 0), [one, many] = NOUN[service];
   const hours = [['ok', 'fine'], ['warn', 'with some failures'], ['bad', 'failing'], ['none', 'with no activity']].map(([cell, word]) => [tally(cell as ItCell), word] as const).filter(([n]) => n).map(([n, word]) => `${plural(n, 'hour')} ${word}`).join(', ');
@@ -141,17 +145,24 @@ function Services({ rows, now }: { rows?: ItServiceRow[]; now: number }) {
         <td><Bar w={64} h={20} /></td><td className="it-svc-say"><Bar w={['70%', '55%', '62%', '48%', '66%', '58%'][i]} /></td><td><Bar w={214} h={20} /></td>
       </tr>)}</tbody>
     </table></div>
-    <div className="it-legend" aria-label="What the colours mean">
-      <span><i className="c-ok" />worked</span><span><i className="c-warn" />some failed</span><span><i className="c-bad" />failed</span><span><i className="c-none" />no activity (no one using the app)</span>
-    </div>
+    <Legend />
   </Card>;
 }
 
+/** What the strip colours mean, under every strip. */
+export function Legend() {
+  return <div className="it-legend" aria-label="What the colours mean">
+    <span><i className="c-ok" />worked</span><span><i className="c-warn" />some failed</span><span><i className="c-bad" />failed</span><span><i className="c-none" />no activity (no one using the app)</span>
+  </div>;
+}
+
+/** "Copy details for the developer": the plain-text block on the clipboard, and a toast either way. */
+export async function copyDetails(details: ItAttentionDetails) {
+  try { await navigator.clipboard.writeText(detailsText(details)); toast.success('Details copied'); }
+  catch { toast.error("Couldn't copy the details. Your browser blocked it."); }
+}
+
 function Attention({ items, busy, onAct }: { items?: ItAttention[]; busy: Busy; onAct: (item: ItAttention) => void }) {
-  async function copy(item: ItAttention) {
-    try { await navigator.clipboard.writeText(detailsText(item.details)); toast.success('Details copied'); }
-    catch { toast.error("Couldn't copy the details. Your browser blocked it."); }
-  }
   return <Card title="Needs your attention" hint={items && items.length ? String(items.length) : undefined} className="it-attn">
     <div className="it-attn-list">{items ? items.length ? items.map((item, i) => { const running = !!item.action.run && busy === item.action.run; return <div key={i} className="it-item">
       <span className={'it-dot t-' + item.tone} aria-hidden="true" />
@@ -160,7 +171,7 @@ function Attention({ items, busy, onAct }: { items?: ItAttention[]; busy: Busy; 
         <p>{item.say}</p>
         <div className="it-item-acts">
           <button type="button" className="it-btn is-sm" disabled={!!busy && !!item.action.run} onClick={() => onAct(item)}>{running ? 'Trying…' : item.action.label}</button>
-          <button type="button" className="it-copy" onClick={() => void copy(item)}>Copy details for the developer</button>
+          <button type="button" className="it-copy" onClick={() => void copyDetails(item.details)}>Copy details for the developer</button>
         </div>
       </div>
     </div>; }) : <p className="it-empty">Nothing needs your attention.</p>
@@ -174,7 +185,7 @@ function ErrorsCard({ errors, now, onGo }: { errors?: ItOverview['errors']; now:
   const y = (n: number) => BASE - (n / top) * (BASE - TOP), cx = (i: number) => X0 + i * SLOT + SLOT / 2;
   const busiest = perHour.map((n, i) => ({ n, i })).filter(h => h.n).sort((a, b) => b.n - a.n).slice(0, 6).sort((a, b) => a.i - b.i);
   const label = errors ? (busiest.length ? 'Errors per hour, last 24 hours: ' + busiest.map(h => `${h.n} at ${clock(cellStart(now, h.i))}`).join(', ') : 'No errors in the last 24 hours') : 'Loading errors per hour';
-  return <Card title="Errors in the last 24 hours" link={{ label: 'All problems', onClick: () => onGo('errors') }} className="it-errors">
+  return <Card title="Errors in the last 24 hours" link={{ label: 'All problems', screen: 'problems', onGo }} className="it-errors">
     <div className="it-err">
       <div className="it-err-sum">{errors ? <><b>{errors.total}</b><span>{errors.total === 1 ? 'error' : 'errors'} · {plural(errors.problems, 'different problem')}</span></> : <><Bar w={36} h={28} /><Bar w={160} /></>}</div>
       <svg className="it-chart" viewBox="0 0 520 98" role="img" aria-label={label}>
@@ -206,7 +217,7 @@ function Today({ today }: { today?: ItOverview['today'] }) {
 }
 
 function ActivityCard({ rows, now, onGo }: { rows?: ItOverview['activity']; now: number; onGo: ItGo }) {
-  return <Card title="Recent activity" link={{ label: 'Activity log', onClick: () => onGo('activity') }} className="it-recent">
+  return <Card title="Recent activity" link={{ label: 'Activity log', screen: 'activity', onGo }} className="it-recent">
     <div className="it-log">{rows ? rows.length ? rows.slice(0, 5).map((row, i) => <div key={i} className="it-log-row">
       <time dateTime={row.at}>{when(row.at, now, true)}</time><span title={row.text}>{row.text === row.action ? <>{row.text} <small>· {row.actor}</small></> : row.text}</span>
     </div>) : <p className="it-empty">No admin or security activity yet.</p>
