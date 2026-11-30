@@ -78,7 +78,11 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
-## IT console for the IT Admin (2026-11-30; branch `it-console`, live on deployment `rmc2-preview-9eh2qfnv2`, aliased to rmc2-test)
+## IT console for the IT Admin (2026-11-30; branch `it-console`, live on deployment `rmc2-preview-5umdtzz4i`, aliased to rmc2-test)
+- Redesign to mockup v5 (PO 2026-11-30): the franchising app's RMC2 navy frame and logo, a 6-item menu (System health,
+  Problems, Email, People, Storage, Activity log), bigger type, every figure explained in plain words. Tests: 45/46 local
+  scripts (inbound-safety pre-existing), workflow 53, client-protection 48, workspace-upgrade 18, controls 6, template-updates 6,
+  problem-reports 11, route-guards 3. Earlier deploy of the first console design: `rmc2-preview-9eh2qfnv2`.
 - The IT Admin now signs in to an IT console only: a one-screen System health overview (services in inquiry order with a
   24-hour strip, errors per hour, Needs attention, Today, Activity) and screens for Errors, Problem reports, Emails, Inbox
   check, Sign-ins & security, Who is signed in, Storage & files, Activity log, Accounts, Integrations, Settings; ⌘K search.
