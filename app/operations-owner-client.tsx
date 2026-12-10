@@ -27,6 +27,7 @@ function timeline(client: OwnerClient): TimelineItem[] {
     if (r.status === 'approved' && r.decidedAt) { items.push({ key: 'a' + r.id, at: r.decidedAt, label: 'Report approved' }); items.push({ key: 'e' + r.id, at: r.decidedAt, label: 'Protection extended' }); }
     if (r.status === 'rejected' && r.decidedAt) items.push({ key: 'r' + r.id, at: r.decidedAt, label: 'Report rejected' });
   }
+  for (const r of client.revisionRequests) { items.push({ key: 'q' + r.id, at: r.at, label: 'Revision requested' }); if (r.status === 'done' && r.doneAt) items.push({ key: 'd' + r.id, at: r.doneAt, label: 'Revised proposal released' }); }
   return items.sort((a, b) => b.at.localeCompare(a.at) || a.key.localeCompare(b.key));
 }
 
@@ -135,11 +136,11 @@ export default function ClientPage({ id, initial, onBack, onChanged, now }: { id
         </section>
         <section className="ops-card ops-oc-proposal" aria-label="Proposal"><div className="ops-card-head"><h2>Proposal</h2></div><div className="ops-pad">
           {client.hasSentProposal ? <><p>Sent {manilaDate(client.sentAt!)}</p><a className="ops-btn primary" href={proposalHref} target="_blank" rel="noopener noreferrer">Open sent proposal<ArrowUpRight size={15} aria-hidden="true" /></a><small className="ops-oc-muted">Opens in a new tab</small>{client.canRequestRevision && <button ref={revisionOpener} className="ops-btn" onClick={() => setRevisionOpen(true)}>Request a revision</button>}
-          {openRevision && <p className="ops-oc-note amber" role="status">Revision requested {manilaDate(openRevision.at)}. You keep this proposal until the new one is released.</p>}</>
+          {openRevision && client.status === 'Revision requested' && <p className="ops-oc-note amber" role="status">Revision requested {manilaDate(openRevision.at)}. You keep this proposal until the new one is released.</p>}</>
             : <p>Your proposal isn’t ready yet. You’ll get a notification when it is sent.</p>}</div></section>
         {client.revisionRequests.length > 0 && <section className="ops-card ops-oc-revisions" aria-label="Revision requests"><div className="ops-card-head"><h2>Revision requests <span className="ops-count">{client.revisionRequests.length}</span></h2></div><div className="ops-pad">
           <ul className="ops-revision-history">{client.revisionRequests.map(r => <li key={r.id}><b>{r.items.map(i => i.label).join(', ')}</b><span>{r.note}</span>
-            <small>{r.status === 'open' ? 'Open since ' + manilaDate(r.at) + ' · waiting for the new version' : 'Asked ' + manilaDate(r.at) + ' · done ' + manilaDate(r.doneAt || r.at)}</small></li>)}</ul></div></section>}
+            <small>{r.status === 'lapsed' ? 'Asked ' + manilaDate(r.at) + ' · not carried out, the client is no longer protected' : r.status === 'open' ? 'Open since ' + manilaDate(r.at) + ' · waiting for the new version' : 'Asked ' + manilaDate(r.at) + ' · done ' + manilaDate(r.doneAt || r.at)}</small></li>)}</ul></div></section>}
         <section className="ops-card ops-oc-reports" aria-label="Progress reports"><div className="ops-card-head"><h2>Progress reports <span className="ops-count">{client.progressReports.length}</span></h2>{view.tone !== 'urgent' && fileButton}</div><div className="ops-pad">
           {reason && <p id={reasonId} className="ops-oc-note">{reason}</p>}
           {client.progressReports.length ? <ul className="ops-oc-report-list">{client.progressReports.map(r => <ReportItem key={r.id} clientId={client.id} report={r} focusId={focusId} now={now} />)}</ul> : <p>No progress reports yet.</p>}</div></section>

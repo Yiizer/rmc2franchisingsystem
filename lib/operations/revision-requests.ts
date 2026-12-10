@@ -36,7 +36,7 @@ export async function requestRevision(id: string, user: Staff, input: unknown): 
     if (!record.ownerId || !(await visibleOwnerIds(user)).has(record.ownerId)) throw notFound();
     const blocked = revisionBlocked(record);
     if (blocked) throw new AppError(blocked, 409);
-    await assertClientReady(record, false, false, true);
+    await assertClientReady(record, false, false, 'a revision can be requested');
     const latest = deliveredSubmission(record)!, at = new Date().toISOString(), revision = record.revision, handled = [...record.handledBy];
     const request: RevisionRequest = { id: randomUUID(), at, by: user.id, items: body.items, note: body.note, fromVersion: latest.version, status: 'open' };
     record.revisionRequests = [...(record.revisionRequests || []), request];
@@ -48,7 +48,7 @@ export async function requestRevision(id: string, user: Staff, input: unknown): 
     await persist(record, revision);
     const staff = new Set((await allUsers()).filter(person => person.active && canPrepareProposal(person)).map(person => person.id));
     const recipients = [...new Set([latest.submittedBy, ...record.handledBy.filter(person => staff.has(person))])];
-    await notify(record, 'Revision requested', `${record.fields.company || record.id} · the agent asked to change: ${labels}. Note: ${body.note}`, recipients);
+    await notify(record, 'Revision requested', `${record.fields.company || record.id} · ${onBehalf ? user.name + ' asked' + onBehalf : 'the agent asked'} to change: ${labels}. Note: ${body.note}`, recipients);
     return record;
   });
   return ownerClient(user, saved.id);

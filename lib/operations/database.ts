@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID, randomBytes, scrypt, scryptSync, createHash, timingSafeEqual } from 'node:crypto';
 import type { CatalogTemplate, InquiryRecord, Notice, Staff } from './types';
-import { defaultEmail } from './types';
+import { cancelStaleRevisionRequest, defaultEmail } from './types';
 import { cancelStaleDetailsRequest } from './detail-items';
 import { isOwnerScoped } from './permissions';
 import { installWorkspaceIndexes } from './workspace-schema';
@@ -147,6 +147,7 @@ export async function allUsers():Promise<Staff[]> { return (await db.all<{data:s
 export async function inquiries():Promise<InquiryRecord[]> { return (await db.all<{data:string}>('SELECT data FROM inquiries')).map(r=>JSON.parse(r.data) as InquiryRecord).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)); }
 export async function inquiry(id:string):Promise<InquiryRecord> { const row=await db.get<{data:string}>('SELECT data FROM inquiries WHERE id=?',id);if(!row)throw new AppError('Inquiry not found',404);return JSON.parse(row.data); }
 export async function persist(record:InquiryRecord, expected?:number) {
+  cancelStaleRevisionRequest(record);
   cancelStaleDetailsRequest(record); // an open in-app details request never outlives the stages it can be answered in
   if(expected===undefined)await db.run('INSERT INTO inquiries (id,revision,data) VALUES (?,?,?)',record.id,record.revision,jsonParam(record));
   else { const result=await db.run('UPDATE inquiries SET revision=?,data=? WHERE id=? AND revision=?',record.revision,jsonParam(record),record.id,expected);if(!result.changes)throw new AppError('Another colleague updated this inquiry. Reload to review their changes before saving.',409); }

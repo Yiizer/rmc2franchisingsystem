@@ -72,9 +72,10 @@ ok('The refused request changed nothing',row(rec.id).revisionRequests.length===1
 
 // 4. The preparer handles it and re-submits; the owner keeps the old PDF the whole time.
 await call('cryssa','inquiries/'+rec.id+'/activity',{tab:tabs.cryssa,action:'start'});
-let work=row(rec.id); // the registered agent is the owner account, so the form's agent email must be the owner's (an existing rule of save)
-work=(await call('cryssa','inquiries/'+rec.id+'/save',{revision:work.revision,fields:{...work.fields,agentEmail:'soa@rmc2.local',addressee:'[TEST] Revised Addressee',employeeAges:'25–58',dependents:'0',payment:'Annual'},templateId:'d024',notes:'',email:work.email,emailOverrides:[]})).inquiry;
-ok('The preparer can start handling and edit a Revision requested inquiry',work.status==='Revision requested'&&work.fields.addressee==='[TEST] Revised Addressee');
+let work=row(rec.id);
+ok('Fixture: a staff-imported record linked to an owner, form agentEmail differs from the registered owner email',work.fields.agentEmail!==work.protection.agentEmail&&work.protection.agentEmail==='soa@rmc2.local');
+work=(await call('cryssa','inquiries/'+rec.id+'/save',{revision:work.revision,fields:{...work.fields,addressee:'[TEST] Revised Addressee',employeeAges:'25–58',dependents:'0',payment:'Annual'},templateId:'d024',notes:'',email:work.email,emailOverrides:[]})).inquiry;
+ok('A revision on a staff-linked record saves (the owner account is the registered agent) and re-releases below; the preparer can start handling and edit it',work.status==='Revision requested'&&work.fields.addressee==='[TEST] Revised Addressee');
 const details=await call('cryssa','inquiries/'+rec.id+'/request-details',{revision:work.revision,items:['contactEmail'],note:''},200);
 ok('The staff details request still works on it, and stays open for the owner',!!details.inquiry&&(await call('soa','my-clients/'+rec.id)).client.detailsRequest!==null);
 work=details.inquiry;
@@ -92,6 +93,7 @@ work=await act('emerson',work,'decision',{version:2,action:'approve',note:'',fla
 after=row(rec.id);
 ok('Re-release closes the request: done, doneVersion 2',work.status==='Sent'&&after.revisionRequests[0].status==='done'&&after.revisionRequests[0].doneVersion===2&&!!after.revisionRequests[0].doneAt);
 ok('Re-release keeps protection.expiresAt',after.protection.expiresAt===expiresBefore);
+ok('The re-release notice says Revised proposal',(await call('soa','bootstrap')).notifications.some(n=>n.inquiryId===rec.id&&n.title==='Proposal released'&&/^Revised proposal v2/.test(n.message)));
 ok('The audit trail says the request was closed',after.history.some(h=>/Released proposal v2 in the owner portal — revision request closed/.test(h.action)));
 ok('Back in Archives › Released after re-release',(await archivesIds('Released')).includes(rec.id)&&!(await listIds('To prepare')).includes(rec.id));
 const pdf2=await pdfOf('soa',rec.id);
@@ -113,6 +115,25 @@ ok('A new request can follow a closed one',row(rec.id).revisionRequests.length==
   ok('A proposal that is not released cannot be revised → 409',/Only a released proposal/.test(JSON.stringify(notReleased)));
 }
 
+// 6b. A request open when protection lapses reads as lapsed to the owner.
+{
+  const lapsing=await released('lapsing');
+  await ask('soa',lapsing.id,{items:['company'],note:NOTE});
+  ok('Fixture: open request, owner status Revision requested',(await call('soa','my-clients/'+lapsing.id)).client.status==='Revision requested');
+  edit(lapsing.id,r=>{const day=86400000;r.protection={...r.protection,expiresAt:new Date(Date.now()-day).toISOString()};});
+  const lapsedView=(await call('soa','my-clients/'+lapsing.id)).client;
+  ok('A request open when protection lapses shows as lapsed; status is Protection expired; no new request',lapsedView.revisionRequests[0].status==='lapsed'&&lapsedView.status==='Protection expired'&&lapsedView.canRequestRevision===false);
+  const staffView=await call('emerson','workspace?view=Inquiry%20Workspace&selected='+lapsing.id);
+  ok('Staff see the inquiry as archived (the banner is gated on that)',staffView.clientStates[lapsing.id].state==='archived');
+}
+// 6c. Two simultaneous requests: exactly one wins.
+{
+  const race=await released('race');
+  const send=()=>fetch(base+'/api/operations/my-clients/'+race.id+'/revision-request',{method:'POST',headers:{Cookie:sessions.soa,'Content-Type':'application/json'},body:JSON.stringify({items:['address'],note:NOTE})}).then(r=>r.status);
+  const codes=(await Promise.all([send(),send()])).sort();
+  ok('Two simultaneous revision requests give exactly one 201 and one 409',codes.join()==='201,409'&&row(race.id).revisionRequests.length===1);
+}
+
 // 7. Ownership: another division's SOA → 404, staff → 403, Division Head of the SOA's division may act.
 {
   const other=await released('foreign');
@@ -126,6 +147,7 @@ ok('A new request can follow a closed one',row(rec.id).revisionRequests.length==
   const dhClient=await released('division-head');
   const byHead=await ask('division-head',dhClient.id,{items:['agentName'],note:'The agent name is spelled wrong.'});
   const dhRow=row(dhClient.id);
+  ok('The notice says the Division Head asked on behalf of the SOA',(await call('cryssa','bootstrap')).notifications.some(n=>n.inquiryId===dhClient.id&&n.title==='Revision requested'&&/on behalf of SOA/.test(n.message)));
   ok("The Division Head of the SOA's division may request, on behalf of the SOA",dhRow.status==='Revision requested'&&dhRow.revisionRequests[0].by==='division-head'&&dhRow.history.some(h=>/Revision requested on behalf of SOA on v1: Agent name/.test(h.action))&&byHead.client.status==='Revision requested');
   ok('The owner SOA sees it too',(await call('soa','my-clients/'+dhClient.id)).client.revisionRequests.length===1);
 }

@@ -16,13 +16,13 @@ import { canApproveProposal, canDecideProgressReport, canFileProgressReport } fr
 /** `allowIdentify` lifts only the "client details needed" state. `allowUnit` lifts the "unit not specified" block: only the paths that edit the
  *  details or ask the agent for them (save, start handling, request details; returning a proposal; opening a supervisor edit) pass it; preparing, submitting,
  *  approving and sending never do. `ownerWording` words the unit block for the Division Head / SOA, who is not asked to correct anything. */
-export async function assertClientReady(record:InquiryRecord,allowIdentify=false,allowUnit=false,ownerWording=false){
+export async function assertClientReady(record:InquiryRecord,allowIdentify=false,allowUnit=false,ownerWording:boolean|string=false){
   if(await historicalAgentChangeBlocked(record))throw new AppError('A supervisor must resolve the historical agent-change request before processing.',409);
   const state=await stateFor(record);
   if(state.state==='archived')throw new AppError('This inquiry is archived and cannot be processed. Review its closure or expired registration in Archives.',409);
   if(state.state==='duplicate')throw new AppError('Duplicate client — processing is on hold. Open '+(state.matches[0]?.inquiryId||'the existing inquiry')+' or request a supervisor review.',409);
   if(state.state==='identify'&&!allowIdentify)throw new AppError('Enter the account/company or client name and save the details so duplicate checking can finish first.',409);
-  if(state.unit&&!allowUnit)throw new AppError(ownerWording?'Franchising needs the unit or office for this client before a report can be added.':`Which unit or office of ${state.unit.organization}? Correct the account name or request it from the agent.`,409);
+  if(state.unit&&!allowUnit)throw new AppError(ownerWording?`Franchising needs the unit or office for this client before ${typeof ownerWording==='string'?ownerWording:'a report can be added'}.`:`Which unit or office of ${state.unit.organization}? Correct the account name or request it from the agent.`,409);
 }
 export async function updateClientReview(record:InquiryRecord,user?:Staff){
   const previous=record.clientReview?.state;

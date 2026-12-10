@@ -38,9 +38,14 @@ export const REVISION_ITEMS: { key: RevisionItem; label: string }[] = [
   { key: 'content', label: 'Proposal content' }, { key: 'template', label: 'Different template / plan' },
 ];
 export const REVISION_NOTE_MIN = 10, REVISION_NOTE_MAX = 2000;
-export type RevisionRequest = { id: string; at: string; by: string; items: RevisionItem[]; note: string; fromVersion: number; status: 'open'|'done'; doneAt?: string; doneVersion?: number };
+export type RevisionRequest = { id: string; at: string; by: string; items: RevisionItem[]; note: string; fromVersion: number; status: 'open'|'done'|'cancelled'; doneAt?: string; doneVersion?: number; cancelledAt?: string; cancelledReason?: string };
 /** The revision request still waiting for a new released version, if any. */
 export const openRevisionRequest = (record: Pick<InquiryRecord, 'revisionRequests'>): RevisionRequest | undefined => record.revisionRequests?.find(item => item.status === 'open');
+/** A closed client can no longer be revised: withdraws the open request (persist() calls it on every save, like cancelStaleDetailsRequest). Idempotent. */
+export function cancelStaleRevisionRequest(record: Pick<InquiryRecord, 'revisionRequests' | 'closure'>, at = new Date().toISOString()) {
+  const asked = openRevisionRequest(record);
+  if (asked && record.closure) Object.assign(asked, { status: 'cancelled' as const, cancelledAt: at, cancelledReason: 'The request was closed.' });
+}
 /** A new version was released (or delivered): the open request, if any, is done. Returns it so the caller can say so in the audit line. */
 export function closeRevisionRequest(record: Pick<InquiryRecord, 'revisionRequests'>, at: string, version: number): RevisionRequest | undefined {
   const asked = openRevisionRequest(record);

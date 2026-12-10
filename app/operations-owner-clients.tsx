@@ -16,7 +16,7 @@ const statusIn = (c: OwnerClient, names: string[]) => names.includes(c.status);
 const MATCH: Record<Filter, (c: OwnerClient, now: number) => boolean> = {
   all: () => true,
   received: c => statusIn(c, ['Received']),
-  preparing: c => statusIn(c, ['Preparing proposal', 'Waiting for your details']),
+  preparing: c => statusIn(c, ['Preparing proposal', 'Waiting for your details', 'Revision requested']),
   review: c => statusIn(c, ['Proposal under review', 'Proposal approved']),
   released: c => statusIn(c, ['Released']),
   ending: (c, now) => ending(c, now),

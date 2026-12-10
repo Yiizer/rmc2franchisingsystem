@@ -103,7 +103,7 @@ export function ColorLegend(){
  return <details className="ops-legend"><summary aria-label="What the colors mean"><Info size={15}/>Colors</summary><div>
   <section><h3>Buttons</h3><ul><li className="lg-action">Orange · your next step</li><li className="lg-avail">Blue · available to pick up</li></ul></section>
   <section><h3>Who is handling</h3><ul><li className="lg-avail"><Users size={13}/>Available</li><li className="lg-mine"><CheckCircle2 size={13}/>You</li><li className="lg-other"><LockKeyhole size={13}/>A colleague · view only</li></ul></section>
-  <section><h3>Status</h3><ul><li className="ops-badge blue">New inquiry</li><li className="ops-badge amber">Preparing</li><li className="ops-badge purple">Awaiting approval</li><li className="ops-badge red">Needs correction</li><li className="ops-badge green">Released</li><li className="ops-badge slate">Closed</li></ul></section>
+  <section><h3>Status</h3><ul><li className="ops-badge blue">New inquiry</li><li className="ops-badge amber">Preparing</li><li className="ops-badge purple">Awaiting approval</li><li className="ops-badge red">Needs correction</li><li className="ops-badge amber">Revision requested</li><li className="ops-badge green">Released</li><li className="ops-badge slate">Closed</li></ul></section>
   <section><h3>Protection countdown</h3><ul><li className="ops-client-pill protected">More than 7 days</li><li className="ops-client-pill warning">7 days or less</li><li className="ops-client-pill duplicate">Expired or on hold</li><li className="ops-client-pill neutral">Not started</li></ul></section>
  </div></details>;
 }

@@ -87,7 +87,7 @@ export async function saveDraft(id:string,user:Staff,input:unknown) {
   }
   return await transaction(async()=>{
     const record=await lockedInquiry(id,current=>{try{return {source:current.source,fields:proposalFields(body.fields,current.source.fields)};}catch{return undefined;}});checkRevision(record,body.revision);await assertClientReady(record,true,true);
-    const registered=protectionFor(record);if(registered&&body.fields.agentEmail?.trim().toLowerCase()!==registered.agentEmail.trim().toLowerCase())throw new AppError('The registered agent cannot be changed during the client protection period.',409);
+    const registered=protectionFor(record);if(registered&&!record.ownerId&&body.fields.agentEmail?.trim().toLowerCase()!==registered.agentEmail.trim().toLowerCase())throw new AppError('The registered agent cannot be changed during the client protection period.',409);
     if(!canEditInquiry(user,record))throw new AppError('This version is locked for review or has already been approved.',409);await requireInquiryHandler(id,user);
     for(const [label,next,current] of [['agent reply email',body.fields.agentEmail,record.fields.agentEmail],...(toOverride?[['reply recipient',body.email.to,record.email.to] as const]:[])] as const)if(next&&next!==current&&!isSafeEmail(next))throw new AppError('Enter one valid '+label+' (no commas, semicolons, spaces or brackets).',400);
     const unknown=Object.keys(body.fields).filter(key=>!(key in LABELS));if(unknown.length)throw new AppError('Unknown form fields: '+unknown.join(', '));
@@ -160,7 +160,7 @@ export async function releaseInApp(record:InquiryRecord,latest:Submission,user:S
   record.status='Sent';delete record.mailFailure;delete record.mailUncertain;delete record.mailDryRun;
   const asked=closeRevisionRequest(record,at,latest.version);
   audit(record,user,'Released proposal v'+latest.version+' in the owner portal'+(asked?' — revision request closed':''));
-  await notify(record,'Proposal released',`Proposal v${latest.version} for ${record.fields.company||'this client'} is ready in the portal.`,[latest.submittedBy,...(record.ownerId?[record.ownerId]:[])],true);
+  await notify(record,'Proposal released',`${asked?'Revised proposal':'Proposal'} v${latest.version} for ${record.fields.company||'this client'} is ready in the portal.`,[latest.submittedBy,...(record.ownerId?[record.ownerId]:[])],true);
 }
 // ---- Outbound mail (outbox states: ready -> sending -> sent | failed | uncertain) ----
 const STALE_SENDING_MS=120000;
