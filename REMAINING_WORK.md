@@ -78,6 +78,15 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## Portal round, group 2: Released, one Archives tab, revision requests (2026-12-11; commits `73c9a00`..`4a8c272` on branch `portal-round`, live on deployment `rmc2-preview-esnpu3rkf`, aliased to rmc2-test)
+
+- Tasks 3–4 of `docs/superpowers/plans/2026-12-10-portal-round-no-email-revisions.md`, each reviewed and fixed before deploy. No migration needed.
+- Inquiry lists and My Clients say "Released" (the stored status is still `Sent`). The Client Directory still says "Enrolled". One Archives tab with the filters Released / Declined / Expired / Transferred. A released client whose protection has ended shows under Expired. Old `History` links open Archives › Released.
+- Division Heads and SOAs can request a revision of a released proposal: 10 checkboxes plus a required note. The request goes to the preparer, then through approval, and is re-released as "Revised proposal vN". The owner keeps the old PDF until then. One open request per client, only while protection is active, and protection is unchanged.
+- Smoke (read-only): home 200, workspace and bootstrap 401 without a session.
+- Still to check by hand on TEST: an SOA requests a revision on a released [TEST] client, staff revise it and approve it, and the owner sees the new PDF.
+- Open PO question: should a supervisor be able to close a revision request without changes? Today only a re-release closes it.
+
 ## Portal round, group 1: release in the portal, forgot password (2026-12-11; commits `f9e9646`..`2c6b567` on branch `portal-round`, live on deployment `rmc2-preview-mjddep5zq`, aliased to rmc2-test)
 
 - Plan: `docs/superpowers/plans/2026-12-10-portal-round-no-email-revisions.md`, Tasks 1–2. Each was reviewed and fixed before deploy.
