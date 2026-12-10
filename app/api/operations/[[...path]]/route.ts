@@ -1,6 +1,7 @@
 import {clientDirectory,directoryClient,directoryRecord,editDirectoryRecord} from '@/lib/operations/directory-clients';
 import { directory, historicalDetail, historicalMatches, reviewHistorical, withHistoricalHold } from '@/lib/operations/historical';
 import { authenticate, createAccount, resetPassword, unlockAccount, updateAccount, updateOwnAccount } from '@/lib/operations/accounts';
+import { completePasswordReset, requestPasswordReset } from '@/lib/operations/password-reset';
 import { assertItAdminRoute, assertOwnerScopedRoute } from '@/lib/operations/scope-guard';
 import { canManageTemplates, canSeeItConsole, isOwnerScoped } from '@/lib/operations/permissions';
 import { claimReminderSlot, runClaimedReminders, staffProtectionReminders, listOwnerClients, ownerBootstrap, ownerClient, ownerIntakeResult, ownerProposalFile, ownerReportFile } from '@/lib/operations/owner-view';
@@ -164,6 +165,12 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
   const origin=request.headers.get('origin');
   if(origin){let from:URL;try{from=new URL(origin);}catch{throw new AppError('The request could not be read.',400);}const host=new URL(request.nextUrl.protocol+'//'+(request.headers.get('host')||request.nextUrl.host));const loopback=['localhost','127.0.0.1','[::1]'];const sameHost=from.host===host.host||(loopback.includes(from.hostname)&&loopback.includes(host.hostname)&&from.port===host.port);if(!sameHost||from.protocol!==host.protocol)throw new AppError('Use the application on the same origin.',403);}
   const route=(await context.params).path||[];ctx.route=route;
+  // Forgot password by email: no session needed. The answer to a request is the same for every address (see lib/operations/password-reset.ts).
+  if(route[0]==='password-reset'&&route.length===2&&['request','complete'].includes(route[1])){
+    const ip=(request.headers.get('x-forwarded-for')||'').split(',')[0].trim();
+    if(route[1]==='request')return response(await requestPasswordReset(await json(request),ip,run=>{try{after(run);}catch{void run();}}));
+    return response(await completePasswordReset(await json(request),ip));
+  }
   if(route[0]==='login'&&route.length===1){const user=await authenticate(await json(request),(request.headers.get('x-forwarded-for')||'').split(',')[0].trim()),token=randomBytes(32).toString('hex');await db.run('INSERT INTO sessions (token,user_id,expires) VALUES (?,?,?)',tokenHash(token),user.id,new Date(Date.now()+12*3600000).toISOString());const result=response({user});result.cookies.set('rmc2_session',token,{httpOnly:true,sameSite:'strict',secure:request.nextUrl.protocol==='https:',path:'/',maxAge:12*3600});return result;}
   const user=await staff(request);ctx.user=user;
   assertItAdminRoute(user,'POST',route);

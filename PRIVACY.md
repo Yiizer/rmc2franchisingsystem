@@ -13,6 +13,14 @@
 - AI assistance and email delivery are still simulated/local test features. No live AI provider receives these files through the current app.
 - All data files go through one storage layer. By default (`RMC2_STORAGE=local`) they stay under `RMC2_DATA_DIR` as described above. With `RMC2_STORAGE=supabase` they live in a private Supabase Storage bucket instead: the bucket must not be public (the admin health check reports a public bucket as unhealthy), the Supabase secret key is used by the server only and is never sent to the browser, and Supabase encrypts stored data at rest. Staff still reach files only through the authenticated, access-logged routes above.
 
+## Password reset by email
+
+- Anyone can ask for a reset link at sign-in; the answer is the same for every address, so it does not reveal who has an account. At most 3 links per account and 10 per IP address per hour; only active accounts get one.
+- The link carries 32 random bytes, works once and expires after 30 minutes. Only its SHA-256 hash is stored (`password_resets`), with the account, a hash of the requesting IP address, and the times. Rows are deleted after a day. The token is never written to logs, health events or the audit trail.
+- Using a link changes the password, signs the account out everywhere, retires its other open links and writes "Reset own password by email link" to the audit trail. It does not sign anyone in.
+- Links are built from `RMC2_APP_URL`, never from the request. In local mode the message is written to `local-mailbox/` inside the data directory and goes nowhere else.
+- Resetting by hand (Head, IT Admin) is unchanged.
+
 ## Before using confidential production data online
 
 1. Replace the local demonstration accounts and shared published test password with individual production identities. Admin account creation, credential changes, session revocation and login throttling now exist. Add MFA, recovery and production enrollment policies; the public account selector has been removed.

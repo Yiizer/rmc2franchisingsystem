@@ -65,6 +65,7 @@ Vercel and Supabase dashboards and in git-ignored env files. Decisions behind th
    `RMC2_CONVERTER_SECRET`.
 4. Add the **Vercel Firewall rate-limit rule** in front of `POST /api/operations/login` (PO decision 2026-11-11).
    The app's own limits stay in place behind it.
+5. Before deploying forgot-password: apply `supabase/migrations/20261210000000_password_resets.sql` (the code expects the table; its rollback note is in the file) and set `RMC2_APP_URL`. The reset email is the one email the system still sends, whatever `RMC2_PROPOSAL_EMAIL` says, so every account needs a real mailbox: **[PO]** checks the account list before go-live.
 5. Before deploying the IT console: apply `supabase/migrations/20261129000000_health_events.sql` (the code expects the table). With Pro, a 5-minute schedule for the health sample can be added (PO approval).
 5. Pro runs the daily cron in `vercel.json`. For every-minute inbox checks, change the schedule to `* * * * *`
    (Pro only).
@@ -81,6 +82,7 @@ Vercel and Supabase dashboards and in git-ignored env files. Decisions behind th
 | `RMC2_SUPABASE_URL`, `RMC2_SUPABASE_SECRET_KEY` | production project. The key is secret and server-only |
 | `RMC2_STORAGE_BUCKET`, `RMC2_STORAGE_PREFIX` | the private bucket; empty or `production` |
 | `RMC2_CONVERTER_URL`, `RMC2_CONVERTER_SECRET`, `RMC2_CONVERTER_STORAGE_HOST` | the production converter |
+| `RMC2_APP_URL` | the public address of this deployment, for example `https://rmc2-franchising.example.com` (https only; no path). **Required for forgot-password**: reset links are built only from this value, never from the request, and no reset mail is sent while it is unset |
 | `RMC2_MAIL_MODE` | `smtp` |
 | `RMC2_MAIL_ENV` | `production`, **only at go-live** (see 5). Until then `staging`, with `RMC2_MAIL_REDIRECT_TO` set |
 | `RMC2_MAIL_LIVE_CONFIRM` | set only at go-live **[PO]** |

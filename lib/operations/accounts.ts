@@ -8,7 +8,7 @@ import { logHealth } from './health-log';
 
 export async function securityEvent(user:Staff,action:string){await db.run('INSERT INTO security_events (id,at,actor_id,action) VALUES (?,?,?,?)',randomUUID(),new Date().toISOString(),user.id,action);}
 export const username=z.string().trim().min(3).max(50).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/,'Use letters, numbers, dots, dashes or underscores.').transform(value=>value.toLowerCase());
-const newPassword=z.string().min(14,'Use at least 14 characters.').max(200).refine(value=>!['Rmc2Local!2026','passwordpassword','12345678901234'].includes(value),'Choose a unique password.');
+export const newPassword=z.string().min(14,'Use at least 14 characters.').max(200).refine(value=>!['Rmc2Local!2026','passwordpassword','12345678901234'].includes(value),'Choose a unique password.');
 export async function unique(login:string,except?:string){if((await allUsers()).some(user=>user.id!==except&&[user.username||user.id,user.email].some(value=>value.toLowerCase()===login.toLowerCase())))throw new AppError('That username or email is already in use.',409);}
 // Sign-in limits per 15 minutes (REMAINING_WORK §2 security):
 //  * per account: 8 attempts, counted on the account itself, so "emerson" and "emerson@rmc2.local" share one count;
@@ -43,7 +43,9 @@ async function refuseIfBlocked(key:string){
 /** Rows whose window and block are both over carry no information; drop them so the table stays small. */
 export async function pruneAttempts(){const old=Date.now()-RATE_WINDOW_MS;await db.run('DELETE FROM auth_attempts WHERE blocked_until<CAST(? AS BIGINT) AND window_start<CAST(? AS BIGINT)',Date.now(),old);
   // Expired sessions were never removed (security review 2026-11-13). `expires` is ISO text, so a text comparison works on both databases.
-  await db.run('DELETE FROM sessions WHERE expires<?',new Date().toISOString());}
+  await db.run('DELETE FROM sessions WHERE expires<?',new Date().toISOString());
+  // Reset links are dead 30 minutes after they are made and only counted for an hour; keep a day.
+  await db.run('DELETE FROM password_resets WHERE created<?',new Date(Date.now()-86400000).toISOString());}
 const loginKey=(id:string)=>'login-user:'+id;
 /** `ip` is the caller's address when known (Vercel's x-forwarded-for); locally it is usually absent. */
 /** One IT-console `signin` row per checked attempt, and one `locked` row when a block starts (not one per refused request).
