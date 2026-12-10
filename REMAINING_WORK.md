@@ -78,6 +78,20 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## Company groups, unit block, in-app details requests (2026-12-11; commit `496d0a5` on branch `ai-checker-groups`, live on deployment `rmc2-preview-4i9c3fbnn`, aliased to rmc2-test)
+
+- **Built (Phase A + D1 of `docs/superpowers/specs/2026-12-06-ai-checker-company-groups.md`):**
+  - Organizations page (Head and approving supervisors), with other names and "Not part of" exclusions.
+  - Related units held for a supervisor decision: keep with the existing agent, give to the new agent, or keep both separate.
+  - An account name with no unit blocks the proposal.
+  - Missing details are requested in the app from the owning Division Head or SOA.
+  - Reading new inquiries from the inbox is off unless `RMC2_INBOX_IMPORT=on`.
+- **Database:** no migration. `PROJECTION_VERSION` 3 rebuilds the client index (group keys) on the TEST database the first time the inquiry list is loaded.
+- **Checked locally:** tsc, theme check and `next build` pass. About 50 offline suites pass. Live local server: protection 48, workflow 53, upgrade 18, templates 6, related-permissions API 107. Browser (Brave): related decisions 13 and Organizations 12. Local Postgres 17: http 21, concurrency 16, alerts 5, organizations 3. Code, security and QA reviews were done and their findings fixed.
+- **Online read-only smoke check (signed out):** home 200, manifest 200 (environment `test`); bootstrap, workspace, organizations, organization-suggestions and my-clients return 401. There are no TEST credentials on this Mac, so no sign-ins were run online.
+- [ ] Not run: signed-in checks online, `test-pg-security` (online TEST database), and the old Edge-only browser suites.
+- [ ] Next: Phase B/C (AI checks) once the PO's Anthropic account and key exist.
+
 ## IT console for the IT Admin (2026-11-30; branch `it-console`, live on deployment `rmc2-preview-5umdtzz4i`, aliased to rmc2-test)
 - Redesign to mockup v5 (PO 2026-11-30): the franchising app's RMC2 navy frame and logo, a 6-item menu (System health,
   Problems, Email, People, Storage, Activity log), bigger type, every figure explained in plain words. Tests: 45/46 local
