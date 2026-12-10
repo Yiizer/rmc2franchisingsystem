@@ -43,9 +43,7 @@ async function refuseIfBlocked(key:string){
 /** Rows whose window and block are both over carry no information; drop them so the table stays small. */
 export async function pruneAttempts(){const old=Date.now()-RATE_WINDOW_MS;await db.run('DELETE FROM auth_attempts WHERE blocked_until<CAST(? AS BIGINT) AND window_start<CAST(? AS BIGINT)',Date.now(),old);
   // Expired sessions were never removed (security review 2026-11-13). `expires` is ISO text, so a text comparison works on both databases.
-  await db.run('DELETE FROM sessions WHERE expires<?',new Date().toISOString());
-  // Reset links are dead 30 minutes after they are made and only counted for an hour; keep a day.
-  await db.run('DELETE FROM password_resets WHERE created<?',new Date(Date.now()-86400000).toISOString());}
+  await db.run('DELETE FROM sessions WHERE expires<?',new Date().toISOString());}
 const loginKey=(id:string)=>'login-user:'+id;
 /** `ip` is the caller's address when known (Vercel's x-forwarded-for); locally it is usually absent. */
 /** One IT-console `signin` row per checked attempt, and one `locked` row when a block starts (not one per refused request).

@@ -65,9 +65,9 @@ Vercel and Supabase dashboards and in git-ignored env files. Decisions behind th
    `RMC2_CONVERTER_SECRET`.
 4. Add the **Vercel Firewall rate-limit rule** in front of `POST /api/operations/login` (PO decision 2026-11-11).
    The app's own limits stay in place behind it.
-5. Before deploying forgot-password: apply `supabase/migrations/20261210000000_password_resets.sql` (the code expects the table; its rollback note is in the file) and set `RMC2_APP_URL`. The reset email is the one email the system still sends, whatever `RMC2_PROPOSAL_EMAIL` says, so every account needs a real mailbox: **[PO]** checks the account list before go-live.
-5. Before deploying the IT console: apply `supabase/migrations/20261129000000_health_events.sql` (the code expects the table). With Pro, a 5-minute schedule for the health sample can be added (PO approval).
-5. Pro runs the daily cron in `vercel.json`. For every-minute inbox checks, change the schedule to `* * * * *`
+5. Before deploying forgot-password: apply `supabase/migrations/20261210000000_password_resets.sql` to the **TEST Supabase project before the TEST deploy**, and to production before the production deploy (the code expects the table; its rollback note is in the file). Set `RMC2_APP_URL`. The reset email is the one email the system still sends, whatever `RMC2_PROPOSAL_EMAIL` says, so every account needs a real mailbox: **[PO]** checks the account list before go-live. On the TEST version (`RMC2_MAIL_ENV=staging`) reset links go to the test redirect inbox, not to the account holder.
+6. Before deploying the IT console: apply `supabase/migrations/20261129000000_health_events.sql` (the code expects the table). With Pro, a 5-minute schedule for the health sample can be added (PO approval).
+7. Pro runs the daily cron in `vercel.json`. For every-minute inbox checks, change the schedule to `* * * * *`
    (Pro only).
 
 ### Environment variables (production)

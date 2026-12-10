@@ -2,7 +2,10 @@
 // Needs a server on an isolated QA data dir (never .data, never port 5173), started like this:
 //   RMC2_DATA_DIR=$PWD/test-results/password-reset/qa-data RMC2_APP_URL=http://127.0.0.1:5190 RMC2_SEED_DEMO=1 \
 //     node node_modules/next/dist/bin/next start -p 5190 -H 127.0.0.1
-//   RMC2_DATA_DIR=$PWD/test-results/password-reset/qa-data RMC2_TEST_URL=http://127.0.0.1:5190 node scripts/test-password-reset.mjs
+//   (RMC2_PROPOSAL_EMAIL must be unset: reset mail is not gated by it.)
+//   Optional second server on the SAME data dir with RMC2_APP_URL unset, for the "no app address" check (port 5191):
+//     RMC2_DATA_DIR=... RMC2_SEED_DEMO=1 node node_modules/next/dist/bin/next start -p 5191 -H 127.0.0.1
+//   RMC2_DATA_DIR=$PWD/test-results/password-reset/qa-data RMC2_TEST_URL=http://127.0.0.1:5190 RMC2_TEST_URL_NO_APP_URL=http://127.0.0.1:5191 node scripts/test-password-reset.mjs
 // Local mail mode: the server writes each message to <data dir>/local-mailbox/*.eml, which this test reads. All accounts are [TEST] fixtures.
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, scryptSync } from 'node:crypto';
@@ -29,8 +32,8 @@ const fixture = (name, active = true) => {
   db.prepare('INSERT INTO users(id,data,password) VALUES (?,?,?)').run(id, JSON.stringify({ id, name: '[TEST] Reset ' + name, email, username: id, role: 'Employee', position: '[TEST] fixture', active, canApprove: false }), hash(OLD));
   return { id, email };
 };
-const post = async (route, body, ip = nextIp(), cookie = '') => {
-  const response = await fetch(base + '/api/operations/' + route, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': ip, ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) });
+const post = async (route, body, ip = nextIp(), cookie = '', origin = base) => {
+  const response = await fetch(origin + '/api/operations/' + route, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': ip, ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) });
   const text = await response.text();
   let json; try { json = JSON.parse(text); } catch { json = text; }
   return { status: response.status, json, text, headers: response.headers };
@@ -155,9 +158,11 @@ await check('Fourth request in an hour is not sent', async () => {
 await check('Eleventh request from one address in an hour is not sent', async () => {
   const ip = '203.0.113.' + (Math.floor(Math.random() * 200) + 20), users = Array.from({ length: 11 }, (_, i) => fixture('ip' + i));
   for (const u of users) assert.equal((await requestReset(u.email, ip)).status, 200);
-  for (const u of users.slice(0, 10)) assert.equal((await waitForMails(u.email, 1)).length, 1);
-  assert.equal((await waitForMails(users[10].email, 0)).length, 0, 'the 11th gets nothing');
-  assert.equal(rowsFor(users[10].id).length, 0);
+  // The work runs after each answer, so which of the 11 is the one left out is not fixed; exactly one is.
+  await sleep(2500);
+  const counts = users.map(u => mailsFor(u.email).length);
+  assert.equal(counts.reduce((a, b) => a + b, 0), 10, 'ten mails, no more: ' + counts);
+  assert.equal(users.reduce((n, u) => n + rowsFor(u.id).length, 0), 10);
 });
 
 await check('Deactivated account gets no mail', async () => {
@@ -182,6 +187,44 @@ await check('Bad input is refused without echoing the address', async () => {
   assert.equal((await post('password-reset/request', {})).status, 400);
   assert.equal((await post('password-reset/complete', { token: 'abc' })).status, 400);
 });
+
+await check('Two simultaneous uses of one link: exactly one wins', async () => {
+  const user = fixture('race');
+  await requestReset(user.email);
+  const [mail] = await waitForMails(user.email, 1);
+  const results = await Promise.all([complete(mail.token, NEW), complete(mail.token, NEW + 'z')]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 400]);
+  assert.equal(results.find(r => r.status === 400).json.error, EXPIRED);
+});
+
+await check('A locked-out account can sign in right after a reset', async () => {
+  const user = fixture('locked');
+  for (let i = 0; i < 8; i++) assert.equal((await signIn(user.email, 'wrong-' + i)).status, 401);
+  assert.equal((await signIn(user.email, OLD)).status, 429, 'locked, even with the right password');
+  await requestReset(user.email);
+  const [mail] = await waitForMails(user.email, 1);
+  assert.equal((await complete(mail.token, NEW)).status, 200);
+  assert.equal((await signIn(user.email, NEW)).status, 200);
+});
+
+await check('Reset mail is sent while the proposal-email switch is off', async () => {
+  const user = fixture('switch');
+  const { cookie } = await signIn(user.email, OLD);
+  const view = await (await fetch(base + '/api/operations/workspace', { headers: { cookie } })).json();
+  assert.equal(view.mail?.proposalEmail, false, 'the QA server runs with RMC2_PROPOSAL_EMAIL unset');
+  await requestReset(user.email);
+  assert.equal((await waitForMails(user.email, 1)).length, 1);
+});
+
+const noApp = process.env.RMC2_TEST_URL_NO_APP_URL;
+if (noApp) await check('Without RMC2_APP_URL: same answer, no row, no mail, a health event', async () => {
+  const user = fixture('noapp'), before = new Date().toISOString();
+  const r = await post('password-reset/request', { email: user.email }, nextIp(), '', noApp), ghost = await post('password-reset/request', { email: 'ghost-' + run + '@example.test' }, nextIp(), '', noApp);
+  assert.equal(r.status, 200); assert.equal(r.text, ghost.text);
+  let event; for (let i = 0; i < 40 && !event; i++) { event = db.prepare("SELECT * FROM health_events WHERE code='reset-app-url-missing' AND ref=? AND at>=?").get(user.id, before); if (!event) await sleep(100); }
+  assert.ok(event, 'health event logged'); assert.equal(event.ok, 0);
+  assert.equal(rowsFor(user.id).length, 0); assert.equal((await waitForMails(user.email, 0)).length, 0);
+}); else console.log('SKIP no-app-url check (set RMC2_TEST_URL_NO_APP_URL to a second server without RMC2_APP_URL)');
 
 console.log(`\n${passed} password-reset checks passed`);
 db.close();

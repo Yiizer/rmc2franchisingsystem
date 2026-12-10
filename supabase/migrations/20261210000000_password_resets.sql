@@ -1,11 +1,11 @@
 -- Forgot password by email (PO 2026-12-10). One row per reset link that was mailed. Only the SHA-256 hash of the link's
 -- token is stored (same tokenHash() as sessions), so a database read cannot be turned into a working link. A link works
--- once (used_at) and for 30 minutes (expires). Rows older than a day are pruned by the app (pruneAttempts).
+-- once (used_at) and for 30 minutes (expires). Rows older than a day are pruned by the app when a link is issued (never on the sign-in path).
 -- The request limits (3 per account and 10 per IP address per hour) count these rows, hence the two indexes.
 -- Like health_events and problem_reports, this adds a table only; app_meta.schema_version stays at 1.
 --
--- ROLLBACK (the app then answers "Forgot password?" with an error, so switch that off first, or deploy the code before this
--- migration is dropped): drop table if exists rmc2.password_resets;   -- indexes go with the table
+-- ROLLBACK: drop table if exists rmc2.password_resets;   -- indexes go with the table. Sign-in does not touch this table, so it keeps
+-- working without it; only "Forgot password?" stops sending links (the request is still answered, a health event is logged).
 set local search_path = rmc2;
 
 create table if not exists rmc2.password_resets (

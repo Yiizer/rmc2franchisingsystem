@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AppError, allUsers, db, hashPassword, tokenHash, transaction } from './database';
-import { checkRate, dropPhones, newPassword, securityEvent } from './accounts';
+import { checkRate, clearAttempts, dropPhones, newPassword, securityEvent } from './accounts';
 import { logHealth } from './health-log';
 import { isSafeEmail, mailConfig } from './mail-config';
 import { mailTransport } from './mail-transport';
@@ -43,10 +43,13 @@ const mailText = (link: string) => [
 ].join('\n');
 
 async function sendResetMail(user: Staff, link: string) {
+  const config = mailConfig(), id = randomUUID();
+  // The local test mailbox is a folder on this computer: on a hosted deployment it would write live links to storage and mail nobody.
+  if (config.mode === 'local' && process.env.VERCEL) { await logHealth({ service: 'config', ok: false, code: 'reset-mail-local-on-hosted', ref: user.id }); return; }
   try {
-    const config = mailConfig(), id = randomUUID();
     await reserveSend(config, 'reset', id);
     const result = await mailTransport(config).send({ messageId: id, to: user.email, subject: 'Reset your RMC2 Franchising password', body: mailText(link), attachments: [], kind: 'reset' });
+    if (result.dryRun) await logHealth({ service: 'config', ok: false, code: 'reset-dry-run-not-delivered', ref: user.id });
     // The local test mailbox is a folder on this computer; the real transports keep nothing.
     if (result.mode === 'local-test') await files().put('local-mailbox/reset-' + id + '.eml', result.eml, { contentType: MIME.eml, mode: 'replace' });
   } catch (error) {
@@ -55,20 +58,31 @@ async function sendResetMail(user: Staff, link: string) {
   }
 }
 
-/** `defer` runs the mail after the answer is on its way (the route passes next's `after`); by default it runs inline. */
+/** The answer is `{ ok: true }` as soon as the input and the per-IP request limit are checked. Everything that depends on the address
+ * (account lookup, limits, the row, the mail) runs in `defer`, after the answer: the route passes next's `after`. By default it runs inline. */
 export async function requestPasswordReset(input: unknown, ip: string, defer: (run: () => Promise<void>) => void | Promise<void> = run => run()): Promise<{ ok: true }> {
   const body = z.object({ email: z.string().trim().email().max(254) }).strict().parse(input);
   const answer = { ok: true } as const;
   if (ip) { try { await checkRate('reset-request-ip:' + tokenHash(ip), 60); } catch (error) { if (error instanceof AppError && error.status === 429) return answer; throw error; } }
-  const typed = body.email.toLowerCase();
+  await defer(async () => {
+    try { await issueAndSend(body.email.toLowerCase(), ip); }
+    catch (error) { await logHealth({ service: 'error', ok: false, code: 'reset-request-failed', ref: String((error as { code?: string })?.code || '').slice(0, 40) || null }); }
+  });
+  return answer;
+}
+
+async function issueAndSend(typed: string, ip: string) {
   const user = (await allUsers()).find(person => person.active && typeof person.email === 'string' && person.email.toLowerCase() === typed);
-  if (!user) return answer;
+  if (!user) return;
   const base = appBase();
-  if (!base) { await logHealth({ service: 'config', ok: false, code: 'reset-app-url-missing', ref: user.id }); return answer; }
-  if (!isSafeEmail(user.email)) { await logHealth({ service: 'error', ok: false, code: 'reset-address-unusable', ref: user.id }); return answer; }
+  if (!base) { await logHealth({ service: 'config', ok: false, code: 'reset-app-url-missing', ref: user.id }); return; }
+  if (!isSafeEmail(user.email)) { await logHealth({ service: 'error', ok: false, code: 'reset-address-unusable', ref: user.id }); return; }
   const token = randomBytes(32).toString('base64url'), now = Date.now(), who = ip ? tokenHash(ip) : '';
   const issued = await transaction(async () => {
     await db.lock('password-reset'); // the counts and the insert are one step, across instances
+    // Links are dead 30 minutes after they are made and only counted for an hour; keep a day. Here, not on the sign-in path, so a
+    // missing table can never break signing in.
+    await db.run('DELETE FROM password_resets WHERE created<?', iso(now - 86400000));
     const since = iso(now - HOUR_MS);
     const mine = await db.get<{ n: number | string }>('SELECT COUNT(*) AS n FROM password_resets WHERE user_id=? AND created>=?', user.id, since);
     if (Number(mine?.n ?? 0) >= RESET_PER_ACCOUNT_PER_HOUR) return false;
@@ -76,8 +90,7 @@ export async function requestPasswordReset(input: unknown, ip: string, defer: (r
     await db.run('INSERT INTO password_resets (token_hash,user_id,ip,created,expires,used_at) VALUES (?,?,?,?,?,NULL)', tokenHash(token), user.id, who, iso(now), iso(now + RESET_MINUTES * 60000));
     return true;
   });
-  if (issued) await defer(() => sendResetMail(user, base + '/?reset=' + token));
-  return answer;
+  if (issued) await sendResetMail(user, base + '/?reset=' + token);
 }
 
 export async function completePasswordReset(input: unknown, ip = ''): Promise<{ ok: true }> {
@@ -100,6 +113,7 @@ export async function completePasswordReset(input: unknown, ip = ''): Promise<{ 
     await db.run('DELETE FROM sessions WHERE user_id=?', user.id);
     await db.run('DELETE FROM inquiry_activity WHERE user_id=?', user.id);
     await dropPhones(user.id);
+    await clearAttempts(user); // a locked-out person can sign in straight after choosing a new password
     await securityEvent(user, 'Reset own password by email link');
   });
   return { ok: true };
