@@ -59,6 +59,8 @@ let stuck=await submitted('stuck','soa');
  db.prepare('UPDATE inquiries SET revision=?,data=? WHERE id=?').run(rec.revision,JSON.stringify(rec),rec.id);
  db.prepare('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)').run(randomUUID(),rec.id,1,'proposal','failed',JSON.stringify({createdAt:new Date().toISOString(),error:'[TEST] fixture'}));}
 stuck=row(stuck.id);
+for(const [who,name] of [['cryssa','retry'],['emerson','retry'],['emerson','confirm-sent'],['emerson','confirm-not-sent']])await act(who,stuck,name,name==='retry'?{}:{reason:'[TEST] sent from the fixture'},409);
+ok('Retry, Confirm sent and Not received are refused while proposal email is off',row(stuck.id).status==='Approved — email failed'&&!row(stuck.id).submissions[0].delivery);
 await act('cryssa',stuck,'release',{},403);await act('zeo',stuck,'release',{},403);
 ok('Release is refused for staff who are not the Head',row(stuck.id).status==='Approved — email failed');
 const staleRelease=await call('emerson','inquiries/'+stuck.id+'/release',{revision:stuck.revision-1},409);ok('A stale revision cannot release',!!staleRelease.error);
@@ -69,6 +71,23 @@ ok('Owner is told about the released stuck proposal',(await call('soa','bootstra
 await act('emerson',stuck,'release',{},409);ok('A released proposal cannot be released twice');
 await act('emerson',await submitted('awaiting','soa'),'release',{},409);ok('Only approved records stuck on email can be released');
 
+// 4b. With email off the draft email is not checked: a stale, invalid reply draft (email.to, empty subject) still submits and approve.
+{
+  let r;
+  const book=new ExcelJS.Workbook();await book.xlsx.load(sample);const company='[TEST] Release stale '+randomUUID();for(const cell of ['B10','D14','B21'])book.worksheets[0].getCell(cell).value=company;
+  const form=new FormData();form.append('file',new File([await book.xlsx.writeBuffer()],'stale-form.xlsx'));form.append('sender','stale.agent@example.com');form.append('ownerId','soa');
+  r=(await call('cryssa','intake',form,201)).inquiry;
+  await call('cryssa','inquiries/'+r.id+'/activity',{tab:tabs.cryssa??=randomUUID(),action:'start'});
+  r=(await call('cryssa','inquiries/'+r.id+'/save',{revision:r.revision,fields:{...r.fields,employeeAges:'25–58',dependents:'0',payment:'Annual'},templateId:'d024',notes:'',email:r.email,emailOverrides:[]})).inquiry;
+  r=await act('cryssa',r,'generate');
+  const rec=row(r.id);rec.email={...rec.email,to:'not an address',subject:''}; // the draft email is stale and invalid; the form's agent email (a proposal field) is untouched
+  rec.revision++;
+  db.prepare('UPDATE inquiries SET revision=?,data=? WHERE id=?').run(rec.revision,JSON.stringify(rec),rec.id);
+  r=await act('cryssa',row(r.id),'submit');
+  ok('With email off an inquiry with a broken reply draft still submits',r.status==='Awaiting approval');
+  r=await act('emerson',r,'decision',{version:1,action:'approve',note:'',flags:[]});
+  ok('...and approves, because release does not depend on the email draft',r.status==='Sent'&&r.submissions[0].delivery.mode==='in-app');
+}
 // 5. The switch is exposed to the client for the UI.
 ok('The workspace learns whether proposal email is on',typeof (await call('emerson','bootstrap')).mail.proposalEmail==='boolean');
 process.stdout.write(`\n${checks.length} checks passed.\n`);
