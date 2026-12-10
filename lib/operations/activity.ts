@@ -89,7 +89,7 @@ export async function colleagueHolding(id:string,user:Pick<Staff,'id'>){
 }
 
 export async function requireInquiryHandler(id:string,user:Staff){
-  await assertClientReady(await inquiry(id),true);
+  await assertClientReady(await inquiry(id),true,true);
   if(db.inTransaction())await db.lock('lease:'+id); // a start for this inquiry must not slip in between this check and the caller's commit
   const owner=(await activeInquiryActivity(id)).find(row=>row.inquiryId===id);
   if(!owner)throw new AppError('Start handling this inquiry before making changes. Your previous handling session may have expired.',423);
@@ -125,12 +125,12 @@ export async function updateInquiryActivity(id:string,user:Staff,session:string,
     if(body.action==='leave')await db.run('DELETE FROM inquiry_activity WHERE session=? AND tab=? AND inquiry_id=? AND user_id=?',session,body.tab,id,user.id);
     if(body.action==='start'||body.action==='heartbeat'){
       if(!canPrepareProposal(user))throw new AppError('Employee or supervisor access is required.',403);
-      if(body.action==='start')await assertClientReady(record,true);
+      if(body.action==='start')await assertClientReady(record,true,true);
       if(!canEditInquiry(user,record)){
         if(body.action==='start')throw new AppError('This proposal is not available for editing by your account.',403);
         await db.run('DELETE FROM inquiry_activity WHERE session=? AND tab=? AND user_id=?',session,body.tab,user.id);
       }else if(body.action==='start'){
-        await assertClientReady(record,true);
+        await assertClientReady(record,true,true);
         const owner=(await activeInquiryActivity(id)).find(row=>row.inquiryId===id);
         if(owner&&owner.userId!==user.id)await requireInquiryHandler(id,user);
         // Starting converts a reservation made for this user into a real lease.
@@ -166,7 +166,7 @@ export async function updateInquiryActivity(id:string,user:Staff,session:string,
         if(!canTakeOver(user))throw new AppError('Only a supervisor can take over an inquiry.',403);
         const target=body.targetUserId&&body.targetUserId!==user.id?users.find(person=>person.id===body.targetUserId):user;
         if(!target||!target.active||!canPrepareProposal(target)||!canEditInquiry(target,record))throw new AppError('Choose an active employee or supervisor who can prepare this proposal.',422);
-        await assertClientReady(record,true);
+        await assertClientReady(record,true,true);
         if(!owner)throw new AppError('Nobody is handling this inquiry right now. Start handling it, or ask the employee to.',409);
         if(owner.userId===user.id)throw new AppError(owner.reserved?'This inquiry is already reserved for you. Choose Start handling.':'You already hold this inquiry.',409);
         if(owner.userId===target.id)throw new AppError(`${target.name} already holds this inquiry.`,409);

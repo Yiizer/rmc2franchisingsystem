@@ -17,7 +17,7 @@ await call('bad','login',{email:'cryssa@rmc2.local',password:'wrong'},401);ok('P
 await Promise.all(['cryssa','jefferson','judy','emerson','zeo','admin'].map(login));
 const expectedTemplates=JSON.parse(await readFile('resources/private/catalog.json','utf8')).filter(template=>template.active);
 const original=await state('cryssa');ok('All '+expectedTemplates.length+' source templates loaded, including retained retired versions',original.templates.length===expectedTemplates.length);ok('Both supervisors can approve',original.users.filter(u=>u.canApprove&&u.active).length===2);
-const sampleBytes=await call('cryssa','sample-form');const fixture=new ExcelJS.Workbook();await fixture.xlsx.load(sampleBytes);const identity='[TEST] Workflow '+randomUUID();for(const cell of ['B10','D14','B21'])fixture.worksheets[0].getCell(cell).value=identity;const bytes=await fixture.xlsx.writeBuffer();const form=new FormData();form.append('file',new File([bytes],'filled-franchise-form.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));form.append('sender','agent.workflow@example.com');
+const sampleBytes=await call('cryssa','sample-form');const fixture=new ExcelJS.Workbook();await fixture.xlsx.load(sampleBytes);const identity='[TEST] Workflow '+randomUUID();for(const cell of ['B10','D14','B21'])fixture.worksheets[0].getCell(cell).value=identity;const bytes=await fixture.xlsx.writeBuffer();const form=new FormData();form.append('file',new File([bytes],'filled-franchise-form.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));form.append('sender','agent.workflow@example.com');form.append('ownerId','soa'); // an in-app details request needs the client's SOA (2026-12-10)
 let record=(await call('cryssa','intake',form,201)).inquiry;
 ok('Real Excel workbook parsed',record.fields.company===identity&&record.source.cells.length>30);
 ok('Agent reply recipient remains separate',record.fields.agentEmail==='agent.workflow@example.com'&&record.fields.contactEmail==='school.contact@example.com');
@@ -30,8 +30,8 @@ await call('jefferson','inquiries/'+record.id+'/save',{revision:staleCopy.revisi
 ok('First contributor recorded',record.handledBy.includes('cryssa'));
 ok('Original form remains unchanged',record.source.fields.company===identity);
 await action('cryssa',record,'generate',{},400);ok('Missing ages block generation');
-record=await action('cryssa',record,'request-details',{body:'Dear agent, please provide the employee age range.'});ok('Details request recorded',record.status==='Waiting for agent details'&&record.detailRequests.length===1);
-record=await save('cryssa',record,{fields:{...record.fields,employeeAges:'25–58'},email:{...record.email,subject:'Reviewed proposal for local workflow test'},emailOverrides:['subject']});
+record=await action('cryssa',record,'request-details',{items:['employees'],note:'Dear agent, please provide the employee age range.'});ok('Details request recorded',record.status==='Waiting for agent details'&&record.detailRequests.length===1);
+record=await save('cryssa',record,{fields:{...record.fields,employeeAges:'25–58',agentEmail:record.protection.agentEmail},email:{...record.email,subject:'Reviewed proposal for local workflow test'},emailOverrides:['subject']});
 record=await action('cryssa',record,'generate');ok('Actual multi-page PDF and DOCX generated',!!record.generated&&record.generated.pageCount>1);
 ok('Manual email subject survives generation',record.email.subject==='Reviewed proposal for local workflow test');
 const firstPdf=await call('cryssa','file/'+record.id+'/pdf');ok('PDF has a real PDF header',firstPdf.subarray(0,4).toString()==='%PDF');

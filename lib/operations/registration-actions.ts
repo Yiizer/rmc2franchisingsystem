@@ -1,6 +1,6 @@
 import { reviewClientRegistration } from './client-service';
 import { colleagueHolding } from './activity';
-import { lockedInquiry, matchingInquiries } from './inquiry-index';
+import { lockedInquiry, matchingInquiries, reviewFor, stateFor } from './inquiry-index';
 
 import { randomUUID } from 'node:crypto';
 
@@ -12,9 +12,10 @@ import { allUsers, AppError, audit, db, inquiry, lockInquiryRows, notify, persis
 
 import { deleteQuietly, files } from './file-store';
 
-import { clientIdentity, clientState, isRegistered, protectionFor, reviewClient, sameRegisteredAgent } from './client-rules';
+import { clientIdentity, isRegistered, protectionFor, sameRegisteredAgent } from './client-rules';
 import { canApproveProposal, canPrepareProposal } from './permissions';
 import { replyRecipient } from './reply-recipient';
+import { getOrganizationList } from './organization-list';
 import { mailConfig } from './mail-config';
 import { mailTransport } from './mail-transport';
 import type { SendResult } from './mail-transport';
@@ -35,10 +36,10 @@ async function available(id:string,user:Staff){
 
 }
 
-async function blocksOthers(record:InquiryRecord){for(const other of await matchingInquiries(record))if(other.id!==record.id&&clientState(other,await matchingInquiries(other)).matches.some(match=>match.inquiryId===record.id))return true;return false;}
+async function blocksOthers(record:InquiryRecord){const orgs=await getOrganizationList();for(const other of await matchingInquiries(record,true,orgs))if(other.id!==record.id&&(await stateFor(other,false,undefined,orgs)).matches.some(match=>match.inquiryId===record.id))return true;return false;} // the index was synchronised by the line above; the list is read once
 /** Everything that must hold before a request can be declined (after the "already declined" shortcut). Throws; the caller holds the row and lease locks. */
 async function declineGuards(record:InquiryRecord,user:Staff,id:string){
-  if(clientState(record,await matchingInquiries(record)).state==='archived')throw new AppError('This expired registration already belongs in Archives. Review a new incoming request instead.',409);
+  if((await stateFor(record)).state==='archived')throw new AppError('This expired registration already belongs in Archives. Review a new incoming request instead.',409);
   if(['Sent','Approved — sending','Approved — email failed'].includes(record.status))throw new AppError('An approved or sent proposal cannot be declined as a new request.',409);
   if(['Awaiting approval','Supervisor editing'].includes(record.status)&&!canApproveProposal(user))throw new AppError('An approving supervisor must decide a submitted request.',403);
   if(!canApproveProposal(user)&&(isRegistered(record)||protectionFor(record)||await blocksOthers(record)))throw new AppError('An approving supervisor must decline a request that holds, or is blocking, a client registration.',403);
@@ -140,13 +141,15 @@ export async function transferWithBor(id:string,user:Staff,form:FormData){
   // File first (never inside transaction()), then the row; every committed path below references this key.
   try{await files().put(storage,bytes,{contentType:mime});written=true;const saved=await transaction(async()=>{
 
-    const record=await lockedInquiry(id);await db.lock('lease:'+id,'lease:'+body.previousId);await lockInquiryRows([id,body.previousId]);const previous=await inquiry(body.previousId),records=await matchingInquiries(record);
+    const record=await lockedInquiry(id);await db.lock('lease:'+id,'lease:'+body.previousId);await lockInquiryRows([id,body.previousId]);const previous=await inquiry(body.previousId);
 
     if(record.revision!==body.revision||previous.revision!==body.previousRevision)throw new AppError('The registration changed. Reload both inquiries before transferring.',409);
 
-    if(record.closure||clientState(record,records).state==='archived')throw new AppError('Use an open request from the new agent for the BOR transfer.',409);
+    if(record.closure||(await stateFor(record)).state==='archived')throw new AppError('Use an open request from the new agent for the BOR transfer.',409);
 
-    const review=reviewClient(record,records);
+    const review=await reviewFor(record);
+
+    if(review.matches.some(match=>match.related))throw new AppError('A related unit is decided by an approving supervisor.',409);
 
     if(review.matches.length!==1||review.matches[0].inquiryId!==previous.id)throw new AppError('Review all matching clients first. A BOR transfer must identify one existing registration.',409);
 
@@ -178,7 +181,7 @@ export async function transferWithBor(id:string,user:Staff,form:FormData){
 
     record.bor={fromInquiryId:previous.id,at,by:user.id,reference:body.reference,note:body.note,attachment:{storage,filename:path.basename(file.name),mime:pdf?'application/pdf':png?'image/png':'image/jpeg'}};
 
-    record.clientReview=reviewClient(record,await matchingInquiries(record));
+    record.clientReview=await reviewFor(record);
 
     if(record.clientReview.state!=='clear')throw new AppError('Another matching registration needs review before this transfer.',409);
 
@@ -225,7 +228,8 @@ export async function requestExpiredTransfer(id:string,user:Staff,input:unknown)
  const body=z.object({revision:z.number().int(),note:z.string().trim().min(10).max(3000)}).strict().parse(input);
  return await transaction(async()=>{const record=await lockedInquiry(id);if(record.revision!==body.revision)throw new AppError('Reload this inquiry.',409);await available(id,user);
  // The previous registration is only known after matching (idx-sync), so its lease comes later; a rare deadlock here is detected and retried (40P01).
- const matches=reviewClient(record,await matchingInquiries(record)).matches;
+ const matches=(await reviewFor(record)).matches;
+ if(matches.some(match=>match.related))throw new AppError('A related unit is decided by an approving supervisor.',409);
  if(record.closure||matches.length!==1||!matches[0].expired||matches[0].sameAgent)throw new AppError('Review one expired registration for a different agent before requesting a change.',409);
  if(record.agentTransferRequest&&!record.agentTransferRequest.decision)throw new AppError('An agent change is already pending.',409);
  const previous=await inquiry(matches[0].inquiryId);await available(previous.id,user);

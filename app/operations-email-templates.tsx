@@ -32,7 +32,7 @@ export const PLACEHOLDER_HINT = 'Placeholders: ' + EMAIL_PLACEHOLDERS.join(' ') 
 const SAMPLE = { agentName: 'Maria Santos', company: 'Sample Corporation', proposalName: 'Sample proposal' };
 const CARDS: { kind: EmailTemplateKind; title: string; blurb: string }[] = [
   { kind: 'proposal', title: 'Proposal email', blurb: 'Sent to the agent when a proposal is approved.' },
-  { kind: 'details', title: 'Request missing details', blurb: 'Asks the agent to complete the form.' },
+  // No "Request missing details" card: details are asked for in the app now (PO 2026-12-10), so there is no details email to word.
   { kind: 'decline', title: 'Decline', blurb: 'Tells the agent a request was declined.' },
 ];
 type Draft = { subject: string; body: string };

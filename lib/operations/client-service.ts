@@ -2,27 +2,31 @@ import { jsonText } from './sql-dialect';
 import { visibleOwnerIds } from './owner-access';
 import {historicalAgentChangeBlocked} from './historical';
 import { colleagueHolding } from './activity';
-import { lockedInquiry, matchingInquiries } from './inquiry-index';
+import { lockedInquiry, reviewFor, stateFor } from './inquiry-index';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
 import { allUsers, AppError, audit, db, inquiry, lockInquiryRows, notify, persist, transaction } from './database';
 import { deleteQuietly, files } from './file-store';
-import { CLIENT_PROTECTION_MS, MAX_REJECTED_REPORTS, clientIdentity, clientState, isRegistered, protectedAgent, protectionFor, reviewClient } from './client-rules';
+import { CLIENT_PROTECTION_MS, MAX_REJECTED_REPORTS, clientIdentity, isRegistered, protectedAgent, protectionFor } from './client-rules';
 import { reportStatus } from './types';
 import type { AgentProgressReport, FormFields, InquiryRecord, Staff } from './types';
 import { canApproveProposal, canDecideProgressReport, canFileProgressReport } from './permissions';
 
-export async function assertClientReady(record:InquiryRecord,allowIdentify=false){
+/** `allowIdentify` lifts only the "client details needed" state. `allowUnit` lifts the "unit not specified" block: only the paths that edit the
+ *  details or ask the agent for them (save, start handling, request details; returning a proposal; opening a supervisor edit) pass it; preparing, submitting,
+ *  approving and sending never do. `ownerWording` words the unit block for the Division Head / SOA, who is not asked to correct anything. */
+export async function assertClientReady(record:InquiryRecord,allowIdentify=false,allowUnit=false,ownerWording=false){
   if(await historicalAgentChangeBlocked(record))throw new AppError('A supervisor must resolve the historical agent-change request before processing.',409);
-  const state=clientState(record,await matchingInquiries(record));
+  const state=await stateFor(record);
   if(state.state==='archived')throw new AppError('This inquiry is archived and cannot be processed. Review its closure or expired registration in Archives.',409);
   if(state.state==='duplicate')throw new AppError('Duplicate client — processing is on hold. Open '+(state.matches[0]?.inquiryId||'the existing inquiry')+' or request a supervisor review.',409);
   if(state.state==='identify'&&!allowIdentify)throw new AppError('Enter the account/company or client name and save the details so duplicate checking can finish first.',409);
+  if(state.unit&&!allowUnit)throw new AppError(ownerWording?'Franchising needs the unit or office for this client before a report can be added.':`Which unit or office of ${state.unit.organization}? Correct the account name or request it from the agent.`,409);
 }
 export async function updateClientReview(record:InquiryRecord,user?:Staff){
   const previous=record.clientReview?.state;
-  record.clientReview=reviewClient(record,await matchingInquiries(record));
+  record.clientReview=await reviewFor(record);
   // Completed work is never held; its matches stay informational (clientState overlaps).
   if(isRegistered(record)&&record.clientReview.state==='duplicate')record.clientReview={...record.clientReview,state:'clear'};
   const expiredRepeat=record.clientReview.matches.find(match=>match.expiredSameAgent);
@@ -41,24 +45,67 @@ export function startClientProtection(record:InquiryRecord,at:string,kind:'propo
   const existing=protectionFor(record);
   record.protection=existing||{startedAt:at,activityAt:at,expiresAt:new Date(Date.parse(at)+CLIENT_PROTECTION_MS).toISOString(),...protectedAgent(record,fields),activityKind:kind};
 }
+const RELATED_ACTIONS=['related-keep-existing','related-separate','related-give-new'] as const;
 export async function reviewClientRegistration(id:string,user:Staff,input:unknown){
-  const body=z.object({revision:z.number().int(),action:z.enum(['recheck','distinct','reassign-expired']),matchId:z.string().optional(),note:z.string().trim().max(3000).default('')}).strict().parse(input);
+  const body=z.object({revision:z.number().int(),action:z.enum(['recheck','distinct','reassign-expired',...RELATED_ACTIONS]),matchId:z.string().optional(),note:z.string().trim().max(3000).default('')}).strict().parse(input);
+  const related=(RELATED_ACTIONS as readonly string[]).includes(body.action);
   return await transaction(async()=>{
     const record=await lockedInquiry(id);if(record.revision!==body.revision)throw new AppError('This inquiry changed. Reload before reviewing it.',409);
     if(body.action!=='recheck')await db.lock('lease:'+id); // lock order: ck: → lease: → rows → idx-sync (matchingInquiries takes idx-sync)
-    if(clientState(record,await matchingInquiries(record)).state==='archived')throw new AppError('Expired inquiries stay in Archives. Import a new agent form to register the client.',409);
+    if((await stateFor(record)).state==='archived')throw new AppError('Expired inquiries stay in Archives. Import a new agent form to register the client.',409);
+    if(related){
+      // Related units of one organization (PO 2026-12-10): only an approving supervisor decides, one match at a time, with a recorded reason.
+      if(!canApproveProposal(user))throw new AppError('An approving supervisor must decide a related organization.',403);
+      if(!body.matchId)throw new AppError('Choose the specific match to review.');
+      if(body.note.length<10)throw new AppError('Record the reason for this client review (at least 10 characters).');
+      if(record.closure)throw new AppError('This request is already closed.',409);
+      if(isRegistered(record))throw new AppError('This inquiry already holds a registration; there is nothing to decide.',409);
+      if(body.action!=='related-keep-existing'&&record.agentTransferRequest&&!record.agentTransferRequest.decision)throw new AppError('A supervisor must decide the pending agent change first.',409);
+      if(await colleagueHolding(id,user))throw new AppError('A colleague is handling this inquiry.',423);
+      const fresh=await reviewFor(record),match=fresh.matches.find(item=>item.inquiryId===body.matchId);
+      if(!match)throw new AppError('Recheck availability; no matching client remains.',409);
+      if(!match.related)throw new AppError('This match is not a related organization. Use the decisions for duplicate clients instead.',409);
+      const at=new Date().toISOString(),company=record.fields.company||record.id;
+      const agentOf=(item:InquiryRecord)=>protectionFor(item)?.agentName||item.ownerAgent?.name||item.fields.agentName||'the agent';
+      if(body.action==='related-keep-existing'){
+        const existing=await inquiry(match.inquiryId),revision=record.revision;
+        record.closure={kind:'declined',at,by:user.id,reason:`Same organization: kept by ${agentOf(existing)} in ${existing.id}: ${body.note}`,relatedId:existing.id};
+        record.status='Declined';
+        audit(record,user,`Same organization as ${existing.id}: kept by the existing agent, this request declined: ${body.note}`);await persist(record,revision);
+        await db.run('DELETE FROM inquiry_activity WHERE inquiry_id=?',record.id);await db.run('DELETE FROM inquiry_handover WHERE inquiry_id=?',record.id);
+        // No email. The owner is told in the app, without naming the other agent.
+        if(record.ownerId)await notify(record,'Request closed — same organization',`${company} belongs to an organization that another agent already holds. Contact franchising if you have questions.`,[record.ownerId],true);
+        return record;
+      }
+      const exceptions=[...(record.clientReview?.identity===clientIdentity(record)?record.clientReview.exceptions||[]:[]),{inquiryId:match.inquiryId,identity:clientIdentity(await inquiry(match.inquiryId))}];
+      if(body.action==='related-give-new'){
+        await db.lock('lease:'+match.inquiryId);await lockInquiryRows([record.id,match.inquiryId]);
+        const previous=await inquiry(match.inquiryId),previousRevision=previous.revision;
+        if(previous.closure)throw new AppError('The existing inquiry is already closed. Keep both clients separate instead.',409);
+        if(await colleagueHolding(previous.id,user))throw new AppError('A colleague is handling the existing inquiry.',423);
+        // Allowed even while the existing registration is protected (PO 2026-12-10): it closes as transferred with the supervisor's reason.
+        previous.closure={kind:'transferred',at,by:user.id,reason:'Same organization: given to another agent by a supervisor: '+body.note,relatedId:record.id};
+        previous.status='Transferred';audit(previous,user,'Same organization: client given to a new agent; registration continues in '+record.id+': '+body.note);await persist(previous,previousRevision);
+        if(previous.ownerId)await notify(previous,'Client given to another agent',`${previous.fields.company||previous.id} was given to another agent of the same organization. Contact franchising if you have questions.`,[previous.ownerId],true);
+      }
+      record.clientReview={...fresh,identity:clientIdentity(record),exceptions,reviewedBy:user.id,reviewedAt:at,note:body.note};
+      await updateClientReview(record,user);
+      audit(record,user,body.action==='related-give-new'?`Same organization as ${match.inquiryId}: this agent keeps the client, the existing registration was closed: ${body.note}`:`Same organization as ${match.inquiryId}: kept as separate clients: ${body.note}`);await persist(record,body.revision);
+      return record;
+    }
     if(body.action==='distinct'&&record.agentTransferRequest&&!record.agentTransferRequest.decision)throw new AppError('A supervisor must decide the pending agent change first.',409);
     if(body.action==='distinct'||body.action==='reassign-expired'){
       const owner=await colleagueHolding(id,user);
       if(owner)throw new AppError('A colleague is handling this inquiry.',423);
       if(body.action==='reassign-expired'&&!canApproveProposal(user))throw new AppError('An approving supervisor must approve an agent change after expiry.',403);
       if(body.note.length<10)throw new AppError('Record the reason for this client review (at least 10 characters).');
-      const fresh=reviewClient(record,await matchingInquiries(record));
+      const fresh=await reviewFor(record);
       if(body.action==='distinct'){if(!body.matchId)throw new AppError('Choose the specific match to review.');fresh.matches=fresh.matches.filter(match=>match.inquiryId===body.matchId);}
       if(!fresh.matches.length)throw new AppError('Recheck availability; no matching client remains.',409);
       if(body.action==='distinct'&&fresh.matches.some(match=>!match.expired)&&!canApproveProposal(user))throw new AppError('An approving supervisor must decide whether an active or registered client is a different client.',403);
+      if(body.action==='distinct'&&fresh.matches.some(match=>match.related)&&!canApproveProposal(user))throw new AppError('A related unit is decided by an approving supervisor.',403);
       if(fresh.matches.some(match=>match.expiredSameAgent))throw new AppError('The same agent cannot restart an expired registration. Recheck to decline this request.',409);
-      if(body.action==='reassign-expired'&&fresh.matches.some(match=>!match.expired||match.sameAgent))throw new AppError('Only expired registrations for a different agent can be reassigned. Review the current matches first.',409);
+      if(body.action==='reassign-expired'&&fresh.matches.some(match=>!match.expired||match.sameAgent||match.related))throw new AppError('Only expired registrations for a different agent can be reassigned. Review the current matches first.',409);
       record.clientReview={...fresh,identity:clientIdentity(record),exceptions:[...(record.clientReview?.identity===clientIdentity(record)?record.clientReview.exceptions||[]:[]),...await Promise.all(fresh.matches.map(async match=>({inquiryId:match.inquiryId,identity:clientIdentity(await inquiry(match.inquiryId))})))],reviewedBy:user.id,reviewedAt:new Date().toISOString(),note:body.note,...(body.action==='reassign-expired'?{reassignedAt:new Date().toISOString()}:{})};
       if(body.action==='reassign-expired'&&record.agentTransferRequest&&!record.agentTransferRequest.decision)record.agentTransferRequest.decision={by:user.id,at:new Date().toISOString(),action:'approve',note:body.note};
       if(body.action==='reassign-expired'){await db.lock(...fresh.matches.map(match=>'lease:'+match.inquiryId));await lockInquiryRows([record.id,...fresh.matches.map(match=>match.inquiryId)]);}
@@ -130,7 +177,7 @@ export async function addProgressReport(id:string,user:Staff,input:unknown,file?
     if(record.progressReports?.some(report=>report.id===requestId))return record;
     if(record.progressReports?.some(report=>reportStatus(report)==='pending'))throw new AppError('A progress report for this client is already waiting for approval.',409);
     tooManyRejections(record);
-    await assertClientReady(record);
+    await assertClientReady(record,false,false,true);
     const protection=protectionFor(record);if(!protection)throw new AppError('The 30-day countdown starts when a reply or proposal is successfully sent to the agent.',409);
     const now=Date.now(),sentAt=body.sentAt?Date.parse(body.sentAt):now;
     if(sentAt>now+60000)throw new AppError('A progress report cannot have a future sent date.');

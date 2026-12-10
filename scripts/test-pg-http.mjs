@@ -358,7 +358,12 @@ if (wants('T10')) {
     const probe = async (name, make) => { try { const r = await make(); const text = await r.text(); results[name] = r.status; if (r.status >= 500) bad.push(`${name}=${r.status}`); } catch (e) { results[name] = 'ERR ' + e.message; bad.push(name); } };
     const fresh = async label => { const rec = await newInquiry(`QA-PG T10 nul ${label} ${run}`); await startHandling(A, rec.id, 'cryssa', randomUUID()); return rec; };
     await probe('create-account name+position', () => A.raw('emerson', 'create-account', { name: 'QA Nul\u0000 Person', username: 'qa.nul.' + run, email: `qa.nul.${run}@rmc2.local`, role: 'Employee', position: 'Tester\u0000', canApprove: false, currentPassword: pw }));
-    { const rec = await fresh('details'); await probe('request-details body', () => A.raw('cryssa', `inquiries/${rec.id}/request-details`, { revision: rec.revision, body: 'Please send\u0000 the ages' })); }
+    { // request-details is in-app only since 2026-12-10 and needs an owner: link one first so the NUL in `note` reaches the writer (a 409 would prove nothing)
+      let rec = await fresh('details');
+      rec = (await A.call('cryssa', `inquiries/${rec.id}/owner`, { revision: rec.revision, ownerId: 'soa' }, 200)).value.inquiry;
+      await probe('request-details note', () => A.raw('cryssa', `inquiries/${rec.id}/request-details`, { revision: rec.revision, items: ['employees'], note: 'Please send\u0000 the ages' }));
+      assert.equal(results['request-details note'], 200, 'the in-app request itself is accepted (NUL stripped), not refused before it is stored');
+    }
     { const rec = await fresh('decline'); await probe('decline reason', () => A.raw('cryssa', `inquiries/${rec.id}/decline`, { revision: rec.revision, reason: 'Not eligible\u0000 for this plan' })); }
     { const rec = await fresh('recheck'); await probe('review-client note', () => A.raw('cryssa', `inquiries/${rec.id}/review-client`, { revision: rec.revision, action: 'recheck', note: 'checked\u0000 again' })); }
     assert.deepEqual(bad, [], 'writers that return 500 for a NUL character (SQLite accepts it): ' + JSON.stringify(results));

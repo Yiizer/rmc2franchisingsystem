@@ -18,7 +18,7 @@ const none24 = Array(24).fill('none');
 // Every overview answer: each row has its plain and technical name and a plain sentence of at most 70 characters; every
 // attention item has a title, a sentence, one action and the details block for the developer.
 const NAMES = { inbox: ['Receiving forms', 'inbox check'], database: ['Saving data', 'database'], storage: ['Storing files', 'file storage'], pdf: ['Making PDFs', 'PDF converter'], email: ['Sending emails', 'outgoing email'], push: ['Phone alerts', 'push notifications'] };
-const PILLS = ['Working', 'Some failed', 'Some waiting', 'Unclear', 'Not working', 'Not set up', 'No activity', 'Waiting for the first check', 'Not checked lately'];
+const PILLS = ['Working', 'Some failed', 'Some waiting', 'Unclear', 'Not working', 'Not set up', 'Off', 'No activity', 'Waiting for the first check', 'Not checked lately'];
 function shape(view) {
   for (const s of view.services) {
     assert.deepEqual([s.name, s.tech], NAMES[s.service], s.service);
@@ -132,9 +132,17 @@ assert.deepEqual([missed.details.service, missed.details.code, missed.details.ve
 const before = o.verdict.problems;
 o = await ov({ inboxConnected: false });
 const notSet = o.services.find(s => s.service === 'inbox');
-assert.equal(notSet.state, 'unknown'); assert.equal(notSet.now, 'Not set up'); assert.deepEqual(notSet.cells, none24); assert.equal(notSet.say, 'No inbox is connected to the app yet.');
+assert.equal(notSet.state, 'unknown'); assert.equal(notSet.now, 'Off'); assert.deepEqual(notSet.cells, none24); assert.equal(notSet.say, 'Reading forms from the inbox is turned off.'); // inbox import is off by default since 2026-12-10
 assert.equal(o.verdict.problems, before - 1); assert.ok(!o.attention.some(a => a.action.run === 'inbox'));
-assert.equal((await con.itOverview(admin, NOW)).services.find(s => s.service === 'inbox').now, 'Not set up', 'default: the harness has no inbound mailbox');
+assert.equal((await con.itOverview(admin, NOW)).services.find(s => s.service === 'inbox').now, 'Off', 'default: reading the inbox is off (RMC2_INBOX_IMPORT is not on)');
+// Import switched on (RMC2_INBOX_IMPORT=on) but no mailbox set up: that is "Not set up", still grey and not a problem (the off case above says "Off").
+process.env.RMC2_INBOX_IMPORT = 'on';
+try {
+  const wanted = await ov({ inboxConnected: false }), row = wanted.services.find(s => s.service === 'inbox');
+  assert.deepEqual([row.state, row.now, row.say, row.cells], ['unknown', 'Not set up', 'No inbox is connected to the app yet.', none24]);
+  assert.equal(wanted.verdict.problems, before - 1, 'not a problem'); assert.ok(!wanted.attention.some(a => a.action.run === 'inbox'));
+} finally { delete process.env.RMC2_INBOX_IMPORT; }
+assert.equal((await con.itOverview(admin, NOW)).services.find(s => s.service === 'inbox').now, 'Off', 'and off again once the switch is removed');
 await log({ service: 'inbox', ok: true, ms: 30, at: iso(-5) });
 t.pass('rows say what they mean in plain words, the verdict reads "new forms aren\'t coming in", and an inbox that is not set up is grey and not a problem');
 

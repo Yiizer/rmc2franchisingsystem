@@ -144,16 +144,11 @@ await check('caps: 5 per hour boundary, 20 per day boundary, old rows pruned, fa
   // failed attempts count too
   behavior = fail('NETWORK'); const f = await fresh(); await approve(f); assert.equal(await rows(), 2);
 });
-await check('requestDetails failure leaves status, protection and requests untouched; success records them', async () => {
-  const id = await fresh('draft'); const before = await inquiry(id);
-  behavior = fail('NETWORK'); let e = await status(() => svc.requestDetails(id, emp, { revision: before.revision, body: 'Please send TIN' }), 422);
-  assert.ok(!/@/.test(e.message)); const after = await inquiry(id);
-  assert.equal(after.status, 'Preparing proposal'); assert.equal(after.protection, undefined); assert.equal(after.detailRequests.length, 0); assert.equal(after.revision, before.revision);
-  assert.equal((await db.get("SELECT status FROM outbox WHERE inquiry_id=? AND kind='details'",id)).status, 'failed');
-  behavior = fail('TIMEOUT', true); e = await status(() => svc.requestDetails(id, emp, { revision: before.revision, body: 'Please send TIN' }), 422); assert.match(e.message, /may have been delivered/); assert.equal((await inquiry(id)).status, 'Preparing proposal');
-  setEnv(smtpEnv); await db.exec('DELETE FROM mail_sends'); behavior = null;
-  const ok1 = await svc.requestDetails(id, emp, { revision: before.revision, body: 'Please send TIN' });
-  assert.equal(ok1.status, 'Waiting for agent details'); assert.equal(ok1.detailRequests.length, 1); assert.ok(ok1.protection);
+await check('requestDetails no longer sends email: the old email body is refused and nothing reaches the transport (details are asked in the app, 2026-12-10)', async () => {
+  const id = await fresh('draft'); const before = await inquiry(id); const sentBefore = sends.length;
+  await svc.requestDetails(id, emp, { revision: before.revision, body: 'Please send TIN' }).then(() => assert.fail('the old email body must be refused'), error => assert.equal(error.name, 'ZodError'));
+  const after = await inquiry(id); assert.equal(after.status, 'Preparing proposal'); assert.equal(after.protection, undefined); assert.equal(after.detailRequests.length, 0); assert.equal(sends.length, sentBefore);
+  assert.equal(await db.get("SELECT 1 FROM outbox WHERE inquiry_id=? AND kind='details'", id), undefined);
 });
 await check('dry run: proposal stays Approved — sending, no delivery or protection, Retry later sends for real', async () => {
   setEnv({ ...smtpEnv, RMC2_MAIL_DRY_RUN: '1' }); behavior = async () => { throw new Error('transport must not be used in the dry-run check'); };
@@ -163,13 +158,9 @@ await check('dry run: proposal stays Approved — sending, no delivery or protec
   assert.equal(r.mailDryRun.kind, 'reply'); assert.ok(existsSync(path.join(dir, r.mailDryRun.file))); assert.equal(await outbox(id), 'failed');
   assert.ok(r.history.at(-1).action.includes('Dry run — email built and checked, not sent'));
   const again = await retry(id); assert.equal(again.status, 'Approved — sending', 'retry in dry run is still allowed and still not completed');
-  // details dry run
-  const d = await fresh('draft'); const dr = await svc.requestDetails(d, emp, { revision: (await inquiry(d)).revision, body: 'Please send TIN' });
-  assert.equal(dr.status, 'Preparing proposal'); assert.equal(dr.protection, undefined); assert.equal(dr.detailRequests.length, 0); assert.equal(dr.mailDryRun.kind, 'details'); assert.ok(existsSync(path.join(dir, dr.mailDryRun.file)));
   // dry run off -> real (fake) send completes the flow and clears the marker
   transport.setTestTransport(config => ({ send: async mail => { sends.push(mail); return ok(config, mail); } })); setEnv(smtpEnv); await db.exec('DELETE FROM mail_sends');
   const real = await retry(id); assert.equal(real.status, 'Sent'); assert.ok(real.protection); assert.equal(real.mailDryRun, undefined); assert.equal(real.submissions[0].delivery.mode, 'smtp-redirected');
-  const dReal = await svc.requestDetails(d, emp, { revision: (await inquiry(d)).revision, body: 'Please send TIN' }); assert.equal(dReal.status, 'Waiting for agent details'); assert.equal(dReal.mailDryRun, undefined);
   behavior = null;
 });
 console.log(`\n${passed} mail-service checks passed (fake transport / dry run, no network)`);

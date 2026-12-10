@@ -16,9 +16,9 @@ import { SkeletonText } from './operations-skeleton';
 
 
 
-export default function ClientComparison({ record, match, onOpen, onRecheck, busy }: {
+export default function ClientComparison({ record, match, onOpen, onRecheck, busy, onExisting }: {
 
-  record: InquiryRecord; match: DuplicateClientMatch; onOpen: (id: string) => void; onRecheck?:()=>void;busy?:boolean;
+  record: InquiryRecord; match: DuplicateClientMatch; onOpen: (id: string) => void; onRecheck?:()=>void;busy?:boolean;onExisting?:(inquiry:InquiryRecord)=>void;
 
 }) {
 
@@ -32,14 +32,17 @@ export default function ClientComparison({ record, match, onOpen, onRecheck, bus
   useEffect(() => {
     let active = true;
     api<{ inquiry: InquiryRecord }>('inquiries/' + encodeURIComponent(match.inquiryId))
-      .then(result => { if (active) setLoaded({ key, inquiry: result.inquiry }); })
+      .then(result => { if (active) { setLoaded({ key, inquiry: result.inquiry }); onExisting?.(result.inquiry); } })
       .catch(() => { if (active) setLoaded({ key, failed: true }); });
     return () => { active = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- onExisting is a plain callback; the fetch must only follow the match.
   }, [key, match.inquiryId]);
+
+  const shortDate = (value: string) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'Asia/Manila' }).format(new Date(value));
 
   const client = (item: InquiryRecord) => [...new Set([item.fields.addressee, item.fields.contactName].filter(Boolean))].join(' / ') || '';
 
-  const rows = [
+  const rows: { label: string; here: string; there: string; matched: boolean; empty?: string }[] = [
 
     { label: 'Client', here: client(record), there: existing ? client(existing) : '', matched: match.reasons.some(reason => /client|addressee/i.test(reason)) },
 
@@ -48,7 +51,8 @@ export default function ClientComparison({ record, match, onOpen, onRecheck, bus
     { label: 'Agent', here: record.fields.agentName, there: match.agentName, matched: match.sameAgent },
 
     { label: 'Status', here: 'On hold', there: existing?.status||'', matched: false },
-    { label: 'Protection', here: record.protection?protectionDaysLeft(record.protection,now)+' days left':'Not started', there: match.expired?'Expired':existing?.protection?protectionDaysLeft(existing.protection,now)+' days left':'Not started', matched: false },
+    ...(match.related?[{ label: 'Account owner', here: record.ownerAgent?.name||'', there: existing?(existing.ownerAgent?.name||''):'', empty: 'Not linked', matched: false }]:[]),
+    { label: 'Protection', here: record.protection?protectionDaysLeft(record.protection,now)+' days left':'Not started', there: match.related?(existing?.protection?(match.expired?'Expired '+shortDate(existing.protection.expiresAt):protectionDaysLeft(existing.protection,now)+' days left · until '+shortDate(existing.protection.expiresAt)):existing?'Not started':''):match.expired?'Expired':existing?.protection?protectionDaysLeft(existing.protection,now)+' days left':'Not started', matched: false },
 
   ];
 
@@ -62,15 +66,15 @@ export default function ClientComparison({ record, match, onOpen, onRecheck, bus
 
       <tbody>{rows.map(row => {const unavailable=!existing;const supplied=!!row.here&&!!row.there;const same=supplied&&normalizeClient(row.here)===normalizeClient(row.there);const label=unavailable?'Loading comparison':!supplied?'Not supplied':same?'Same':'Different';return <tr key={row.label} className={row.label==='Agent'?'agent-row':same?'matched':supplied?'different':''}>
 
-        <th scope="row">{row.label}<small className={'ops-comparison-label '+(same?'same':supplied?'different':'missing')}>{['Status','Protection'].includes(row.label)?'':error?'Unavailable':unavailable?<SkeletonText label="Loading comparison" width={70}/>:(same?'✓ ':'⚠ ')+label}</small></th>
+        <th scope="row">{row.label}<small className={'ops-comparison-label '+(same?'same':supplied?'different':'missing')}>{['Status','Protection','Account owner'].includes(row.label)?'':error?'Unavailable':unavailable?<SkeletonText label="Loading comparison" width={70}/>:(same?'✓ ':'⚠ ')+label}</small></th>
 
-        <td>{row.here || 'Not supplied'}</td><td>{row.there || (error ? 'Unavailable' : existing?'Not supplied':<SkeletonText width={120}/>)}</td>
+        <td>{row.here || row.empty || 'Not supplied'}</td><td>{row.there || (error ? 'Unavailable' : existing?row.empty||'Not supplied':<SkeletonText width={120}/>)}</td>
 
       </tr>;})}</tbody>
 
     </table>
 
-    <p className="ops-comparison-evidence">Matched on: {match.reasons.join(" · ")}.</p>
+    <p className="ops-comparison-evidence">Matched on: {match.reasons.join(" · ")}.{match.related&&' These are different accounts of one organization, not the same account, so nothing is declined automatically.'}{match.related&&match.expired&&existing?.protection&&' The earlier protection ended on '+shortDate(existing.protection.expiresAt)+'. This still needs a decision because it is a different unit.'}</p>
     {hasSharedMobile(record) && <p className="ops-comparison-evidence" role="note">Note: the client’s mobile number is the same as the agent’s. Check that the client details are the client’s own. This does not block the review.</p>}
 
     <div className="ops-comparison-footer">

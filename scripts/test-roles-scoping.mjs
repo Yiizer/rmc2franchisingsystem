@@ -204,7 +204,7 @@ pass('A duplicate submission by another Division Head returns only alreadyProtec
   assert.ok(soaClient,"the Division Head sees their SOA's client");assert.equal(soaClient.mine,false);assert.equal(soaClient.submittedBy,soa.name);
   assert.equal((await ownerView.listOwnerClients(soa)).find(c=>c.id===manual.id).submittedBy,'',"no owner name on the viewer's own client");
   const dto=await ownerView.ownerClient(dhA,clientA.id);
-  const allowedKeys=['id','client','status','createdAt','lastActivityAt','division','branch','protection','progressReports','hasSentProposal','sentAt','submittedBy','mine'];
+  const allowedKeys=['id','client','status','createdAt','lastActivityAt','division','branch','protection','progressReports','hasSentProposal','sentAt','submittedBy','mine','detailsRequest'];
   assert.deepEqual(Object.keys(dto).sort(),allowedKeys.sort(),'DTO has exactly the agreed fields');
   assert.deepEqual(Object.keys(dto.protection).sort(),['daysLeft','expiresAt','held','startedAt']);
   /* the owner-facing label for a delivered proposal is 'Enrolled' since the 2026-11-07 feedback round (owner-view.ts ownerStatusLabel) */

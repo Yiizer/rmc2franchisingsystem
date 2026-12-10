@@ -1,8 +1,10 @@
 import { db, inquiry, jsonParam } from './database';
-import { clientIdentityKeys, lastActivityAt, protectionFor } from './client-rules';
+import { clientIdentityKeys, clientState, lastActivityAt, protectionFor, reviewClient } from './client-rules';
+import { getOrganizationList } from './organization-list';
+import type { OrganizationList } from './organizations';
 import { isSampleForm, reportStatus } from './types';
 import { hasSharedMobile } from './phone';
-import type { InquiryRecord, InquirySummary } from './types';
+import type { ClientReview, ClientState, InquiryRecord, InquirySummary } from './types';
 import type { SqlParam } from './store';
 
 export function inquirySummary(record: InquiryRecord): InquirySummary {
@@ -59,6 +61,7 @@ export async function synchronizeInquiryIndex() {
   if (!await db.get('SELECT id FROM inquiry_index_pending LIMIT 1')) return;
   await db.transaction(async () => {
     await db.lock('idx-sync');
+    const orgs = await getOrganizationList(); // group keys come from the organization list as it is now
     const pending = (await db.all<{id: string}>('DELETE FROM inquiry_index_pending RETURNING id')).map(row => row.id);
     // Set-based, a batch at a time: a full reindex is a few statements per batch instead of four per inquiry, so the
     // idx-sync lock (and the request that runs this) is held for far less time. Same result as one inquiry at a time.
@@ -73,7 +76,7 @@ export async function synchronizeInquiryIndex() {
       for (const row of rows) {
         const record: InquiryRecord = JSON.parse(row.data);
         summaries.push(row.id, jsonParam(clientProjection(record)), jsonParam(inquirySummary(record)));
-        if (!isSampleForm(record.source)) for (const [kind, value] of clientIdentityKeys(record)) keys.push(row.id, kind, value);
+        if (!isSampleForm(record.source)) for (const [kind, value] of clientIdentityKeys(record, orgs)) keys.push(row.id, kind, value);
       }
       await db.run(`INSERT INTO inquiry_summaries (id,data,summary) VALUES ${rows.map(() => '(?,?,?)').join(',')} ON CONFLICT(id) DO UPDATE SET data=excluded.data,summary=excluded.summary`, ...summaries);
       if (keys.length) await db.run(`INSERT INTO inquiry_keys (inquiry_id,kind,value) VALUES ${Array.from({length: keys.length / 3}, () => '(?,?,?)').join(',')} ON CONFLICT DO NOTHING`, ...keys);
@@ -82,10 +85,10 @@ export async function synchronizeInquiryIndex() {
 }
 
 /** `sync:false` is for read-only contexts (snapshot): the caller ran synchronizeInquiryIndex() beforehand. */
-export async function matchingInquiries(record: InquiryRecord, sync = true): Promise<InquiryRecord[]> {
+export async function matchingInquiries(record: InquiryRecord, sync = true, orgs?: OrganizationList): Promise<InquiryRecord[]> {
   if (isSampleForm(record.source)) return [];
   if (sync) await synchronizeInquiryIndex();
-  const keys = clientIdentityKeys(record);
+  const keys = clientIdentityKeys(record, orgs ?? await getOrganizationList());
   if (!keys.length) return [];
   const where = keys.map(() => '(k.kind=? AND k.value=?)').join(' OR ');
   const rows = await db.all(`SELECT s.id,s.data FROM inquiry_summaries s WHERE s.id IN (SELECT k.inquiry_id FROM inquiry_keys k WHERE ${where})`,...keys.flat()) as {data: string}[];
@@ -97,25 +100,40 @@ export async function matchingInquiries(record: InquiryRecord, sync = true): Pro
 // transaction first takes a transaction-scoped advisory lock on each identity key of the record (`ck:<kind>:<value>`),
 // in sorted order, and only then reads the matching registrations. For an edit, lock the union of the old and new keys.
 // RMC2_PG_GLOBAL_REGISTRY_LOCK=1 swaps this for one global lock (fallback if per-key locking misbehaves in production).
-export function registryLockKeys(...records: Pick<InquiryRecord, 'fields' | 'source'>[]): string[] {
+export function registryLockKeys(...records: Pick<InquiryRecord, 'fields' | 'source'>[]): string[] { return registryLockKeysFor(undefined, ...records); }
+/** With the organization list, a record of a listed organization also locks `ck:group:<id>`, so two requests for one organization cannot both pass the check at once. */
+export function registryLockKeysFor(orgs: OrganizationList | undefined, ...records: Pick<InquiryRecord, 'fields' | 'source'>[]): string[] {
   const keys = new Set<string>();
-  for (const record of records) if (!isSampleForm(record.source)) for (const [kind, value] of clientIdentityKeys(record)) keys.add(`ck:${kind}:${value}`);
+  for (const record of records) if (!isSampleForm(record.source)) for (const [kind, value] of clientIdentityKeys(record, orgs)) keys.add(`ck:${kind}:${value}`);
   if (!keys.size) return [];
   return process.env.RMC2_PG_GLOBAL_REGISTRY_LOCK === '1' ? ['ck:global'] : [...keys].sort();
 }
-export async function lockRegistry(...records: Pick<InquiryRecord, 'fields' | 'source'>[]) {
+export async function lockRegistry(...records: Pick<InquiryRecord, 'fields' | 'source'>[]) { await lockRegistryWith([], ...records); }
+/** `extra` are more `ck:` keys (for example `ck:group:<id>` of an organization about to change); they join the records' keys in one sorted set. */
+async function lockRegistryWith(extra: string[], ...records: Pick<InquiryRecord, 'fields' | 'source'>[]) {
   if (db.dialect !== 'postgres') return;
-  const keys = registryLockKeys(...records);
-  if (keys.length) await db.lock(...keys);
+  const keys = registryLockKeysFor(await getOrganizationList(), ...records);
+  const all = keys[0] === 'ck:global' ? keys : [...new Set([...keys, ...extra])].sort();
+  if (all.length) await db.lock(...all);
 }
 /**
  * Reads an inquiry, locks its client identity keys (plus those of any proposed new version), then reads it again so
  * everything after the lock sees what earlier lock holders committed. Call first inside the transaction.
  * SQLite: plain read (its global write lock already serialises).
  */
-export async function lockedInquiry(id: string, proposed?: (current: InquiryRecord) => Pick<InquiryRecord, 'fields' | 'source'> | undefined): Promise<InquiryRecord> {
+export async function lockedInquiry(id: string, proposed?: (current: InquiryRecord) => Pick<InquiryRecord, 'fields' | 'source'> | undefined, extraKeys: string[] = []): Promise<InquiryRecord> {
   const first = await inquiry(id);
   if (db.dialect !== 'postgres') return first;
-  await lockRegistry(first, ...[proposed?.(first)].filter((item): item is Pick<InquiryRecord, 'fields' | 'source'> => !!item));
+  await lockRegistryWith(extraKeys, first, ...[proposed?.(first)].filter((item): item is Pick<InquiryRecord, 'fields' | 'source'> => !!item));
   return inquiry(id);
+}
+/** The client state of a record against its matching inquiries, with the organization list applied. */
+export async function stateFor(record: InquiryRecord, sync = true, now?: number, list?: OrganizationList): Promise<ClientState> {
+  const orgs = list ?? await getOrganizationList();
+  return clientState(record, await matchingInquiries(record, sync, orgs), now, orgs);
+}
+/** The fresh client review of a record (duplicates, related units, missing unit), with the organization list applied. */
+export async function reviewFor(record: InquiryRecord, sync = true): Promise<ClientReview> {
+  const orgs = await getOrganizationList();
+  return reviewClient(record, await matchingInquiries(record, sync, orgs), undefined, orgs);
 }

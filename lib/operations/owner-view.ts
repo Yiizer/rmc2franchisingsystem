@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { AppError, allUsers, db, inquiries, jsonParam, emitNotice } from './database';
-import { clientState, hasPendingReport, lastActivityAt, protectionDaysLeft, protectionFor, protectionExpired } from './client-rules';
-import { synchronizeInquiryIndex, matchingInquiries } from './inquiry-index';
+import { hasPendingReport, lastActivityAt, protectionDaysLeft, protectionFor, protectionExpired } from './client-rules';
+import { synchronizeInquiryIndex, stateFor } from './inquiry-index';
+import { detailLabel, detailsRequestAnswerable, openDetailsRequest } from './detail-items';
 import { isOwnerScoped } from './permissions';
 import { recordServerError } from './problem-reports';
 import { jsonText } from './sql-dialect';
@@ -21,6 +22,8 @@ export type OwnerClient = {
   submittedBy:string; mine:boolean;
   protection:{ startedAt:string; expiresAt:string; daysLeft:number; held:boolean }|null;
   progressReports:OwnerReport[]; hasSentProposal:boolean; sentAt:string|null;
+  /** The details franchising asked for in the app, still unanswered; null otherwise. `revision` is the inquiry revision `POST owner-details` expects. No staff name. */
+  detailsRequest:null|{ revision:number; askedAt:string; note:string; items:{ key:string; label:string; value:string }[] };
 };
 export type OwnerNotice = { id:string; inquiryId:string; title:string; message:string; at:string; read:boolean };
 export type OwnerUser = Pick<Staff,'id'|'name'|'email'|'role'|'position'|'division'|'phone'|'username'|'mustChangePassword'> & { /** SOA: their branch when listed today. */ branch?:string; /** Division Head: the branches they pick from when submitting. */ branches?:string[] };
@@ -52,7 +55,7 @@ export function ownerStatusLabel(record:InquiryRecord,state:ClientState):string{
   }
 }
 export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.now(),viewer?:string):OwnerClient{
-  const protection=protectionFor(record),sent=sentSubmission(record);
+  const protection=protectionFor(record),sent=sentSubmission(record),open=detailsRequestAnswerable(record)?openDetailsRequest(record):undefined;
   return {
     id:record.id,client:record.fields.company||'Client details pending',status:ownerStatusLabel(record,state),createdAt:record.createdAt,lastActivityAt:lastActivityAt(record),
     division:record.fields.division||'',branch:record.fields.branch||'',
@@ -61,6 +64,7 @@ export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.n
     protection:protection?{startedAt:protection.startedAt,expiresAt:protection.expiresAt,daysLeft:protectionDaysLeft(protection,now),held:hasPendingReport(record)}:null,
     progressReports:(record.progressReports||[]).map(report=>({id:report.id,submittedAt:report.recordedAt,summary:report.summary,reference:report.reference,status:reportStatus(report),decidedAt:report.decidedAt||null,rejectReason:reportStatus(report)==='rejected'?report.rejectReason||null:null,hasAttachment:!!report.attachment})).sort((a,b)=>b.submittedAt.localeCompare(a.submittedAt)),
     hasSentProposal:!!sent,sentAt:sent?.delivery?.at||null,
+    detailsRequest:open?{revision:record.revision,askedAt:open.updatedAt||open.at,note:open.note||'',items:(open.items||[]).map(key=>({key,label:detailLabel(key,!!state.unit),value:record.fields[key]||''}))}:null,
   };
 }
 /** The clients this Division Head / SOA may see: their own, plus (Division Head) their division's SOAs' clients. */
@@ -74,7 +78,7 @@ async function owned(user:Staff):Promise<InquiryRecord[]>{
 async function dtos(records:InquiryRecord[],viewer?:string):Promise<OwnerClient[]>{
   await synchronizeInquiryIndex(); // a write: before the reads below
   const now=Date.now(),result:OwnerClient[]=[];
-  for(const record of records)result.push(ownerClientDto(record,clientState(record,await matchingInquiries(record,false),now),now,viewer));
+  for(const record of records)result.push(ownerClientDto(record,await stateFor(record,false,now),now,viewer));
   return result.sort((a,b)=>b.lastActivityAt.localeCompare(a.lastActivityAt)||a.id.localeCompare(b.id));
 }
 /**
@@ -145,7 +149,7 @@ export async function listOwnerClients(user:Staff){
   const records=await owned(user);await ownerReminders(user,ownOnly(user,records));
   return dtos(records,user.id);
 }
-async function ownedRecord(user:Staff,id:string){
+export async function ownedRecord(user:Staff,id:string){
   const row=await db.get<{data:string}>('SELECT data FROM inquiries WHERE id=?',id);
   const record=row?JSON.parse(row.data) as InquiryRecord:undefined;
   // Missing and not-yours look identical.

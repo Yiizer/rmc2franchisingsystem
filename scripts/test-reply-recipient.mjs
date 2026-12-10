@@ -35,14 +35,9 @@ async function proposalSent(id) { // a submitted v1 (with a stale recipient over
 }
 /** Runs the three outcomes on three fresh copies of one scenario and checks each went to `expected`. */
 async function threeOutcomes(label, make, expected, edit) {
-  const [forDetails, forDecline, forProposal] = [await make(), await make(), await make()];
-  for (const record of [forDetails, forDecline, forProposal])if (edit) await patch(record.id, edit);
-  // request missing details
-  await start(forDetails.id);
-  const before = sent.length;
-  const details = await service.requestDetails(forDetails.id, cryssa, { revision: (await t.get(forDetails.id)).revision, body: 'Please send the employee list.' });
-  assert.equal(sent.length, before + 1); assert.equal(lastTo(), expected, label + ' details');
-  assert.equal(details.detailRequests.at(-1).to, expected); assert.match(await emlText(details.detailRequests.at(-1).file), new RegExp('To: ' + expected.replace('.', '\\.'), 'i'));
+  const [forDecline, forProposal] = [await make(), await make()];
+  for (const record of [forDecline, forProposal])if (edit) await patch(record.id, edit);
+  let before = sent.length; // (details are asked in the app now and send no email)
   // decline with the email
   const declined = await registration.declineInquiry(forDecline.id, head, { revision: (await t.get(forDecline.id)).revision, reason: 'Outside our territory.', email: { send: true, body: 'We cannot take this request.' } });
   assert.equal(lastTo(), expected, label + ' decline'); assert.equal(sent.at(-1).subject, 'Request declined — ' + declined.fields.company); assert.equal(sent.at(-1).kind, 'decline');
@@ -63,7 +58,7 @@ async function threeOutcomes(label, make, expected, edit) {
   assert.equal(probe.source.sender, 'original.sender@agents.example'); assert.equal(probe.source.origin, 'email'); assert.equal(probe.email.to, 'original.sender@agents.example');
   assert.equal(recipient.replyRecipient(probe), 'original.sender@agents.example');
   await threeOutcomes('email-imported', () => uploaded('original.sender@agents.example', { origin: 'email' }), 'original.sender@agents.example', r => { r.fields.agentEmail = 'edited.later@elsewhere.example'; r.email.to = 'edited.later@elsewhere.example'; });
-  t.pass('Email-imported: after agentEmail is edited, decline, request-details and proposal-sent still go to the original sender');
+  t.pass('Email-imported: after agentEmail is edited, decline and proposal-sent still go to the original sender');
 }
 
 // ---------- 2. A manual entry: the agent email on the record IS the sender ----------
@@ -94,9 +89,6 @@ async function threeOutcomes(label, make, expected, edit) {
   const bare = await uploaded('x@example.com');
   await patch(bare.id, r => { delete r.source.origin; delete r.source.sender; r.source.fields.agentEmail = ''; });
   await start(bare.id);
-  assert.equal(await t.status(service.requestDetails(bare.id, cryssa, { revision: (await t.get(bare.id)).revision, body: 'Details please' })), 422, 'no reply address: refused');
-  const refused = await service.requestDetails(bare.id, cryssa, { revision: (await t.get(bare.id)).revision, body: 'Details please' }).catch(e => e);
-  assert.equal(refused.message, 'No reply address on this inquiry.');
   assert.equal(await t.status(registration.declineInquiry(bare.id, cryssa, { revision: (await t.get(bare.id)).revision, reason: 'Not eligible at all.', email: { send: true, body: 'No.' } })), 422);
   assert.notEqual((await t.get(bare.id)).status, 'Declined', 'the decline is not recorded when there is no address');
   t.pass('Legacy records use the original form’s agent email; with no safe address the send is refused (422 "No reply address on this inquiry.")');
@@ -154,7 +146,7 @@ async function threeOutcomes(label, make, expected, edit) {
   const read = name => readFileSync('lib/operations/' + name, 'utf8');
   const code = readdirSync('lib/operations').filter(name => name.endsWith('.ts')).map(name => [name, read(name)]);
   const sends = code.flatMap(([name, text]) => [...text.matchAll(/\.send\(\{[^}]*?\bto:([^,}]+)/g)].map(match => [name, match[1].trim()]));
-  assert.ok(sends.length >= 3);
+  assert.ok(sends.length >= 2); // the proposal reply and the decline (details are asked in the app now)
   for (const [name, expr] of sends)assert.ok(['draft.to', 'mail.email.to'].includes(expr), name + ' sends to ' + expr);
   const service = read('service.ts'), registration = read('registration-actions.ts');
   assert.equal(/fields\.agentEmail/.test(service.replace(/documentIssues|agentEmail\?\.trim\(\)\.toLowerCase\(\)/g, '')) && /to:\s*record\.fields\.agentEmail/.test(service), false, 'service.ts does not build a To from fields.agentEmail');

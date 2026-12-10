@@ -1,3 +1,4 @@
+import { getOrganizationList } from './organization-list';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {db,AppError,transaction} from './database';
@@ -60,7 +61,7 @@ async function collection():Promise<Collection>{
  const distinctAgents=(names:string[])=>[...new Map(names.filter(Boolean).map(n=>[normalizeClient(n),n])).values()];
  for(const [key,rows] of buckets){rows.sort((a,b)=>(b.dateISO||'').localeCompare(a.dateISO||'')||b.source_row-a.source_row||a.id.localeCompare(b.id));const latest=rows[0];members.set(key,rows.map(r=>r.id));clients.set(key,{...latest,key,source:'historical',recordCount:rows.length,agents:distinctAgents(rows.map(r=>r.agent)),group:statusGroup(latest.statusKey),statusLabel:statusGroup(latest.statusKey)==='won'?directoryGroups.won.label:statusStyles[latest.statusKey].label,protectionDays:null,historicalIds:rows.map(r=>r.id),...place(table,latest.branch,rows.map(r=>r.sheet))});}
  const indexed=await db.all(`SELECT s.data,${jsonRaw(db,'i.data','fields')} AS fields,${jsonText(db,'i.data','notes')} AS notes FROM inquiry_summaries s JOIN inquiries i ON i.id=s.id`) as {data:string;fields:string;notes:string}[];
- const records=indexed.map(r=>({...JSON.parse(r.data),fields:JSON.parse(r.fields),notes:r.notes||''})) as InquiryRecord[];const states=clientStates(records);
+ const records=indexed.map(r=>({...JSON.parse(r.data),fields:JSON.parse(r.fields),notes:r.notes||''})) as InquiryRecord[];const states=clientStates(records,undefined,await getOrganizationList());
  const reviews=await db.all(`SELECT inquiry_id,historical_id,identity,outcome FROM historical_reviews ORDER BY ${rowOrder(db)}`) as {inquiry_id:string;historical_id:string;identity:string;outcome:string}[];
  const reviewMap=new Map(reviews.map(r=>[r.inquiry_id+'|'+r.historical_id,r]));
  const liveBuckets=new Map<string,InquiryRecord[]>();

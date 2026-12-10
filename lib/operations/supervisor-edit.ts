@@ -10,7 +10,7 @@ export async function beginSupervisorEdit(id:string,user:Staff,input:unknown){
   if(!canApproveProposal(user))throw new AppError('An approving supervisor is required.',403);
   const body=z.object({revision:z.number().int(),version:z.number().int()}).strict().parse(input);
   return await transaction(async()=>{
-    const record=await inquiry(id);if(record.revision!==body.revision)throw new AppError('Reload the latest submitted version.',409);await assertClientReady(record);
+    const record=await inquiry(id);if(record.revision!==body.revision)throw new AppError('Reload the latest submitted version.',409);await assertClientReady(record,false,true); // a missing unit is what the supervisor opens it to fix; submitting and approving stay strict
     const latest=record.submissions.at(-1);
     if(record.status!=='Awaiting approval'||!latest||latest.version!==body.version||latest.decision)throw new AppError('This proposal is no longer awaiting a decision.',409);
     const template=(await catalog()).find(template=>template.id===latest.generated.templateId);
@@ -29,7 +29,7 @@ export async function cancelSupervisorEdit(id:string,user:Staff,input:unknown){
   const body=z.object({revision:z.number().int()}).strict().parse(input);
   if(!canApproveProposal(user))throw new AppError('An approving supervisor is required.',403);
   return await transaction(async()=>{
-    const record=await inquiry(id);if(record.revision!==body.revision||record.status!=='Supervisor editing')throw new AppError('Reload the proposal before canceling edits.',409);await assertClientReady(record);await requireInquiryHandler(id,user);
+    const record=await inquiry(id);if(record.revision!==body.revision||record.status!=='Supervisor editing')throw new AppError('Reload the proposal before canceling edits.',409);await assertClientReady(record,false,true);await requireInquiryHandler(id,user);
     const latest=record.submissions.at(-1)!;
     if(record.customization)record.customizationArchive=[...(record.customizationArchive||[]),structuredClone(record.customization)];
     record.fields=structuredClone(latest.fields);record.email=structuredClone(latest.email);record.emailOverrides=[...latest.emailOverrides];record.generated=structuredClone(latest.generated);record.templateId=latest.generated.templateId;record.customization=latest.generated.customization?structuredClone(latest.generated.customization):undefined;record.notes=latest.notes;

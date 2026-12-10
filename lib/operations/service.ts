@@ -12,7 +12,8 @@ import type { DeliveryMode, SendResult } from './mail-transport';
 import { z } from 'zod';
 import { AppError, allUsers, audit, catalog, db, inquiry, notify, persist, transaction } from './database';
 import { forUpdate, jsonMerge, jsonText } from './sql-dialect';
-import { lockRegistry, lockedInquiry, matchingInquiries } from './inquiry-index';
+import { lockRegistry, lockedInquiry, matchingInquiries, reviewFor } from './inquiry-index';
+import { DETAIL_ITEM_KEYS, detailLabel, openDetailsRequest } from './detail-items';
 import { isAppError } from './errors';
 import { MIME, deleteQuietly, files } from './file-store';
 import { templateBytes } from './template-source';
@@ -84,7 +85,7 @@ export async function saveDraft(id:string,user:Staff,input:unknown) {
     catch(error){earlyError=error;}
   }
   return await transaction(async()=>{
-    const record=await lockedInquiry(id,current=>{try{return {source:current.source,fields:proposalFields(body.fields,current.source.fields)};}catch{return undefined;}});checkRevision(record,body.revision);await assertClientReady(record,true);
+    const record=await lockedInquiry(id,current=>{try{return {source:current.source,fields:proposalFields(body.fields,current.source.fields)};}catch{return undefined;}});checkRevision(record,body.revision);await assertClientReady(record,true,true);
     const registered=protectionFor(record);if(registered&&body.fields.agentEmail?.trim().toLowerCase()!==registered.agentEmail.trim().toLowerCase())throw new AppError('The registered agent cannot be changed during the client protection period.',409);
     if(!canEditInquiry(user,record))throw new AppError('This version is locked for review or has already been approved.',409);await requireInquiryHandler(id,user);
     for(const [label,next,current] of [['agent reply email',body.fields.agentEmail,record.fields.agentEmail],...(toOverride?[['reply recipient',body.email.to,record.email.to] as const]:[])] as const)if(next&&next!==current&&!isSafeEmail(next))throw new AppError('Enter one valid '+label+' (no commas, semicolons, spaces or brackets).',400);
@@ -135,7 +136,7 @@ export async function submit(id:string,user:Staff,revision:number) {
 export async function decide(id:string,user:Staff,input:unknown) {
   canReview(user);const body=z.object({revision:z.number().int(),version:z.number().int(),action:z.enum(['approve','return']),note:z.string().max(10000),flags:z.array(z.string().max(150)).max(30),failSend:z.boolean().optional(),customizationReviewed:z.boolean().optional()}).parse(input);
   const result=await transaction(async()=>{
-    const record=await lockedInquiry(id);checkRevision(record,body.revision);await assertClientReady(record);const latest=record.submissions.at(-1);
+    const record=await lockedInquiry(id);checkRevision(record,body.revision);await assertClientReady(record,false,body.action==='return');const latest=record.submissions.at(-1); // a return only sends it back: a missing unit must not trap the proposal in review; approving stays strict
     if(record.status!=='Awaiting approval'||!latest||latest.version!==body.version||latest.decision)throw new AppError('Another reviewer has already decided this proposal. Refresh the queue.',409);
     if(body.action==='approve'&&latest.generated.customization&&!body.customizationReviewed)throw new AppError('Review and acknowledge the customized content before approving.');
     if(body.action==='approve'&&latest.generated.customization&&body.flags.some(flag=>flag.startsWith('Custom edit ')))throw new AppError('Return flagged customized edits for correction before approving.');
@@ -303,45 +304,35 @@ export async function confirmNotSent(id:string,user:Staff,input:unknown) {
   });
 }
 export const failureStatus=(failure:MailFailure)=>failure.code==='RATE_LIMITED'?429:422;
+const detailsSchema=z.object({revision:z.number().int(),items:z.array(z.string().max(60)).min(1).max(30),note:z.string().trim().max(2000).default('')}).strict();
+/**
+ * In-app "Request missing details" (PO 2026-12-10), replacing the email. Staff tick what is missing; the owning Division Head / SOA gets an in-app
+ * notice and a push and answers in My Clients (owner-details.ts). No email is sent. One request is open at a time: a new one replaces the open
+ * one's items (the audit history keeps the earlier ones). Starts the client protection as before.
+ */
 export async function requestDetails(id:string,user:Staff,input:unknown) {
-  canPrepare(user);const body=z.object({revision:z.number().int(),body:z.string().min(1).max(20000)}).parse(input);
-  await recoverStuckMail();
-  const outboxId=randomUUID(),file='outbox/'+outboxId+'.eml';
-  // Client keys, then the lease, before assertClientReady's duplicate check (idx-sync): lock order ck: → lease: → idx-sync.
-  const draft=await transaction(async()=>{const record=await lockedInquiry(id);checkRevision(record,body.revision);await db.lock('lease:'+id);await assertClientReady(record);if(record.supervisorEdit||!canEditInquiry(user,record))throw new AppError('The submitted proposal is locked.',409);await requireInquiryHandler(id,user);
-    const email=mailSchema.parse({to:replyRecipient(record),subject:'Details needed — '+record.fields.company,body:body.body});
-    await db.run("UPDATE outbox SET status='failed' WHERE inquiry_id=? AND kind='details' AND status='ready'",id);
-    if(await db.get("SELECT 1 FROM outbox WHERE inquiry_id=? AND kind='details' AND status='sending'",id))throw new AppError('A details request is already being sent for this inquiry.',409);
-    const version=((await db.get("SELECT MAX(version) AS v FROM outbox WHERE inquiry_id=? AND kind='details'",id) as {v:number|null}).v||0)+1;
-    const now=new Date().toISOString();
-    await db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)',outboxId,id,version,'details','sending',JSON.stringify({id:outboxId,createdAt:now,sendingAt:now,email,error:''}));
-    return email;
+  canPrepare(user);const body=detailsSchema.parse(input);
+  const unknown=body.items.filter(key=>!DETAIL_ITEM_KEYS.includes(key));if(unknown.length)throw new AppError('These details cannot be requested: '+unknown.join(', '),400);
+  return await transaction(async()=>{
+    // Client keys, then the lease, before assertClientReady's duplicate check (idx-sync): lock order ck: → lease: → idx-sync.
+    const record=await lockedInquiry(id);checkRevision(record,body.revision);await db.lock('lease:'+id);
+    await assertClientReady(record,false,true); // a missing unit is exactly what this asks for
+    if(record.supervisorEdit||!canEditInquiry(user,record))throw new AppError('The submitted proposal is locked.',409);await requireInquiryHandler(id,user);
+    if(!record.ownerId)throw new AppError('Link this inquiry to a Division Head or SOA first.',409);
+    const owner=(await allUsers()).find(person=>person.id===record.ownerId&&isOwnerScoped(person));
+    if(!owner?.active)throw new AppError('The linked Division Head or SOA account is not active. Link another account first.',409);
+    const unit=(await reviewFor(record)).unit;
+    const items=[...new Set(unit&&!body.items.includes('company')?['company',...body.items]:body.items)];
+    const labels=items.map(key=>detailLabel(key,!!unit)),at=new Date().toISOString(),revision=record.revision,open=openDetailsRequest(record);
+    // While the unit is missing the inquiry stays unregistered, so the owner's answer is checked (and held) like any new request; protection starts on a later request or the proposal.
+    if(!unit)startClientProtection(record,at,'details');
+    if(open){const before=(open.items||[]).map(key=>detailLabel(key)).join(', ');Object.assign(open,{items,note:body.note,body:body.note,ownerId:record.ownerId,updatedAt:at});audit(record,user,'Changed the details request to the agent in the app',[{field:'Details requested',before,after:labels.join(', ')}]);}
+    else{record.detailRequests.push({at,actorId:user.id,to:'',body:body.note,file:'',channel:'app',items,note:body.note,ownerId:record.ownerId});audit(record,user,'Requested missing details from the agent in the app: '+labels.join(', '));}
+    record.status='Waiting for agent details';
+    await persist(record,revision);
+    await notify(record,'Details needed',`${record.fields.company||'Your client'} · franchising needs: ${labels.join(', ')}.`,[record.ownerId],true);
+    return record;
   });
-  const config=mailConfig();
-  const settle=(status:string,error:string)=>db.run(`UPDATE outbox SET status=?,data=${jsonMerge(db,'data',['error'])} WHERE id=?`,status,error,outboxId);
-  let result:SendResult;
-  try{
-    await reserveSend(config,'details',outboxId);
-    result=await mailTransport(config).send({messageId:outboxId,to:draft.to,subject:draft.subject,body:draft.body,attachments:[],kind:'details'});
-  }catch(error){
-    const failure=toFailure(error);await settle(failure.uncertain?'uncertain':'failed',failure.safeReason);
-    throw new AppError(failure.uncertain?failure.safeReason+' The message may have been delivered; check the mailbox before sending again. The inquiry status was not changed.':failure.safeReason+' The request was not sent and the inquiry status was not changed.',failureStatus(failure));
-  }
-  try{
-    const text=deliveryText(config,result);
-    if(result.dryRun){
-      // Dry run: no status, protection or detailRequests change. Only a marker so the UI can offer the built message.
-      const stored=await storeEml('outbox/'+outboxId+'.dry-run.eml',result.eml);
-      return await transaction(async()=>{const record=await inquiry(id),revision=record.revision;record.mailDryRun={at:result.at,kind:'details',file:stored};audit(record,user,'Details request: '+text.audit);await persist(record,revision);await settle('dryrun','');return record;});
-    }
-    const stored=await storeEml(file,result.eml);
-    return await transaction(async()=>{const record=await inquiry(id),revision=record.revision,at=new Date().toISOString();
-      startClientProtection(record,at,'details');record.detailRequests.push({at,actorId:user.id,to:draft.to,body:body.body,file:stored});record.status='Waiting for agent details';delete record.mailDryRun;
-      audit(record,user,'Requested missing information from the agent — '+text.audit);await persist(record,revision);await settle('sent','');return record;});
-  }catch{
-    await settle('uncertain','The email was sent but the result could not be saved.');
-    throw new AppError(result.dryRun?'The dry run could not be recorded.':'The request was sent but could not be recorded. Check the mailbox before sending again.',409);
-  }
 }
 /** Inquiries a Division Head / SOA may submit in 24 hours. */
 const OWNER_DAILY_INTAKE=20;

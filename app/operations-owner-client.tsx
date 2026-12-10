@@ -7,6 +7,7 @@ import type { OwnerClient, OwnerReport } from '@/lib/operations/owner-view';
 import { api, endpoint, Modal } from './operations-common';
 import { manilaDate, OwnerStatus, protectionView } from './operations-owner-chip';
 import { SkeletonPage } from './operations-skeleton';
+import DetailsNeeded from './operations-owner-details';
 
 const MAX_BYTES = 7 * 1024 * 1024;
 const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
@@ -115,6 +116,7 @@ export default function ClientPage({ id, initial, onBack, onChanged, now }: { id
     {error && <p className="ops-message amber" role="alert">We couldn’t refresh this client. <button className="ops-btn" onClick={() => void load()}>Try again</button></p>}
     <div className="ops-oc-grid">
       <div className="ops-oc-main">
+        <DetailsNeeded client={client} onReload={() => void load()} onSent={next => { setClient(next); onChanged(); }} />
         <section className={panelCls} aria-label="Protection">
           <div className="ops-client-protection-main"><span className="ops-client-shield" aria-hidden="true">{view.tone === 'expired' ? <Archive size={25} /> : view.tone === 'held' ? <LockKeyhole size={25} /> : <ShieldCheck size={25} />}</span>
             <div className="ops-client-agent"><span>Protection</span>

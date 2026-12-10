@@ -4,9 +4,10 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import path from 'node:path';
+import {existsSync} from 'node:fs';
 import {chromium} from 'playwright-core';
 const base='http://127.0.0.1:5190',out='test-results/exclusive-handling';await mkdir(out,{recursive:true});
-const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(existsSync),headless:true});
 const checks=[],errors=[];let page,db;
 const pass=message=>{checks.push(message);console.log('PASS '+message);};
 async function login(who){const ctx=await browser.newContext({viewport:{width:1440,height:950}});ctx.setDefaultTimeout(45000);assert.ok((await ctx.request.post(base+'/api/operations/login',{data:{email:who+'@rmc2.local',password:'Rmc2Local!2026'}})).ok());return ctx;}
@@ -28,7 +29,7 @@ try{
  const race=await Promise.all([activity(c,r.id,ct,'start'),activity(j,r.id,jt,'start')]);assert.deepEqual(race.map(r=>r.status()).sort(),[200,423]);assert.equal((await state(c)).activity.filter(a=>a.inquiryId===r.id).length,1);{const now=await current(c,r.id);/* since 2026-11-08 a start writes one "Started handling" history entry (proposal stats); nothing else may change */assert.equal(now.history.filter(e=>e.action==='Started handling').length,1);assert.deepEqual({...now,history:now.history.filter(e=>e.action!=='Started handling')},r);r=now;}
  pass('Start handling is required, and simultaneous claims produce exactly one owner without changing saved records');
  await activity(c,r.id,ct,'leave');await activity(j,r.id,jt,'leave');assert.equal((await activity(c,r.id,ct,'start')).status(),200);
- for(const [action,data] of [['save',payload(r)],['customize',{revision:r.revision,templateId:'d023'}],['generate',{revision:r.revision}],['submit',{revision:r.revision}],['request-details',{revision:r.revision,body:'Please confirm details.'}],['chat',{revision:r.revision,question:'Compare the alternatives'}]]){
+ for(const [action,data] of [['save',payload(r)],['customize',{revision:r.revision,templateId:'d023'}],['generate',{revision:r.revision}],['submit',{revision:r.revision}],['request-details',{revision:r.revision,items:['employees'],note:'Please confirm details.'}]]){
    response=await j.request.post(base+'/api/operations/inquiries/'+r.id+'/'+action,{data});assert.equal(response.status(),423,action+': '+await response.text());
  }
  assert.deepEqual(await current(c,r.id),r);

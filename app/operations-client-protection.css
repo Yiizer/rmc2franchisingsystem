@@ -5,3 +5,29 @@
 
 .ops-comparison-explanation,.ops-comparison-evidence{padding:14px 16px;margin:0;line-height:1.6;background:var(--dk-bg-f5f8fc,#f5f8fc)}.ops-comparison-label{display:table;padding:3px 7px;border-radius:4px;font-weight:700;margin-top:5px}.ops-comparison-label.same{background:var(--dk-bg-e2f3e9,#e2f3e9);color:var(--dk-text-155d37,#155d37)}.ops-comparison-label.different{background:var(--dk-bg-fff0cb,#fff0cb);color:var(--dk-text-80520b,#80520b)}.ops-comparison-label.missing{background:var(--dk-bg-eef1f5,#eef1f5);color:var(--dk-text-526177,#526177)}.ops-close-request{border-top:1px solid var(--dk-line-dce3ed,#dce3ed);padding:16px;margin-top:16px}.ops-client-comparison .different td{background:var(--dk-bg-fffcf4,#fffcf4)}
 .ops-client-overlap{display:flex;gap:12px;align-items:flex-start;padding:13px 18px;margin-bottom:22px;background:var(--dk-bg-eaf2ff,#eaf2ff);border:1px solid var(--dk-line-b9cff0,#b9cff0);border-radius:7px;color:var(--dk-text-23539b,#23539b)}.ops-client-overlap svg{flex-shrink:0;margin-top:2px}.ops-client-overlap b{font-size:13px}.ops-client-overlap p{font-size:12px;margin:4px 0 0;color:var(--dk-text-3b5f96,#3b5f96);overflow-wrap:anywhere}.ops-client-overlap .ops-link{display:inline-flex;align-items:center;gap:3px;min-height:24px;color:var(--dk-text-1d4a8f,#1d4a8f);text-decoration:underline}
+
+/* Related units of one organization (related hold card). Tokens only. */
+.ops-related-options{display:block}
+.ops-related-options .ops-resolution-option:first-child{border-top:0}
+.ops-related-options .ops-resolution-icon{color:var(--ops-muted);flex:none;margin-top:2px}
+.ops-related-options .ops-resolution-option h3{font-weight:650;color:var(--ops-ink)}
+.ops-related-options .ops-resolution-option p{color:var(--ops-muted)}
+.ops-related-options .ops-btn{min-width:210px;justify-content:center}
+.ops-related-note{display:flex;gap:10px;align-items:flex-start}
+.ops-related-note svg{flex:none;margin-top:2px}
+.ops-related-exclude{display:inline-flex;align-items:center;min-height:40px;margin-top:4px}
+.ops-related-exclude[aria-disabled=true]{opacity:.6;cursor:not-allowed}
+.ops-app .ops-related-happens{list-style:disc outside;margin:0 0 4px;padding-left:20px;display:grid;gap:6px;font-size:13px;line-height:1.5;color:var(--ops-ink)}
+.ops-reason-body{display:grid;gap:10px;font-size:13px;line-height:1.5}
+@media(max-width:760px){
+  .ops-related-options .ops-resolution-option>div{grid-template-columns:1fr}
+  .ops-related-options .ops-resolution-option button{grid-column:1;grid-row:auto;width:100%;min-height:44px}
+}
+
+/* Unit not specified banner. */
+.ops-unit-banner .ops-unit-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+.ops-unit-banner .ops-unit-waiting,.ops-unit-banner .ops-unit-hint{margin-top:8px}
+.ops-unit-banner .ops-btn[aria-disabled=true]{cursor:not-allowed}
+.ops-unit-banner>div{min-width:0}
+.ops-unit-banner p{overflow-wrap:anywhere}
+@media(max-width:760px){.ops-unit-banner .ops-unit-actions .ops-btn{flex:1 1 100%;justify-content:center;min-height:44px}}

@@ -3,7 +3,7 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { AppError, db, jsonParam, transaction } from './database';
 import { deleteQuietly, files } from './file-store';
-import { isSafeEmail } from './mail-config';
+import { inboxImportOn, isSafeEmail } from './mail-config';
 import { intake, intakeFields } from './service';
 import { canReviewInbound } from './permissions';
 import { ownerForEmail } from './owners';
@@ -97,6 +97,7 @@ export const MAX_BYTES_PER_CHECK = 40 * 1024 * 1024;
 const FORM_TYPES: Record<string, string> = { xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pdf: 'application/pdf' };
 
 function imapSettings() {
+  if (!inboxImportOn()) return undefined; // reading new inquiries from the inbox is off unless RMC2_INBOX_IMPORT=on (PO 2026-12-10)
   const clean = (v?: string) => (v ?? '').trim();
   if (clean(process.env.RMC2_MAIL_MODE).toLowerCase() !== 'smtp') return undefined;
   const user = clean(process.env.RMC2_SMTP_USER), pass = clean(process.env.RMC2_SMTP_APP_PASSWORD).replace(/\s+/g, '');

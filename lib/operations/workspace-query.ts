@@ -4,14 +4,15 @@ import { z } from 'zod';
 import { allUsers, AppError, catalog, databaseLabel, db, inquiry } from './database';
 import { activeInquiryActivity, pruneActivityThrottled } from './activity';
 import { clientStates, protectionDaysLeft } from './client-rules';
-import { synchronizeInquiryIndex, matchingInquiries } from './inquiry-index';
-import { clientState } from './client-rules';
+import { synchronizeInquiryIndex, stateFor } from './inquiry-index';
+import { getOrganizationList } from './organization-list';
 import { packageRenderers } from './package-rendering';
 import { conversionName } from './document-renderer';
 import { mailStatus } from './mail-config';
 import { recoverStuckMail } from './service';
 import { canApproveProposal, canDecideProgressReport } from './permissions';
 import { nextWorkAction, unfinishedWork } from './work-progress';
+import type { OrganizationList } from './organizations';
 import type { InquiryRecord, InquirySummary, Notice, PageInfo, PendingProgressReport, Staff, WorkspaceUpdate } from './types';
 import { reportStatus } from './types';
 
@@ -30,10 +31,12 @@ const querySchema = z.object({
 const preparing = ['Preparing proposal', 'Needs correction', 'Waiting for agent details'];
 const reviewing = ['Awaiting approval', 'Supervisor editing'];
 const versions = async () => Object.fromEntries(((await db.all('SELECT scope,version FROM workspace_versions')) as {scope:string;version:number}[]).map(row => [row.scope,row.version]));
-let cache: {version:number; until:number; today:string; summaries:InquirySummary[]; states:ReturnType<typeof clientStates>; pendingReports:Omit<PendingProgressReport,'ownerName'>[]} | undefined;
+let cache: {version:number; orgStamp:string; until:number; today:string; summaries:InquirySummary[]; states:ReturnType<typeof clientStates>; pendingReports:Omit<PendingProgressReport,'ownerName'>[]} | undefined;
 
-async function collection(version: number, now: number) {
-  if (cache?.version === version && now < cache.until && cache.today === day(now)) return cache;
+async function collection(version: number, now: number, orgs: OrganizationList) {
+  // The organization list changes group holds and the missing-unit flag without touching any inquiry, so its stamp is part of the cache key.
+  const orgStamp = orgs.updatedAt ?? '';
+  if (cache?.version === version && cache.orgStamp === orgStamp && now < cache.until && cache.today === day(now)) return cache;
   // Runs inside a snapshot: the caller synchronised the index first. If a projection is queued the summaries lag the version
   // stamp, so this result is served once but not cached under that version.
   const projecting = !!await db.get('SELECT id FROM inquiry_index_pending LIMIT 1');
@@ -42,7 +45,7 @@ async function collection(version: number, now: number) {
   const historicalCounts=await historicalMatchCounts();
   const summaries: InquirySummary[] = rows.map(row => {const summary=JSON.parse(row.summary);return {...summary,historicalMatchCount:historicalCounts.get(summary.id)||0};});
   summaries.sort((a,b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
-  const states = clientStates(records, now);
+  const states = clientStates(records, now, orgs);
   let until = Infinity;
   for (const state of Object.values(states)) if (state.protection) {
     for (const deadline of [Date.parse(state.protection.expiresAt), Date.parse(state.protection.expiresAt) - 7 * 86400000]) {
@@ -54,7 +57,7 @@ async function collection(version: number, now: number) {
     inquiryId: record.id, company: record.fields.company || 'Client details pending', ownerId: record.ownerId, division: JSON.parse(rows[index].summary).fields?.division || '',
     reportId: report.id, submittedAt: report.recordedAt, summary: report.summary, reference: report.reference, sentAt: report.sentAt, hasAttachment: !!report.attachment, protectionExpiresAt: record.protection?.expiresAt,
   }))).sort((a, b) => a.submittedAt.localeCompare(b.submittedAt) || a.reportId.localeCompare(b.reportId));
-  const fresh = {version, until, today:day(now), summaries, states, pendingReports};
+  const fresh = {version, orgStamp, until, today:day(now), summaries, states, pendingReports};
   if (!projecting) cache = fresh;
   return fresh;
 }
@@ -68,7 +71,7 @@ export async function inquiryDetails(id:string) {
   await synchronizeInquiryIndex(); // a write: before the read-only snapshot
   const view = await db.snapshot(async () => {
     const record = await withHistoricalHold(await inquiry(id));
-    return {inquiry:record, clientState:clientState(record,await matchingInquiries(record,false))};
+    return {inquiry:record, clientState:await stateFor(record,false)};
   });
   return {...view, packageRenderers:await packageRenderers([view.inquiry])}; // file reads happen after the snapshot is released
 }
@@ -93,12 +96,12 @@ export async function workspaceView(user: Staff, params: URLSearchParams): Promi
 }
 
 async function workspaceSnapshot(user: Staff, query: z.infer<typeof querySchema>, mail: ReturnType<typeof mailStatus>): Promise<WorkspaceUpdate | {unchanged:true;cursor:string}> {
-  const now = Date.now(), revision = await versions(), data = await collection(revision.inquiries, now);
+  const now = Date.now(), revision = await versions(), orgs = await getOrganizationList(), data = await collection(revision.inquiries, now, orgs);
   const activity = await activeInquiryActivity();
   const metadataVersion = epoch + ':' + revision.metadata;
   // Lease heartbeat timestamps do not invalidate document/list payloads, while
   // ownership changes and expiry do. Time boundaries also invalidate idle views.
-  const cursor = createHash('sha256').update(JSON.stringify([epoch,user.id,revision,query.view,query.search,query.filter,query.division,query.sort,query.page,query.noticePage,query.selected,data.until,data.today,activity.map(a=>[a.inquiryId,a.userId,a.startedAt])])).digest('hex');
+  const cursor = createHash('sha256').update(JSON.stringify([epoch,user.id,revision,orgs.updatedAt??'',query.view,query.search,query.filter,query.division,query.sort,query.page,query.noticePage,query.selected,data.until,data.today,activity.map(a=>[a.inquiryId,a.userId,a.startedAt])])).digest('hex');
   if (query.cursor === cursor && query.metadataVersion === metadataVersion) return {unchanged:true,cursor};
   const users = await allUsers(), names = new Map(users.map(person=>[person.id,person.name]));
   const active = data.summaries.filter(record=>data.states[record.id].state!=='archived');

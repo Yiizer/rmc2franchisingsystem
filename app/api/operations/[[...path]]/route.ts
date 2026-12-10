@@ -5,6 +5,9 @@ import { assertItAdminRoute, assertOwnerScopedRoute } from '@/lib/operations/sco
 import { canManageTemplates, canSeeItConsole, isOwnerScoped } from '@/lib/operations/permissions';
 import { claimReminderSlot, runClaimedReminders, staffProtectionReminders, listOwnerClients, ownerBootstrap, ownerClient, ownerIntakeResult, ownerProposalFile, ownerReportFile } from '@/lib/operations/owner-view';
 import { setInquiryOwner } from '@/lib/operations/owners';
+import { getOrganizationList } from '@/lib/operations/organization-list';
+import { answerDetails } from '@/lib/operations/owner-details';
+import { excludeOrganization, linkOrganization, organizationSuggestions, readOrganizations, saveOrganizations, unlinkOrganization } from '@/lib/operations/organization-store';
 import { declineInquiry, transferWithBor, decideAgentTransfer, requestExpiredTransfer } from '@/lib/operations/registration-actions';
 import { beginSupervisorEdit, cancelSupervisorEdit } from '@/lib/operations/supervisor-edit';
 import { stageTemplate, publishTemplate, setTemplateActive, templateStage } from '@/lib/operations/template-admin';
@@ -32,7 +35,7 @@ import { isAppError } from '@/lib/operations/errors';
 import { isStorageError } from '@/lib/operations/file-store';
 import { customDocument, customEditsSchema } from '@/lib/operations/custom-documents';
 import { confirmNotSent, confirmSent, customize, decide, generate, intake, intakeFields, recoverStuckMail, requestDetails, retry, saveDraft, submit } from '@/lib/operations/service';
-import { mailStatus } from '@/lib/operations/mail-config';
+import { inboxImportOn, mailStatus } from '@/lib/operations/mail-config';
 import { sampleForm } from '@/lib/operations/forms';
 import { previewWorkbook } from '@/lib/operations/form-preview';
 import { fillDocx } from '@/lib/operations/documents';
@@ -90,7 +93,10 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
   await ensureReady();
   const route=(await context.params).path||[];ctx.route=route;
   if(route[0]==='login-options')return response({users:[]});
-  if(route[0]==='inbound'&&route[1]==='cron'){if(!cronAllowed(request.headers.get('authorization')))throw new AppError('Not allowed.',401);await runHealthSample();const inbox=await checkInbox();const reminders=await staffProtectionReminders().catch(()=>-1);return response({...inbox,reminders});}
+  if(route[0]==='inbound'&&route[1]==='cron'){if(!cronAllowed(request.headers.get('authorization')))throw new AppError('Not allowed.',401);await runHealthSample();const reminders=await staffProtectionReminders().catch(()=>-1);
+    // Reading new inquiries from the inbox is off unless RMC2_INBOX_IMPORT=on; the health sample and the protection reminders still run.
+    if(!inboxImportOn())return response({skipped:'off',reminders});
+    const inbox=await checkInbox();return response({...inbox,reminders});}
   const user=await staff(request);ctx.user=user;
   // The IT Admin: whitelist first, before any lookup (session is on it, so it can still pick the console).
   assertItAdminRoute(user,'GET',route);
@@ -117,8 +123,10 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
     if(await claimHealthSample())after(runHealthSample);
     return response(data);
   }
-  if(route[0]==='bootstrap'){await recoverStuckMail();const snap=await db.snapshot(async()=>{const notices=(await db.all('SELECT data FROM notifications') as {data:string}[]).map(r=>JSON.parse(r.data) as Notice).filter(n=>n.recipientIds.includes(user.id)).sort((a,b)=>b.at.localeCompare(a.at));return {notices,records:await inquiries(),users:await allUsers(),activity:await activeInquiryActivity(),templates:await catalog()};});const records=snap.records;return response({user,users:snap.users,inquiries:records,clientStates:clientStates(records),packageRenderers:await packageRenderers(records),activity:snap.activity,templates:snap.templates.map(({file,text,...t})=>({...t,text,file:''})),notifications:snap.notices,integrations:{database:databaseLabel(),gmail:'Local test mailbox · no real Gmail sends',documents:conversionName()},mail:mailStatus()});}
+  if(route[0]==='bootstrap'){await recoverStuckMail();const snap=await db.snapshot(async()=>{const notices=(await db.all('SELECT data FROM notifications') as {data:string}[]).map(r=>JSON.parse(r.data) as Notice).filter(n=>n.recipientIds.includes(user.id)).sort((a,b)=>b.at.localeCompare(a.at));return {notices,records:await inquiries(),users:await allUsers(),activity:await activeInquiryActivity(),templates:await catalog(),orgs:await getOrganizationList()};});const records=snap.records;return response({user,users:snap.users,inquiries:records,clientStates:clientStates(records,undefined,snap.orgs),packageRenderers:await packageRenderers(records),activity:snap.activity,templates:snap.templates.map(({file,text,...t})=>({...t,text,file:''})),notifications:snap.notices,integrations:{database:databaseLabel(),gmail:'Local test mailbox · no real Gmail sends',documents:conversionName()},mail:mailStatus()});}
   if(route[0]==='divisions')return response(await readDivisionTable(user));
+  if(route[0]==='organizations'&&route.length===1)return response(await readOrganizations(user));
+  if(route[0]==='organization-suggestions'&&route.length===1)return response(await organizationSuggestions(user));
   if(route[0]==='problem-reports'&&route.length===1)return response(await listProblemReports(user));
   if(route[0]==='push'&&!route[1])return response(await pushSettings(user));
   if(route[0]==='directory')return response(route[1]==='client'&&route[2]?await directoryClient(route[2]):route[1]?{record:await directoryRecord(route[1])}:await clientDirectory(request.nextUrl.searchParams));
@@ -163,6 +171,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
   // Division Heads / SOAs: whitelist first, before any lookup or write.
   if(isOwnerScoped(user)){
     assertOwnerScopedRoute(user,'POST',route);
+    if(route[0]==='owner-details'&&route.length===1){const saved=await answerDetails(user,await json(request));return response({client:await ownerClient(user,saved.id)});}
     if(route[0]==='my-clients'){const form=await resolveUploads(user,await request.formData()),file=form.get('file');const text=(name:string)=>{const value=form.get(name);return typeof value==='string'&&value.trim()?value:undefined;};await addProgressReport(route[1],user,{requestId:text('requestId'),sentAt:text('sentAt'),summary:form.get('summary'),reference:form.get('reference')},file instanceof File?file:undefined);return response({client:await ownerClient(user,route[1])},201);}
   }
   if(route[0]==='uploads'&&route[1]==='start'&&route.length===2)return response(await startUpload(user,await json(request)));
@@ -184,6 +193,10 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
   if(route[0]==='template-publish')return response({template:await publishTemplate(user,await json(request))});
   if(route[0]==='template-active')return response({template:await setTemplateActive(user,await json(request))});
   if(route[0]==='divisions')return response(await saveDivisionTable(user,await json(request)));
+  if(route[0]==='organizations'&&route.length===1)return response(await saveOrganizations(user,await json(request)));
+  if(route[0]==='organization-link'&&route.length===1){const done=await linkOrganization(user,await json(request));return response({inquiry:await withHistoricalHold(done.inquiry),organizations:done.organizations});}
+  if(route[0]==='organization-exclude'&&route.length===1){const done=await excludeOrganization(user,await json(request));return response({inquiry:await withHistoricalHold(done.inquiry),organizations:done.organizations});}
+  if(route[0]==='organization-unlink'&&route.length===1)return response(await unlinkOrganization(user,await json(request)));
   if(route[0]==='problem-reports'&&route.length===1)return response(await submitProblemReport(user,await json(request),request.headers.get('user-agent')||''),201);
   if(route[0]==='problem-reports'&&route[1]&&route[2]==='status'&&route.length===3)return response(await updateProblemReport(user,route[1],await json(request)));
   if(route[0]==='push'&&route[1]==='subscribe')return response(await savePushSubscription(user,await json(request)));
@@ -232,3 +245,6 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     if(!result)throw new AppError('Action not found',404);return response({inquiry:await withHistoricalHold(result)});}
   throw new AppError('Route not found',404);
 }catch(error){return errorResponse(error,ctx);}}
+
+/** The organization list is replaced with PUT as well as POST (same handler, same checks). */
+export async function PUT(request:NextRequest,context:Context){return POST(request,context);}

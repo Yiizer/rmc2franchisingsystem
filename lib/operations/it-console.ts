@@ -2,7 +2,7 @@ import { AppError, allUsers, catalog, db } from './database';
 import { healthRows, type HealthRow, type HealthService } from './health-log';
 import { ALERT_TITLES } from './app-alerts';
 import { canSeeItConsole } from './permissions';
-import { mailStatus } from './mail-config';
+import { inboxImportOn, mailStatus } from './mail-config';
 import { jsonText } from './sql-dialect';
 import { inboundConnected } from './inbound';
 import { cleanPage, maskEmail, redact } from './redact';
@@ -181,7 +181,9 @@ async function serviceRows(rows: HealthRow[], now: number, inboxConnected: boole
     let row: Row = { service, name, tech, ...generic(service, mine, today, now), cells, counts };
     if (service === 'inbox' && !inboxConnected) {
       // No inbound mailbox is configured (inboundConnected: smtp mode with a user and app password): nothing to check, not a problem.
-      row = { service, name, tech, state: 'unknown', now: 'Not set up', say: 'No inbox is connected to the app yet.', problem: '', cells: Array(24).fill('none'), counts: counts.map(() => ({ ok: 0, failed: 0 })) };
+      row = inboxImportOn()
+        ? { service, name, tech, state: 'unknown', now: 'Not set up', say: 'No inbox is connected to the app yet.', problem: '', cells: Array(24).fill('none'), counts: counts.map(() => ({ ok: 0, failed: 0 })) }
+        : { service, name, tech, state: 'unknown', now: 'Off', say: 'Reading forms from the inbox is turned off.', problem: '', cells: Array(24).fill('none'), counts: counts.map(() => ({ ok: 0, failed: 0 })) };
     } else if (service === 'inbox') {
       // The app was in use (2 or more database samples that hour) and no inbox check worked: that hour is bad.
       const samples = Array(24).fill(0);
@@ -261,6 +263,7 @@ async function findSpike(perHour: number[], rows: HealthRow[], now: number) {
   if (change) {
     const time = manilaClock(Date.parse(change.at));
     if (change.ref === 'divisions') label = `The spike at ${at} started right after the division list was changed at ${time}.`;
+    else if (change.ref === 'organizations') label = `The spike at ${at} started right after the organization list was changed at ${time}.`;
     else { const template = (await catalog().catch(() => [])).find(item => item.id === change.ref); label = `The spike at ${at} started right after the template "${template?.name || change.ref}" was published at ${time}.`; }
   }
   return { hour, label };
@@ -287,6 +290,7 @@ function sentence(event: Event, viewer: Staff, names: Names, templates: Map<stri
   if ((m = /^Reset password and signed out (?:SOA )?(\S+)/.exec(action))) return `${who} reset ${whose(m[1])} password.${names.get(actor)?.role === 'Admin' ? ' The Head was told.' : ''}`;
   if ((m = /^Unlocked sign-in for (\S+)$/.exec(action))) return `${who} unlocked ${person(m[1])}.`;
   if (/^Updated the division table\b/.test(action)) return `${who} changed the division list.`;
+  if (/^Updated the organization list\b/.test(action)) return `${who} changed the organization list.`;
   if ((m = /^Published template (\S+)/.exec(action))) return `${who} published the template ${template(m[1])}.`;
   if ((m = /^Staged template (\S+)/.exec(action))) return `${who} uploaded a new version of the template ${template(m[1])}.`;
   if ((m = /^(Activated|Retired) template (\S+)$/.exec(action))) return `${who} ${m[1] === 'Activated' ? 'turned on' : 'retired'} the template ${template(m[2])}.`;

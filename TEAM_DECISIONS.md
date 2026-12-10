@@ -465,3 +465,87 @@ Format: **Decision** — why — where it applies.
   longer quote typed or crash text.
 - Deferred: the 5-minute health check on production (needs Pro; runbook step), storage-used totals, page-speed tracking.
 
+
+## 2026-12-06: AI proposal checker returns; related companies (PO, still being planned)
+- **Why:** a client's branch can get a proposal through one agent, then its parent company inquires through another agent. Today's
+  duplicate hold (`duplicateClients`, same normalized company or same file) treats them as different clients, so two agents work
+  one client group and the group can be quoted different terms.
+- **Supervisor decides (PO 2026-12-06).** When a new inquiry looks related to an already protected client (branch ↔ parent, or two
+  branches of one group), it is held for a supervisor. The supervisor picks who keeps the client; there is no automatic
+  "first agent wins" for related companies. Exact same-company holds keep today's rules.
+- **Direction agreed for discussion, not yet built:** the AI only flags; it never changes rates, approves, holds or moves protection.
+  It reads only RMC2's own material (catalog, templates, rate and protection rules) and every finding must name its RMC2 source,
+  or it is dropped. Candidates for related companies come from our own data (similar names, email domain, address, contacts); a
+  supervisor's confirmation is saved as a company-group link so the rules catch it next time without AI.
+- **Same terms across a group (PO 2026-12-06).** Once companies are linked as one group, a new proposal for any of them is
+  checked against what the rest of the group was already quoted (plan, rates, benefits). A difference is flagged for the
+  supervisor with the earlier proposal to compare; the check never changes the proposal itself.
+- **RMC2 standards = the plan catalog and the proposal templates (PO 2026-12-06).** The checker reads only
+  `resources/private/catalog.json` and the proposal templates (the D0xx Word files), nothing else.
+- **AI provider approved: Claude (Anthropic API) (PO 2026-12-06).** Start on Claude Sonnet 5.5; compare Claude Haiku 5.5 on real
+  past proposals before go-live and switch if it catches the same problems. Rough cost at 200 / 500 / 1,500 inquiries a month:
+  Sonnet about US$20 / 50 / 150, Haiku about US$2 / 5 / 15 (Oct 2026 list prices, estimate only). The client owns and pays the
+  account, with a monthly spend limit; ask Anthropic for zero data retention. The API key is a server-only secret.
+- **Account owner changed (PO 2026-12-10):** the PO creates a separate Anthropic account for this system (not the client's).
+  Spend limit US$25 a month to start (about 100+ inquiries a month ≈ US$10–15 on Sonnet 5.5); review after the first month.
+- **Policy answers (PO 2026-12-10, "go with your recommendations"):** a supervisor may give a related client to the new agent while
+  the old protection runs (the old registration closes as "transferred"); an AI suggestion holds only when it says "same group" and
+  the other client is protected by a different agent; old-sheet accounts can join groups; approving supervisors and the Head link
+  groups; same terms = plan, rates and benefits; group proposals from the last 12 months count; the losing agent gets an in-app
+  notice; AI results are for employees and supervisors only. Full list in
+  `docs/superpowers/specs/2026-12-06-ai-checker-company-groups.md`.
+- **Organizations and units (PO 2026-12-10).** A parent-organization list (DOST, DepEd, LGUs, company groups …) with its other
+  names; a matching account name joins the group automatically, so related units are always held like duplicates (never
+  auto-declined; the supervisor decides). An account name with no unit ("DOST" only) **blocks** the proposal until the agent says
+  which unit. The AI may use general knowledge only to recognise organizations (government or not, sector, parent, missing unit),
+  never to fill anything in. A sector mismatch with the form is flagged (today "DOST" alone is read as Private).
+- **Missing details are requested in the app, not by email (PO 2026-12-10),** from the owning Division Head / SOA, and reading new
+  inquiries from the inbox is turned off. Both are part of the AI checker plan.
+- **Built: Phase A + D1 (2026-12-10, tech lead, after code, security and QA review).** Rules settled while fixing the reviews:
+  - Once a client is protected, an agent's details answer may not rename it into a client another agent holds (refused, nothing saved).
+  - An open details request closes by itself when the proposal is submitted, approved or the inquiry is closed.
+  - A submitted proposal with no unit can still be returned or opened for a supervisor edit; it cannot be approved until the unit is given.
+  - Related units are decided only by an approving supervisor or the Head: the "different client", expired-transfer and BOR paths refuse them.
+  - Short names of 3–4 letters (DOLE, DOT, DOE …) match only when written in capitals, so "Dole Philippines Inc" is not the department.
+    An account name that is only the short name ("dost", "Dole") counts in any case and is held for its unit.
+    An all-capitals name ("JOHN DOE TRADING") can still match and is excluded by a supervisor.
+  - Removing a link or adding an exclusion frees the inquiries it was holding.
+  - The reason for unlinking is kept in a staff-only log on the organization list, never in the IT Admin's security log.
+  - Not changed: two organizations with equally long matching names, the first in the list wins.
+
+## 2026-12-10: Division Head / SOA portal round: no emails, Released, revisions, attached proposals (PO)
+- **Why:** everything between franchising and the Division Heads / SOAs now happens inside the system. The closed lists were
+  confusing, owners had no way to ask for a change, and Customize let staff rewrite template text that approvers then had to check
+  section by section.
+- **No emails except password resets.** Proposal delivery, the request-details email, the decline email and reading agent forms
+  from the Gmail inbox all stop, switched off by a setting (code kept, can be turned back on). Approval releases the proposal
+  straight into the owner's portal with an in-app notice; "Approved — sending" and "Approved — email failed" go away and records
+  stuck there become Released. A decline is an in-app notice with the reason. Missing details are asked and answered in the portal
+  (reply box + optional file); that piece is D1 of the AI checker plan. A proposal cannot be released until it has an owner
+  account. Inquiries come in only through Submit inquiry or a staff import.
+- **Forgot password by email (new; the only email the system sends).** "Forgot password?" on sign-in; single-use link, 30 minutes,
+  sets a new password and signs out every other session; the same answer whether or not the address has an account; every role
+  may use it; the Head / IT Admin manual reset stays. Every account needs a real mailbox.
+- **"Enrolled" is renamed "Released"** in the inquiry lists, filters and My Clients (stored status stays `Sent`). The Client
+  Directory's own "Enrolled" group is not touched.
+- **One Archives tab** replaces the closed section's "Enrolled" and "Archived" tabs, with filters Released, Declined, Expired and
+  Transferred. A released client whose protection ends shows under Expired. No Archives tab in the owner portal.
+- **Revision requests from the owner.** On a released proposal the Division Head / SOA ticks what to change: Proposal date, Title,
+  Client name, Position, Account name, Address, Agent name, Agent phone, Proposal content, Different template / plan; a note is
+  required. It goes to the staff member who prepared the proposal; the inquiry leaves Archives › Released and returns to the active
+  lists as "Revision requested", then goes through approval and is released again. The owner keeps the current PDF until then.
+  One open request per client, only while protection is active. Protection is not affected.
+- **Templates page for owners:** names and descriptions only, no viewing or customizing. The owner may mark a preferred template
+  on Submit inquiry; staff can change it.
+- **Attach proposal replaces Customize.** Staff either use the template as is (fill the 8 fields) or attach a finished PDF (PDF
+  only, up to 15 MB). It goes through approval with an "Attached proposal" label, and the inquiry fields stay required for the
+  directory and duplicate checks. Released customized proposals stay as they are; open customized drafts can be submitted as they
+  stand but their sections can no longer be edited.
+- **Character reference:** required name and Philippine mobile number on Submit inquiry, shown to staff only, not on the proposal,
+  not used for duplicate matching.
+- **Progress reports** stay as they are.
+- **AI (with the 6 Dec plan, built alongside this round):** it flags duplicates and related companies for a supervisor and checks
+  every proposal against the catalog and templates, **including attached PDFs** (reads their text; a PDF with no readable text shows
+  "AI check did not run: no readable text" and does not block). Same terms across a group is shown side by side for people to
+  compare. It only flags; people decide.
+- **Delivery:** each piece goes to the TEST version as soon as it is reviewed and checked, not as one big release.

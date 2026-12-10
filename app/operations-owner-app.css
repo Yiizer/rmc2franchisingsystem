@@ -174,3 +174,28 @@
 .ops-oc-filterbar select{min-height:40px;max-width:100%}
 .ops-oc-by{display:block;color:var(--ops-muted-text);font-size:12px}
 .ops-entry-field .ops-entry-locked{font-size:12px;color:var(--ops-muted-text)}
+
+/* Details needed (franchising asked this client's owner for details in the app). */
+.ops-oc-need{display:inline-flex;align-items:center;gap:5px;margin-top:6px;width:fit-content}
+.ops-oc-need-banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 16px}
+.ops-oc-need-banner svg{flex:none}
+.ops-oc-details{border-color:var(--ops-amber-line)}
+.ops-oc-details>.ops-card-head{background:var(--ops-amber-tint);border-bottom:1px solid var(--ops-amber-line)}
+.ops-oc-details h2{display:flex;align-items:flex-start;gap:10px;color:var(--ops-hold);font-size:var(--ops-text-lg);line-height:1.4}
+.ops-oc-details h2 svg{flex:none;margin-top:3px}
+.ops-oc-details-form{display:grid;gap:16px}
+.ops-oc-note-quote{margin:0;padding:10px 14px;border-left:3px solid var(--ops-amber-line);background:var(--ops-canvas);border-radius:0 var(--ops-radius) var(--ops-radius) 0;display:grid;gap:4px;overflow-wrap:anywhere}
+.ops-oc-note-quote small{font-weight:700;color:var(--ops-muted);text-transform:uppercase;letter-spacing:.04em;font-size:11px}
+.ops-oc-note-quote p{margin:0;white-space:pre-wrap}
+.ops-oc-field{display:grid;gap:6px;font-size:13px;font-weight:600;color:var(--ops-ink);min-width:0}
+.ops-oc-field input,.ops-oc-field textarea,.ops-oc-field select{width:100%;font-size:16px;font-weight:400;min-height:44px}
+.ops-oc-field textarea{min-height:88px}
+.ops-oc-field input[aria-invalid=true],.ops-oc-field textarea[aria-invalid=true],.ops-oc-field select[aria-invalid=true]{border-color:var(--ops-error)}
+.ops-oc-field small{font-weight:400;color:var(--ops-muted);font-size:12px;overflow-wrap:anywhere}
+.ops-oc-field .ops-oc-field-error{color:var(--ops-error);font-weight:600}
+.ops-oc-sent{display:flex;gap:12px;align-items:flex-start;padding:18px;background:var(--ops-done-tint);color:var(--ops-done);border:1px solid var(--ops-line);border-radius:var(--ops-card-radius)}
+.ops-oc-sent h2{margin:0 0 4px;font-size:var(--ops-text-lg);color:var(--ops-done)}
+.ops-oc-sent p{margin:0}
+.ops-oc-sent svg{flex:none;margin-top:2px}
+.ops-oc-sent:focus{outline:3px solid var(--ops-orange);outline-offset:3px}
+@media(max-width:760px){.ops-oc-details-form .ops-btn{width:100%;justify-content:center;min-height:44px}}

@@ -26,7 +26,7 @@ for (const [id, at] of [['old', new Date(Date.now() - 11 * 60000).toISOString()]
 // checkInbox needs a mailbox; call the release step through a check with no settings: it returns early, so run the SQL path directly.
 const before = Object.fromEntries((await db.all("SELECT id,state FROM inbound_messages WHERE id IN ('old','fresh','legacy')")).map(r => [r.id, r.state]));
 assert.deepEqual(before, { old: 'importing', fresh: 'importing', legacy: 'importing' });
-process.env.RMC2_MAIL_MODE = 'smtp'; process.env.RMC2_SMTP_USER = 'nobody@example.invalid'; process.env.RMC2_SMTP_APP_PASSWORD = 'x'; process.env.RMC2_IMAP_HOST = '127.0.0.1'; process.env.RMC2_IMAP_PORT = '1';
+process.env.RMC2_INBOX_IMPORT = 'on'; process.env.RMC2_MAIL_MODE = 'smtp'; process.env.RMC2_SMTP_USER = 'nobody@example.invalid'; process.env.RMC2_SMTP_APP_PASSWORD = 'x'; process.env.RMC2_IMAP_HOST = '127.0.0.1'; process.env.RMC2_IMAP_PORT = '1';
 const failed = await inbound.checkInbox().then(() => 'no error', e => e.status);
 assert.equal(failed, 503, 'an unreachable inbox answers 503');
 const after = Object.fromEntries((await db.all("SELECT id,state,data FROM inbound_messages WHERE id IN ('old','fresh','legacy')")).map(r => [r.id, r.state + (JSON.parse(r.data).importingAt ? '+at' : '')]));
@@ -34,7 +34,7 @@ assert.deepEqual(after, { old: 'new', fresh: 'importing+at', legacy: 'new' });
 const health = (await inbound.listInbound(head)).health;
 assert.equal(health.failures, 5); assert.match(health.lastError, /could not be reached/);
 t.pass('Stuck imports (older than 10 minutes, or from before this change) are released; an unreachable inbox is counted and explained');
-for (const key of ['RMC2_MAIL_MODE', 'RMC2_SMTP_USER', 'RMC2_SMTP_APP_PASSWORD', 'RMC2_IMAP_HOST', 'RMC2_IMAP_PORT']) delete process.env[key];
+for (const key of ['RMC2_INBOX_IMPORT', 'RMC2_MAIL_MODE', 'RMC2_SMTP_USER', 'RMC2_SMTP_APP_PASSWORD', 'RMC2_IMAP_HOST', 'RMC2_IMAP_PORT']) delete process.env[key];
 
 // 4. Workbook safety check before ExcelJS opens anything.
 const sample = await readFile('resources/franchise-form.xlsx').catch(() => null) || await readFile('test-results/Franchise-Form-Mabini-Integrated-School.xlsx');

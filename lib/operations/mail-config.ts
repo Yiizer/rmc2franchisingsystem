@@ -76,10 +76,13 @@ export function maskEmail(address: string) {
   const [local = '', domain = ''] = address.split('@');
   return local.slice(0, local.length > 2 ? 2 : 1) + '•••@' + domain;
 }
+/** Reading new inquiries from the email inbox is off unless RMC2_INBOX_IMPORT=on (PO 2026-12-10). */
+export const inboxImportOn = () => (process.env.RMC2_INBOX_IMPORT ?? '').trim().toLowerCase() === 'on';
 export function mailStatusFor(config: MailConfig): MailStatus {
-  if (config.mode === 'local') return { mode: 'local', env: 'local', label: 'LOCAL TEST MAILBOX · nothing is sent', dryRun: false, ...(config.warning ? { warning: config.warning } : {}) };
+  const inboxImport = inboxImportOn();
+  if (config.mode === 'local') return { mode: 'local', env: 'local', label: 'LOCAL TEST MAILBOX · nothing is sent', dryRun: false, inboxImport, ...(config.warning ? { warning: config.warning } : {}) };
   const redirectedTo = config.env === 'production' ? undefined : config.redirectTo.map(maskEmail).join(', ');
   const label = config.env === 'production' ? 'LIVE EMAIL' : 'TEST EMAIL · to ' + redirectedTo;
-  return { mode: 'smtp', env: config.env, label: label + (config.dryRun ? ' · DRY RUN, not sent' : ''), ...(redirectedTo ? { redirectedTo } : {}), dryRun: config.dryRun };
+  return { mode: 'smtp', env: config.env, label: label + (config.dryRun ? ' · DRY RUN, not sent' : ''), ...(redirectedTo ? { redirectedTo } : {}), dryRun: config.dryRun, inboxImport };
 }
 export const mailStatus = (): MailStatus => mailStatusFor(mailConfig());

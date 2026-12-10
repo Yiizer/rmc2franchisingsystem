@@ -8,7 +8,9 @@ import { setup } from './feedback-harness.mjs';
 
 const t = await setup('protection-reminders-employees');
 const [ownerView, clientService] = await Promise.all(['owner-view', 'client-service'].map(t.load));
-const { db, database } = t, DAY = 86400000, NOW = Date.now();
+// NOW is the latest 14:00 Manila time: "days left" counts Manila calendar days, so a 6.5-day fixture reads 7 days at any time of day.
+const { db, database } = t, DAY = 86400000, MANILA = 8 * 3600000;
+let NOW = Math.floor((Date.now() + MANILA) / DAY) * DAY - MANILA + 14 * 3600000; if (NOW > Date.now()) NOW -= DAY;
 const pushed = [];
 database.setNoticeHook(notice => { pushed.push(notice.id); });
 

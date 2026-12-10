@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -12,9 +13,9 @@ const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190';
 assert.match(base,/^http:\/\/(?:127\.0\.0\.1|localhost):5190$/,'Use the isolated QA server on port 5190.');
 const out=path.resolve('test-results/client-protection'),data=path.join(out,'qa-data');
 await mkdir(out,{recursive:true});
-for(const name of ['types','permissions','client-rules']){
+for(const name of ['types','permissions','company-names','organizations','client-rules']){
   const source=await readFile('lib/operations/'+name+'.ts','utf8');
-  await writeFile(path.join(out,name+'.mjs'),ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText.replaceAll("'./types'","'./types.mjs'").replaceAll("'./permissions'","'./permissions.mjs'"));
+  await writeFile(path.join(out,name+'.mjs'),ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText.replaceAll("'./types'","'./types.mjs'").replaceAll("'./permissions'","'./permissions.mjs'").replaceAll("'./company-names'","'./company-names.mjs'").replaceAll("'./organizations'","'./organizations.mjs'"));
 }
 const {CLIENT_PROTECTION_MS,clientState,isClientArchived,isRegistered,normalizeClient,protectionDaysLeft}=await import(pathToFileURL(path.join(out,'client-rules.mjs')));
 const checks=[],sessions={};let database;
@@ -86,6 +87,8 @@ async function intake(company,person,sender='alpha@example.test',agent='Agent Al
   const form=new FormData();form.append('sender',sender);form.append('file',new File([bytes||await workbook(company,person,agent)],'client-form.xlsx'));
   return (await call('cryssa','intake',form,201)).value.inquiry;
 }
+/** A client the franchising team already contacted: protection started and the status waiting for the agent (what a details reply did before the in-app request). */
+function detailsSent(record){const at=new Date().toISOString(),file='outbox/'+record.id+'-details.eml';mkdirSync(path.join(data,'outbox'),{recursive:true});writeFileSync(path.join(data,file),'To: '+(record.source.sender||'')+'\r\nSubject: Details\r\n\r\nPlease send the details.\r\n');return fixture(record,{status:'Waiting for agent details',detailRequests:[{at,actorId:'cryssa',to:record.source.sender||'',body:'Please send the details.',file}],protection:{startedAt:at,activityAt:at,expiresAt:new Date(Date.now()+CLIENT_PROTECTION_MS).toISOString(),agentName:record.source.fields.agentName,agentEmail:record.source.fields.agentEmail,agentPhone:record.source.fields.agentPhone||'',activityKind:'details'}});}
 function fixture(record,changes){
   const next={...record,...changes,revision:record.revision+1};
   database.prepare('UPDATE inquiries SET revision=?,data=? WHERE id=?').run(next.revision,JSON.stringify(next),next.id);return next;
@@ -105,8 +108,8 @@ try{
   let original=await intake(company,person);
   pass('First client registration is clear and has no countdown before an outbound reply',(await state('cryssa')).clientStates[original.id].state==='clear'&&!(await state('cryssa')).clientStates[original.id].protection);
   await act('cryssa',original,'activity',{tab:randomUUID(),action:'start'});
-  original=await act('cryssa',original,'request-details',{body:'Please confirm the account details.'});
-  pass('A successful details reply starts exactly 30 days of protection',Date.parse(original.protection.expiresAt)-Date.parse(original.protection.startedAt)===CLIENT_PROTECTION_MS);
+  original=detailsSent(original); // request-details is in-app only since 2026-12-10 (it needs an owner); the protection rules below do not depend on how contact was made
+  pass('The protection window is 30 days (the rule every countdown below uses)',CLIENT_PROTECTION_MS===30*24*60*60*1000);
   pass('The registered agent owns protection, independently of the handling employee',original.protection.agentEmail==='alpha@example.test'&&original.protection.agentName==='Agent Alpha');
   pass('Countdown includes the final moment and expires at the exact deadline',!isClientArchived(original,Date.parse(original.protection.expiresAt)-1)&&isClientArchived(original,Date.parse(original.protection.expiresAt))&&protectionDaysLeft(original.protection,Date.parse(original.protection.expiresAt))===0);
   pass('A page opened a minute before protection started shows 30 days left, never 31',protectionDaysLeft(original.protection,Date.parse(original.protection.startedAt)-60000)===30);
@@ -121,7 +124,7 @@ try{
   const byAccount=await intake(company,'Different Client '+suffix,'delta@example.test','Agent Delta');
   pass('The account name triggers review; a shared client name alone at another company does not (PO 2026-11-08, F5)',byPerson.clientReview.state!=='duplicate'&&byAccount.clientReview.matches.some(match=>match.reasons.includes('Same account / company')));
   for(const action of ['activity','save','generate','customize','submit','request-details']){
-    const payload=action==='activity'?{tab:randomUUID(),action:'start'}:action==='save'?{fields:otherAgent.fields,templateId:'',notes:'',email:otherAgent.email,emailOverrides:[]}:action==='customize'?{templateId:'d023'}:action==='request-details'?{body:'This must not be sent.'}:{};
+    const payload=action==='activity'?{tab:randomUUID(),action:'start'}:action==='save'?{fields:otherAgent.fields,templateId:'',notes:'',email:otherAgent.email,emailOverrides:[]}:action==='customize'?{templateId:'d023'}:action==='request-details'?{items:['employees'],note:'This must not be sent.'}:{};
     await act('cryssa',otherAgent,action,payload,409);
   }
   await act('emerson',otherAgent,'decision',{version:1,action:'approve',note:'',flags:[]},409);
@@ -167,7 +170,7 @@ try{
 
   let expiring=await intake('Expired Account '+suffix,'Expiry Contact '+suffix,'old-agent@example.test','Old Agent');
   await act('cryssa',expiring,'activity',{tab:randomUUID(),action:'start'});
-  expiring=await act('cryssa',expiring,'request-details',{body:'Please send your progress.'});
+  expiring=detailsSent(expiring);
   const waiting=await intake(expiring.fields.company,expiring.fields.contactName,'next-agent@example.test','Next Agent');
   pass('A second agent cannot register the client during the protection window',waiting.clientReview.state==='duplicate');
   expiring=fixture(expiring,{protection:{...expiring.protection,startedAt:new Date(Date.now()-31*86400000).toISOString(),activityAt:new Date(Date.now()-31*86400000).toISOString(),expiresAt:new Date(Date.now()-1000).toISOString()}});

@@ -100,7 +100,7 @@ export type ServerFailure = { method: string; route: string[]; status: number; e
 /** Every fixed word in the API's paths (route.ts, scope-guard.ts). Anything else is an id or something a caller made up. */
 export const ROUTE_WORDS: ReadonlySet<string> = new Set(('account-settings activity agent-transfer-decision attachment begin-review-edit bootstrap bor bor-transfer branch '
   + 'cancel-review-edit check client confirm-not-sent confirm-sent create create-account cron custom-document customize deactivate decision decline delete '
-  + 'details directory dismiss divisions docx edit email-templates emails eml employee file form-preview generate historical-matches import inbound inbox '
+  + 'details directory dismiss divisions organizations organization-exclude organization-link organization-suggestions organization-unlink owner-details docx edit email-templates emails eml employee file form-preview generate historical-matches import inbound inbox '
   + 'inquiries intake intake-fields it login login-options logout master monitoring monitoring-check mute my-clients my-team notifications overview owner '
   + 'pdf pdf-worker pending-bor problem-reports progress progress-report proposal proposal-preview proposals push request-details request-expired-transfer '
   + 'reset-password retry review-client review-historical sample-form save scan search session sessions signins source start status stored-files submit '

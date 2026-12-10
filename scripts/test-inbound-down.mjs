@@ -36,7 +36,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
 
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'; // the throwaway certificate only; this process talks to nothing else
-Object.assign(process.env, { RMC2_MAIL_MODE: 'smtp', RMC2_SMTP_USER: 'franchising@example.test', RMC2_SMTP_APP_PASSWORD: 'revoked-app-password', RMC2_IMAP_HOST: '127.0.0.1', RMC2_IMAP_PORT: String(port) });
+Object.assign(process.env, { RMC2_INBOX_IMPORT: 'on', RMC2_MAIL_MODE: 'smtp', RMC2_SMTP_USER: 'franchising@example.test', RMC2_SMTP_APP_PASSWORD: 'revoked-app-password', RMC2_IMAP_HOST: '127.0.0.1', RMC2_IMAP_PORT: String(port) });
 const inbound = await t.load('inbound');
 const head = t.user('emerson');
 

@@ -19,15 +19,16 @@ type Draft = DivisionTable['divisions'];
 const clean = (value: string) => value.replace(/\s+/g, ' ').trim();
 
 /** Spellings as tags: Enter or comma adds, × or Backspace on an empty box removes. */
-function TagInput({ values, onChange, placeholder, label }: { values: string[]; onChange: (next: string[]) => void; placeholder: string; label: string }) {
+export function TagInput({ values, onChange, placeholder, label, readOnly = false, noun = 'spelling' }: { values: string[]; onChange: (next: string[]) => void; placeholder: string; label: string; readOnly?: boolean; noun?: string }) {
   const [text, setText] = useState('');
   const add = (raw: string) => { const parts = raw.split(',').map(clean).filter(Boolean); if (!parts.length) return; onChange([...new Set([...values, ...parts])]); setText(''); };
   const key = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add(text); }
     else if (e.key === 'Backspace' && !text && values.length) onChange(values.slice(0, -1));
   };
+  if (readOnly) return <div className="ops-div-tags" role="list" aria-label={label}>{values.length ? values.map(value => <span className="ops-div-tag" role="listitem" key={value}>{value}</span>) : <span className="ops-muted">None.</span>}</div>;
   return <div className="ops-div-tags" onClick={e => (e.currentTarget.querySelector('input') as HTMLInputElement | null)?.focus()}>
-    {values.map(value => <span className="ops-div-tag" key={value}>{value}<button type="button" aria-label={'Remove spelling ' + value} onClick={() => onChange(values.filter(v => v !== value))}><X size={12} /></button></span>)}
+    {values.map(value => <span className="ops-div-tag" key={value}>{value}<button type="button" aria-label={'Remove ' + noun + ' ' + value} onClick={() => onChange(values.filter(v => v !== value))}><X size={12} /></button></span>)}
     <input aria-label={label} value={text} placeholder={values.length ? '' : placeholder} onChange={e => { const v = e.target.value; if (v.includes(',')) add(v); else setText(v); /* a typed or pasted comma adds */ }} onKeyDown={key} onBlur={() => add(text)} />
   </div>;
 }

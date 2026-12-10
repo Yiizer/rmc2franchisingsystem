@@ -6,6 +6,7 @@ import path from 'node:path';
 import { randomUUID, randomBytes, scrypt, scryptSync, createHash, timingSafeEqual } from 'node:crypto';
 import type { CatalogTemplate, InquiryRecord, Notice, Staff } from './types';
 import { defaultEmail } from './types';
+import { cancelStaleDetailsRequest } from './detail-items';
 import { isOwnerScoped } from './permissions';
 import { installWorkspaceIndexes } from './workspace-schema';
 import { createSqliteStore } from './store';
@@ -88,13 +89,14 @@ export const transaction:Store['transaction']=(run,opts)=>db.transaction(run,opt
 /** Schema version the code expects in app_meta (supabase/migrations). A different version means the migrations and the app are out of step. */
 export const EXPECTED_SCHEMA_VERSION = '1';
 /** Bump when inquiry-index.ts changes what inquiry_summaries / inquiry_keys hold; a mismatch with app_meta re-queues every inquiry. */
-export const PROJECTION_VERSION = '2'; // 2: inquiry summaries carry sharedMobile (feedback round 2026-11-07)
+export const PROJECTION_VERSION = '3'; // 2: inquiry summaries carry sharedMobile (feedback round 2026-11-07). 3: inquiry_keys carry ['group', organization id] keys (organization list, 2026-12-10)
 /** Queues every inquiry for re-projection (the next synchronizeInquiryIndex rebuilds summaries and keys). Safe to repeat. */
 export async function enqueueFullReindex() {
   await db.transaction(async()=>{
     await db.lock('idx-sync');
     await db.run('INSERT INTO inquiry_index_pending(id) SELECT id FROM inquiries WHERE true ON CONFLICT DO NOTHING');
     if(db.dialect==='postgres')await db.run("INSERT INTO app_meta(key,value) VALUES ('projection_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",PROJECTION_VERSION);
+    else await db.run("INSERT INTO settings(key,data) VALUES ('projection_version',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",JSON.stringify(PROJECTION_VERSION)); // SQLite has no app_meta
   });
 }
 /**
@@ -102,12 +104,18 @@ export async function enqueueFullReindex() {
  *  1. Fails closed when app_meta.schema_version is missing or different.
  *  2. Seeds the demo staff/inquiries when users is empty and demoSeedAllowed(), under the "seed" advisory lock.
  *  3. Re-queues every inquiry for projection when app_meta.projection_version differs from PROJECTION_VERSION.
- * SQLite builds its schema and seed when it opens, so this is a no-op there. Memoised per process; a failure is not
+ * SQLite builds its schema and seed when it opens; here it only re-queues the projection when its stored version differs. Memoised per process; a failure is not
  * cached, so the next call checks again (e.g. after a paused project resumes).
  */
 export function ensureReady():Promise<void> {
-  if (db.dialect!=='postgres') return Promise.resolve();
   return shared.rmc2Ready??(shared.rmc2Ready=(async()=>{
+    if(db.dialect!=='postgres'){
+      // SQLite builds its own schema; only the projection version needs checking: a newer PROJECTION_VERSION re-queues every inquiry once (settings 'projection_version').
+      const stored=await db.get<{data:string}>("SELECT data FROM settings WHERE key='projection_version'");
+      let version:unknown;try{version=stored?JSON.parse(stored.data):undefined;}catch{version=undefined;}
+      if(version!==PROJECTION_VERSION)await enqueueFullReindex();
+      return;
+    }
     const row=await db.get<{value:string}>("SELECT value FROM app_meta WHERE key='schema_version'");
     if(row?.value!==EXPECTED_SCHEMA_VERSION)throw new Error('Database schema is not at the version this app expects. Apply the migrations, then restart.');
     await seedPostgres();
@@ -136,6 +144,7 @@ export async function allUsers():Promise<Staff[]> { return (await db.all<{data:s
 export async function inquiries():Promise<InquiryRecord[]> { return (await db.all<{data:string}>('SELECT data FROM inquiries')).map(r=>JSON.parse(r.data) as InquiryRecord).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)); }
 export async function inquiry(id:string):Promise<InquiryRecord> { const row=await db.get<{data:string}>('SELECT data FROM inquiries WHERE id=?',id);if(!row)throw new AppError('Inquiry not found',404);return JSON.parse(row.data); }
 export async function persist(record:InquiryRecord, expected?:number) {
+  cancelStaleDetailsRequest(record); // an open in-app details request never outlives the stages it can be answered in
   if(expected===undefined)await db.run('INSERT INTO inquiries (id,revision,data) VALUES (?,?,?)',record.id,record.revision,jsonParam(record));
   else { const result=await db.run('UPDATE inquiries SET revision=?,data=? WHERE id=? AND revision=?',record.revision,jsonParam(record),record.id,expected);if(!result.changes)throw new AppError('Another colleague updated this inquiry. Reload to review their changes before saving.',409); }
 }

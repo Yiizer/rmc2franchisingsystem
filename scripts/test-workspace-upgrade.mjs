@@ -52,8 +52,8 @@ try{
   for(let i=0;i<8;i++)await call('unknown','login',{email:'rate-limit-'+run,password:'bad'},401);
   await call('unknown','login',{email:'rate-limit-'+run,password:'bad'},429);pass('Repeated login failures are throttled');
 
-  let original=await intake('Expired client '+run,'Clement '+run);await hold('cryssa',original);original=await act('cryssa',original,'request-details',{body:'Please confirm your franchise details.'});
-  original=fixture(original,{protection:{...original.protection,startedAt:new Date(Date.now()-31*86400000).toISOString(),activityAt:new Date(Date.now()-31*86400000).toISOString(),expiresAt:new Date(Date.now()-86400000).toISOString()}});
+  let original=await intake('Expired client '+run,'Clement '+run);await hold('cryssa',original);// request-details is in-app only and needs a linked owner since 2026-12-10; this check is about the agent's expired protection, so the protection is set up directly.
+  original=fixture(original,{status:'Waiting for agent details',protection:{agentName:'Megan',agentEmail:'megan@example.test',agentPhone:'',activityKind:'details',startedAt:new Date(Date.now()-31*86400000).toISOString(),activityAt:new Date(Date.now()-31*86400000).toISOString(),expiresAt:new Date(Date.now()-86400000).toISOString()}});
   const repeated=await intake('Expired client '+run,'Clement '+run);
   pass('The same agent’s expired client repeat is flagged, automatically declined and archived',repeated.status==='Declined'&&repeated.closure.relatedId===original.id&&(await bootstrap('cryssa')).clientStates[repeated.id].state==='archived');
   await call('cryssa','inquiries/'+repeated.id+'/activity',{tab:randomUUID(),action:'start'},409);

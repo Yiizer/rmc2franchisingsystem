@@ -1,0 +1,33 @@
+/* Organizations page. Builds on operations-divisions.css (every ops-div-* class). Theme tokens only. */
+.ops-org-page .ops-div-help{margin:0 0 12px}
+.ops-org-sector{font-size:14px;padding:8px 10px;min-height:40px;min-width:200px}
+.ops-org-value{margin:0;font-size:14px;color:var(--ops-ink)}
+.ops-org-suggested .ops-div-item-name{gap:8px}
+.ops-org-suggested .ops-div-item-name svg{flex:none;color:var(--ops-orange)}
+.ops-org-hint{display:flex;align-items:center;gap:8px;margin:0;padding:10px 24px;font-size:13px;color:var(--ops-hold);background:var(--ops-amber-tint);border-bottom:1px solid var(--ops-amber-line)}
+.ops-org-hint svg{flex:none}
+.ops-org-members{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.ops-org-members li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--ops-line);border-radius:var(--ops-radius-chip);background:var(--ops-surface);min-width:0}
+.ops-org-member-name{font-size:14px;min-width:0;overflow-wrap:anywhere}
+.ops-org-members .ops-btn{flex:none}
+.ops-org-dirty{margin:10px 0 0!important}
+.ops-org-members .ops-btn[aria-disabled=true]{cursor:not-allowed}
+.ops-org-suggest-intro{margin:10px 0 0!important;max-width:60ch}
+.ops-org-suggestions{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.ops-org-suggestion{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:14px 16px;border:1px solid var(--ops-line);border-radius:var(--ops-card-radius);background:var(--ops-surface)}
+.ops-org-suggestion>div{min-width:0;display:grid;gap:6px}
+.ops-org-suggestion b{font-size:15px;color:var(--ops-navy);overflow-wrap:anywhere}
+.ops-org-suggestion>div>span{font-size:12px;color:var(--ops-muted)}
+.ops-org-suggestion .ops-div-chips{margin-top:2px}
+.ops-org-suggestion .ops-btn{flex:none}
+.ops-org-page .ops-div-empty .ops-div-add{width:100%;max-width:360px}
+@media (max-width:760px){
+  .ops-org-suggestion{flex-direction:column;align-items:stretch}
+  .ops-org-suggestion .ops-btn{width:100%;justify-content:center}
+  .ops-org-members li{flex-direction:column;align-items:stretch}
+  .ops-org-members .ops-btn{width:100%;justify-content:center}
+  .ops-org-hint{padding:10px 16px}
+  .ops-org-sector{width:100%;font-size:16px}
+  .ops-org-page input,.ops-org-page select,.ops-org-page textarea{font-size:16px}
+}
+.ops-org-always{margin:10px 0 0!important}

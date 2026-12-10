@@ -102,17 +102,13 @@ const catalog = (await t.database.catalog()).find(item => item.active);
   t.pass('A draft saved by a user with a template uses it (placeholders filled, unknown left); a one-off subject edit still wins; a user without one gets the built-in wording');
 }
 
-// ---------- 5. Details and decline send exactly what the dialog sent ----------
+// ---------- 5. Decline sends exactly what the dialog sent (details are asked in the app now, 2026-12-10) ----------
 {
-  const forDetails = await uploaded(), forDecline = await uploaded();
-  await act(cryssa, forDetails.id, 'start');
-  const text = 'Dear {agentName}, custom words from the dialog. {company}';
-  await service.requestDetails(forDetails.id, cryssa, { revision: (await t.get(forDetails.id)).revision, body: text });
-  assert.equal(sent.at(-1).body, text, 'request details: the server does not rewrite the body'); assert.equal(sent.at(-1).kind, 'details');
+  const forDecline = await uploaded();
   const declineText = 'Hello,\nWe decline. {myName}';
   await registration.declineInquiry(forDecline.id, head, { revision: (await t.get(forDecline.id)).revision, reason: 'Outside our territory.', email: { send: true, body: declineText } });
   assert.equal(sent.at(-1).body, declineText, 'decline: the server does not rewrite the body'); assert.equal(sent.at(-1).kind, 'decline');
-  t.pass('Request details and decline send the dialog text unchanged');
+  t.pass('Decline sends the dialog text unchanged');
 }
 
 console.log(t.checks.length + ' checks passed');

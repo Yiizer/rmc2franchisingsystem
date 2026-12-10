@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, ChevronRight, ClipboardCheck, Download, FileText, Inbox, Upload } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { ageLabel, canPrepareProposal, manilaTime } from '@/lib/operations/types';
-import { canApproveProposal, canDecideProgressReport, canImportInquiry, canManageAccounts, canManageTemplates, canReviewInbound, canResetPassword, canSeeSystemHealth, canSeeIntegrations, canSeeProblemReports, canSeeProposalStats } from '@/lib/operations/permissions';
+import { canApproveProposal, canDecideProgressReport, canImportInquiry, canManageAccounts, canManageTemplates, canReviewInbound, canResetPassword, canSeeAllInquiries, canSeeSystemHealth, canSeeIntegrations, canSeeProblemReports, canSeeProposalStats } from '@/lib/operations/permissions';
 import { ProblemReportsPage } from './operations-report-problem';
 import type { InquiryRecord, InquirySummary, Staff, WorkspaceData } from '@/lib/operations/types';
 import { api, endpoint, Modal, PasswordInput } from './operations-common';
@@ -13,6 +13,7 @@ import UsersAndRoles from './operations-accounts';
 import { IntegrationsPanel } from './operations-integrations';
 import OwnerPicker from './operations-owner-picker';
 import DivisionsEditor from './operations-divisions';
+import OrganizationsPage from './operations-organizations';
 import ReportQueue from './operations-report-queue';
 import OwnerApp, { type OwnerBoot } from './operations-owner-app';
 import ClientDirectory from './operations-directory';
@@ -79,6 +80,10 @@ function StaffApp({onSignedIn,environment}:{onSignedIn:()=>Promise<'staff'|'owne
   const replace=useCallback((record:InquiryRecord)=>setData(prev=>prev?{...prev,current:record}:prev),[setData]);
   const openRelated=async(id:string)=>{try{const result=await api<{inquiry:InquiryRecord}>('inquiries/'+encodeURIComponent(id));return await open(result.inquiry);}catch(error){toast.error((error as Error).message);}};
   useEffect(()=>{openRef.current=openRelated;});
+  // The email inbox import is off (PO 2026-12-10): the Requests page is hidden, and an old #requests address lands on the Dashboard.
+  const inboxOff=!!data?.mail&&data.mail.inboxImport===false;
+  if(inboxOff&&requestedPage==='Requests')setPage('Dashboard'); // adjusted during render: an old #requests address lands on the Dashboard
+  useEffect(()=>{if(inboxOff&&window.location.hash==='#requests'){window.history.replaceState(null,'','#dashboard');hashRef.current='#dashboard';}});
   useEffect(()=>{readyRef.current=!!data;if(data&&pendingInquiry.current){const id=pendingInquiry.current;pendingInquiry.current='';void openRef.current(id).then(opened=>{if(!opened)void go('Dashboard','All statuses',true);});}},[data]);
   async function login(event:React.FormEvent){event.preventDefault();setBusy(true);setLoginError('');try{await api('login',{email,password});setPassword('');if(await onSignedIn()!=='staff')return;const id=inquiryHashId(window.location.hash);if(id)pendingInquiry.current=id;await refresh();if(!id)go(hashPage(window.location.hash));}catch(error){setLoginError((error as Error).message);}finally{setBusy(false);}}
   const [importOwner,setImportOwner]=useState<string|null>(null);
@@ -99,12 +104,13 @@ function StaffApp({onSignedIn,environment}:{onSignedIn:()=>Promise<'staff'|'owne
   {['Inquiry Workspace','Supervisor Review'].includes(page)&&current&&<InquiryWorkspace key={current.id+user.id} initial={current} user={user} users={users} templates={templates} clientState={data.clientStates[current.id]} mail={mail} onOpenRelated={id=>{void openRelated(id);}} renderers={data.packageRenderers??{}} onChange={replace} onRefresh={refresh} onBack={()=>{void go(canApproveProposal(user)&&['Awaiting approval','Supervisor editing'].includes(current.status)?'Approval Queue':user.role==='Employee'?'My Inquiries':'Inquiries');}} registerLeave={registerLeave}/>}
   {page==='Notifications'&&<NotificationsPage userId={user.id} unread={unreadCount} onReadAll={()=>void readNotices([],true)} onOpen={async n=>{if(n.id.startsWith('alert-')&&canSeeProblemReports(user)){if(await go('Problem Reports'))await readNotices([n.id]);return;}if(canDecideProgressReport(user)&&/progress report awaiting/i.test(n.title)){if(await go('Progress Reports','All statuses'))await readNotices([n.id]);return;}if(!n.inquiryId){await readNotices([n.id]);return;/* nothing to open */}if(await openRelated(n.inquiryId))await readNotices([n.id]);}}/>}
   {page==='Progress Reports'&&canDecideProgressReport(user)&&<ReportQueue reports={data.pendingProgressReports||[]} now={now} onRefresh={refresh} onOpenInquiry={id=>{void openRelated(id);}} tabs={<nav className="dir-status-filters" aria-label="Approval Queue views">{([['Waiting','Approval Queue',data.tabCounts?.waiting??0],['Returned for correction','Returned Proposals',data.tabCounts?.returned??0],['Progress reports','Progress Reports',data.pendingProgressReports?.length||0]] as [string,string,number][]).map(([label,view,count])=><button key={view} className={'dir-filter'+(view==='Progress Reports'?' is-active':'')} aria-pressed={view==='Progress Reports'} onClick={()=>void go(view,'All statuses')}>{label} <b>{count}</b></button>)}</nav>}/>}
-  {page==='Requests'&&canReviewInbound(user)&&<RequestsPage now={now} canCreate={canImportInquiry(user)} onOpen={record=>{void refresh().then(()=>open(record));}}/>}
+  {page==='Requests'&&canReviewInbound(user)&&mail?.inboxImport===true&&<RequestsPage now={now} canCreate={canImportInquiry(user)} onOpen={record=>{void refresh().then(()=>open(record));}}/>}
   {page==='Monitoring'&&user.role!=='Admin'&&canSeeProposalStats(user)&&<ProposalDashboard user={user}/>}
   {page==='Monitoring'&&canSeeSystemHealth(user)&&<AdminMonitoring/>}
   {page==='Settings'&&<AccountSettings user={user} onSignedOut={()=>setData(null)}/>}
   {page==='Users & Roles'&&(canManageAccounts(user)||canResetPassword(user))&&<UsersAndRoles user={user} users={users} onRefresh={refresh}/>}
   {page==='Divisions & Branches'&&canManageAccounts(user)&&<DivisionsEditor users={users}/>}
+  {page==='Organizations'&&canSeeAllInquiries(user)&&<OrganizationsPage canEdit={canApproveProposal(user)}/>}
   {page==='Problem Reports'&&canSeeProblemReports(user)&&<ProblemReportsPage users={users}/>}
   {page==='Proposal Templates'&&canManageTemplates(user)&&<TemplateAdministration templates={templates} onRefresh={refresh}/>}
   {page==='Integrations'&&canSeeIntegrations(user)&&<IntegrationsPanel mail={mail} integrations={data.integrations}/>}

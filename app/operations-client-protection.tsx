@@ -20,6 +20,7 @@ import RegistrationActions from './operations-registration-actions';
 
 import ConflictCard from './operations-conflict-card';
 import ClientComparison from './operations-client-comparison';
+import RelatedDecision, { ExcludeFromOrganization, organizationOf } from './operations-related-decision';
 
 import './operations-client-protection.css';
 
@@ -31,7 +32,11 @@ export function ProtectionIndicator({state,now}:{state?:ClientState;now:number})
 
   if(state?.held)return <span className="ops-client-pill warning"><TriangleAlert size={14}/>Held · report under review</span>;
 
+  if(state?.state==='duplicate'&&state.matches.length>0&&state.matches.every(m=>m.related))return <span className="ops-client-pill warning"><TriangleAlert size={14}/>Related · on hold</span>;
+
   if(state?.state==='duplicate')return <span className="ops-client-pill duplicate"><TriangleAlert size={14}/>Duplicate · on hold</span>;
+
+  if(state?.unit)return <span className="ops-client-pill warning"><TriangleAlert size={14}/>Unit not specified</span>;
 
   if(state?.state==='identify')return <span className="ops-client-pill warning"><TriangleAlert size={14}/>Client check needed</span>;
 
@@ -71,6 +76,7 @@ export default function ClientProtectionPanel({record,state,user,users,locked,on
   const [now,setNow]=useState(()=>Date.now()),[decide,setDecide]=useState<{kind:'approve'|'reject';target:DecisionTarget}|null>(null),[reviewOpen,setReviewOpen]=useState(false),[reviewKind,setReviewKind]=useState<'distinct'|'reassign-expired'>('distinct'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[confirmed,setConfirmed]=useState(false);
 
   const [matchId,setMatchId]=useState('');
+  const [existingById,setExistingById]=useState<Record<string,InquiryRecord>>({});
   const [selectedMatch,setSelectedMatch]=useState('');
   const [seenMatches,setSeenMatches]=useState(state.matches);
   // Matches the server stops returning (resolved) stay listed: new ones are added when the list changes, during render.
@@ -95,14 +101,14 @@ export default function ClientProtectionPanel({record,state,user,users,locked,on
   return <>
 
     <ClientOverlapNote state={state} onOpenRelated={onOpenRelated}/>
-    {record.closure?<section className="ops-card ops-archive-reason"><h2><Archive size={18}/> {record.closure.kind==='declined'?'Request declined':'Client transferred'} · Archived</h2><p>{record.closure.reason}</p><small>{manilaTime(record.closure.at)} · {staffName(users,record.closure.by)}</small>{record.closure.relatedId&&<button className="ops-link" onClick={()=>onOpenRelated(record.closure!.relatedId!)}>Open related inquiry <ArrowUpRight size={15}/></button>}</section>:state.state==='duplicate'?<ConflictCard title={resolved?'Match resolved':'On hold · Already registered to '+(selected?.agentName||'another agent')} subtitle={selected?.inquiryId} matches={seenMatches.map(m=>({id:m.inquiryId,label:m.inquiryId+' · '+m.agentName,resolved:!state.matches.some(active=>active.inquiryId===m.inquiryId)}))} selected={selected?.inquiryId||''} onSelect={setSelectedMatch} actions={!resolved&&selected?<RegistrationActions record={record} state={state} user={user} selectedMatchId={selected.inquiryId} locked={locked||busy} onChange={onChange} onRefresh={onRefresh} renderActions={actions=>{
+    {record.closure?<section className="ops-card ops-archive-reason"><h2><Archive size={18}/> {record.closure.kind==='declined'?'Request declined':'Client transferred'} · Archived</h2><p>{record.closure.reason}</p><small>{manilaTime(record.closure.at)} · {staffName(users,record.closure.by)}</small>{record.closure.relatedId&&<button className="ops-link" onClick={()=>onOpenRelated(record.closure!.relatedId!)}>Open related inquiry <ArrowUpRight size={15}/></button>}</section>:state.state==='duplicate'?<ConflictCard label={selected?.related&&!resolved?'Related organization review':undefined} title={resolved?'Match resolved':selected?.related?'On hold · Related to '+selected.agentName+'’s inquiry':'On hold · Already registered to '+(selected?.agentName||'another agent')} subtitle={selected?.related?selected.inquiryId+' · '+selected.reasons[0]:selected?.inquiryId} matches={seenMatches.map(m=>({id:m.inquiryId,label:m.inquiryId+' · '+m.agentName,resolved:!state.matches.some(active=>active.inquiryId===m.inquiryId)}))} selected={selected?.inquiryId||''} onSelect={setSelectedMatch} actions={!resolved&&selected?.related?<><RelatedDecision record={record} match={selected} existing={existingById[selected.inquiryId]} user={user} users={users} locked={locked||busy} mixed={state.matches.some(m=>!m.related)} onChange={onChange} onRefresh={onRefresh}/><ExcludeFromOrganization record={record} organization={organizationOf(selected)} user={user} locked={locked||busy} onChange={onChange} onRefresh={onRefresh}/></>:!resolved&&selected?<RegistrationActions record={record} state={state} user={user} selectedMatchId={selected.inquiryId} locked={locked||busy} onChange={onChange} onRefresh={onRefresh} renderActions={actions=>{
  const canApproveExpiry=canApproveProposal(user)&&state.matches.length>0&&state.matches.every(m=>m.expired&&!m.sameAgent);
  const suggested=selected.sameAgent?'existing':selected.expired?(canApproveExpiry?'approve-expiry':actions.some(a=>a.id==='expiry')?'expiry':'existing'):'decline';
  const all=[{id:'existing',label:'Open existing inquiry',run:()=>onOpenRelated(selected.inquiryId),tone:'primary',disabled:false},...actions,...(canApproveExpiry?[{id:'approve-expiry',label:'Approve new agent after expiry',run:openExpiry,tone:'primary',disabled:locked||busy}]:[])];
  const primary=all.find(a=>a.id===suggested)!;
- return <><div className="ops-conflict-options"><button className={'ops-conflict-suggested '+(suggested==='decline'?'danger':'')} disabled={primary.disabled} onClick={primary.run}><small>Suggested step</small><b>{primary.label}</b></button>{all.filter(a=>a.id!==suggested&&a.id!=='existing'&&a.id!=='decline').map(a=><button className="ops-btn" key={a.id} disabled={a.disabled} onClick={a.run}>{a.label}</button>)}</div><div className="ops-conflict-secondary"><button className="ops-btn" disabled={busy||locked||(!(canApproveProposal(user))&&state.matches.some(m=>!m.expired))} title={!(canApproveProposal(user))&&state.matches.some(m=>!m.expired)?'An approving supervisor must confirm different clients while the existing registration is active.':undefined} onClick={openDistinct}>Confirm different clients</button>{suggested!=='decline'&&actions.filter(a=>a.id==='decline').map(a=><button className="ops-conflict-decline" key={a.id} disabled={a.disabled} onClick={a.run}>Decline request</button>)}</div>{state.matches.length>1&&<p className="ops-conflict-hint">Review the other matches before requesting a transfer.</p>}</>;
+ return <><div className="ops-conflict-options"><button className={'ops-conflict-suggested '+(suggested==='decline'?'danger':'')} disabled={primary.disabled} onClick={primary.run}><small>Suggested step</small><b>{primary.label}</b></button>{all.filter(a=>a.id!==suggested&&a.id!=='existing'&&a.id!=='decline').map(a=><button className="ops-btn" key={a.id} disabled={a.disabled} onClick={a.run}>{a.label}</button>)}</div><div className="ops-conflict-secondary"><button className="ops-btn" disabled={busy||locked||(!(canApproveProposal(user))&&state.matches.some(m=>!m.expired))} title={!(canApproveProposal(user))&&state.matches.some(m=>!m.expired)?'An approving supervisor must confirm different clients while the existing registration is active.':undefined} onClick={openDistinct}>Confirm different clients</button>{suggested!=='decline'&&actions.filter(a=>a.id==='decline').map(a=><button className="ops-conflict-decline" key={a.id} disabled={a.disabled} onClick={a.run}>Decline request</button>)}</div>{state.matches.length>1&&<p className="ops-conflict-hint">{state.matches.some(m=>m.related)?'Decide every match to clear the hold.':'Review the other matches before requesting a transfer.'}</p>}</>;
  }}/>:undefined}>
- {selected&&<ClientComparison record={record} match={selected} onOpen={onOpenRelated} busy={busy||locked} onRecheck={()=>{void review('recheck');}}/>}
+ {selected&&<ClientComparison record={record} match={selected} onOpen={onOpenRelated} busy={busy||locked} onRecheck={()=>{void review('recheck');}} onExisting={found=>setExistingById(previous=>previous[found.id]===found?previous:{...previous,[found.id]:found})}/>}
 
  {resolved&&<p role="status">✓ This match is resolved. Select another match to continue.</p>}
  {error&&!reviewOpen&&<p role="alert">{error}</p>}
