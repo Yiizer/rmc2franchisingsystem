@@ -78,6 +78,16 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## Portal round, group 1: release in the portal, forgot password (2026-12-11; commits `f9e9646`..`2c6b567` on branch `portal-round`, live on deployment `rmc2-preview-mjddep5zq`, aliased to rmc2-test)
+
+- Plan: `docs/superpowers/plans/2026-12-10-portal-round-no-email-revisions.md`, Tasks 1–2. Each was reviewed and fixed before deploy.
+- Approving a proposal releases it in the Division Head / SOA portal with an in-app notice. No proposal email unless `RMC2_PROPOSAL_EMAIL=on`. Approval is refused while no owner is linked. The Head can release records stuck in "Approved — sending" or "email failed".
+- Forgot password by email link (single use, 30 minutes, signs out all sessions). It is the only email left.
+- TEST setup (PO approved 2026-12-11): migration `20261210000000_password_resets.sql` applied to the TEST Supabase project, and `RMC2_APP_URL=https://rmc2-test-yiizer.vercel.app` set on Preview. On TEST, reset links go to the staging redirect inbox.
+- Smoke (read-only + one reset request for a non-existent address): home 200, bootstrap 401 without a session, reset request 200 `{ok:true}`.
+- Still to check by hand on TEST: approve a [TEST] inquiry and see it in the owner portal, and receive one reset email in the test inbox.
+- Before production: the same migration and `RMC2_APP_URL` on production, and **[PO]** confirms every account has a real mailbox.
+
 ## Company groups, unit block, in-app details requests (2026-12-11; commit `496d0a5` on branch `ai-checker-groups`, live on deployment `rmc2-preview-4i9c3fbnn`, aliased to rmc2-test)
 
 - **Built (Phase A + D1 of `docs/superpowers/specs/2026-12-06-ai-checker-company-groups.md`):**
