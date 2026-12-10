@@ -20,11 +20,12 @@ const protection = (days, who) => ({ startedAt: iso(days - 30), activityAt: iso(
 const edit = async (id, change) => { const record = await t.get(id); change(record); await t.db.run('UPDATE inquiries SET data=? WHERE id=?', JSON.stringify(record), id); };
 const closure = kind => ({ kind, at: iso(-1), by: 'cryssa', reason: '[TEST] ' + kind });
 
-const released = await create('Released'), releasedExpired = await create('Released then expired'), declined = await create('Declined'), transferred = await create('Transferred'), active = await create('Active');
+const released = await create('Released'), releasedExpired = await create('Released then expired'), declined = await create('Declined'), transferred = await create('Transferred'), active = await create('Active'), held = await create('Held past end');
 await edit(released.id, r => { r.status = 'Sent'; r.protection = protection(20, 'Released'); });
 await edit(releasedExpired.id, r => { r.status = 'Sent'; r.protection = protection(-2, 'Released then expired'); });
 await edit(declined.id, r => { r.status = 'Declined'; r.closure = closure('declined'); });
 await edit(transferred.id, r => { r.status = 'Transferred'; r.closure = closure('transferred'); });
+await edit(held.id, r => { r.status = 'Sent'; r.protection = protection(-2, 'Held past end'); r.progressReports = [{ id: 'rep-held', status: 'pending', recordedAt: iso(-1), summary: '[TEST] pending report', reference: 'x', sentAt: iso(-1) }]; });
 await inquiryIndex.synchronizeInquiryIndex();
 
 const list = async (view, filter) => queries.workspaceView(head, new URLSearchParams({ view, ...(filter ? { filter } : {}) }));
@@ -33,11 +34,14 @@ const only = (...rows) => rows.map(row => row.id).sort();
 
 await (async () => {
   assert.deepEqual(await ids('Archives', 'Released'), only(released));
-  t.pass('Released filter = Sent and not archived');
+  assert.ok(!(await ids('Archives', 'Released')).includes(held.id), 'held past its end date is not Released');
+  t.pass('Released filter = Sent and not archived, protection not past its end');
 })();
 await (async () => {
-  assert.deepEqual(await ids('Archives', 'Expired'), only(releasedExpired));
+  assert.deepEqual(await ids('Archives', 'Expired'), only(releasedExpired, held));
   assert.ok(!(await ids('Archives', 'Released')).includes(releasedExpired.id));
+  const heldState = (await list('Archives', 'Expired')).clientStates[held.id];
+  assert.notEqual(heldState.state, 'archived', 'fixture: the pending report keeps the client open');
   t.pass('Expired filter = archived, not Declined or Transferred (a Sent record whose protection ended is Expired, not Released)');
 })();
 await (async () => {
@@ -46,7 +50,7 @@ await (async () => {
   t.pass('Declined and Transferred filters');
 })();
 await (async () => {
-  const all = await ids('Archives', 'All statuses'), expected = only(released, releasedExpired, declined, transferred);
+  const all = await ids('Archives', 'All statuses'), expected = only(released, releasedExpired, held, declined, transferred);
   assert.deepEqual(all, expected);
   assert.equal(new Set(all).size, all.length, 'no duplicates');
   assert.ok(!all.includes(active.id));
@@ -55,10 +59,10 @@ await (async () => {
 })();
 await (async () => {
   const view = await list('Archives');
-  assert.equal(view.tabCounts.archived, 4, 'one tab count = archived + released');
+  assert.equal(view.tabCounts.archived, 5, 'one tab count = archived + released');
   const old = await list('History');
   assert.deepEqual(old.inquiries.map(row => row.id), [released.id], 'view=History opens Archives filtered to Released');
-  assert.equal(old.tabCounts.archived, 4);
+  assert.equal(old.tabCounts.archived, 5);
   assert.deepEqual((await list('History', 'Declined')).inquiries.map(row => row.id), [declined.id], 'an explicit filter on an old URL is kept');
   t.pass('Tab count includes released; an old view=History opens Archives filtered to Released and never errors');
 })();
@@ -74,13 +78,24 @@ await (async () => {
   t.pass('Closed section shows one Archives tab with the Released / Declined / Expired / Transferred filters');
 })();
 await (async () => {
-  const files = ['app/operations-common.tsx', 'lib/operations/owner-view.ts', 'app/operations-owner-clients.tsx', 'app/operations-owner-chip.tsx', 'app/operations-owner-client.tsx', 'app/operations-inquiry-list.tsx', 'app/operations-inquiry-table.tsx', 'app/operations-workspace.tsx'];
+  const files = ['app/operations-common.tsx', 'lib/operations/owner-view.ts', 'app/operations-owner-clients.tsx', 'app/operations-owner-chip.tsx', 'app/operations-owner-client.tsx', 'app/operations-inquiry-list.tsx', 'app/operations-inquiry-table.tsx', 'app/operations-workspace.tsx', 'app/operations-app.tsx'];
   for (const file of files) assert.ok(!/Enrolled/.test(await src(file)), file + ' still says Enrolled');
   const common = await src('app/operations-common.tsx');
   assert.ok(common.includes("value==='Sent'?'Released'") && common.includes("'Sent today'?'Released today'"));
   assert.ok((await src('lib/operations/owner-view.ts')).includes("case 'Sent':return 'Released'"));
   assert.ok((await src('app/operations-workspace.tsx')).includes('Released in the portal'));
   t.pass('No inquiry or owner screen says Enrolled; statusLabel and the owner status say Released');
+})();
+await (async () => {
+  // Every navigation target must be a page operations-app.tsx renders: a stale 'History' target gave a blank screen.
+  const app = await src('app/operations-app.tsx') + await src('app/operations-owner-app.tsx'), shell = await src('app/operations-shell.tsx');
+  assert.ok(!/item\('[^']*','History'/.test(shell), "no sidebar item targets 'History'");
+  for (const file of ['app/operations-shell.tsx', 'app/operations-app.tsx', 'app/operations-inquiry-list.tsx']) assert.ok(!/\bgo\('History'|onGo\('History'|view:'History'/.test(await src(file)), file + " navigates to 'History'");
+  const targets = [...shell.matchAll(/item\('[^']*','([^']+)'/g)].map(match => match[1]);
+  assert.ok(targets.includes('Archives'));
+  for (const target of targets) assert.ok(app.toLowerCase().includes("'" + target.toLowerCase() + "'"), 'nav target not rendered: ' + target); // case-insensitive: Problem Reports / Problem reports differ already (not this task)
+  assert.ok(!/'History'/.test(shell) || /history:'Archives'/.test(shell), 'History only survives as an old-hash alias');
+  t.pass('Every sidebar target is a page the app renders; Closed opens Archives');
 })();
 await (async () => {
   const model = await src('lib/operations/directory-model.ts');
