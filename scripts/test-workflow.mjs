@@ -50,11 +50,14 @@ ok('New preparer identity is retained',record.submissions[1].generated.preparedB
 const oldPdf=await call('emerson','file/'+record.id+'/pdf?version=1');ok('Previous PDF version is preserved',sha(oldPdf)===sha(firstPdf));
 ok('Previous source master is preserved',sha(await call('emerson','file/'+record.id+'/master?version=1'))===sha(sourceMaster));
 const submitted2=record;
-record=await action('emerson',record,'decision',{version:2,action:'approve',note:'Corrected details approved.',flags:[],failSend:true});ok('Failed automatic send retains approval',record.status==='Approved — email failed'&&record.submissions[1].decision.action==='approve');
-await action('zeo',submitted2,'decision',{version:2,action:'approve',note:'',flags:[]},409);ok('One approval resolves the request');
+const emailOn=(await state('cryssa')).mail.proposalEmail===true; // proposal email is off by default (RMC2_PROPOSAL_EMAIL, 2026-12-10): approval releases in the owner portal
+if(!emailOn){record=await action('emerson',record,'decision',{version:2,action:'approve',note:'Corrected details approved.',flags:[]});ok('Approval releases the proposal in the owner portal',record.status==='Sent'&&record.submissions[1].decision.action==='approve'&&record.submissions[1].delivery.mode==='in-app');}
+else{record=await action('emerson',record,'decision',{version:2,action:'approve',note:'Corrected details approved.',flags:[],failSend:true});ok('Failed automatic send retains approval',record.status==='Approved — email failed'&&record.submissions[1].decision.action==='approve');
 record=await action('jefferson',record,'retry');ok('Retry sends approved version without another approval',record.status==='Sent'&&record.submissions[1].delivery.mode==='local-test');
 const eml=await call('cryssa','file/'+record.id+'/eml?version=2');const mail=eml.toString('utf8');ok('Approved reply is addressed to agent',mail.includes('To: agent.workflow@example.com'));
 const attachment=mail.match(/Content-Disposition: attachment;[^\r]+\r\nContent-Transfer-Encoding: base64\r\n\r\n([\s\S]*?)\r\n--/);assert.ok(attachment);const attachedPdf=Buffer.from(attachment[1].replace(/\s/g,''),'base64');const secondPdf=await call('cryssa','file/'+record.id+'/pdf?version=2');ok('Email attaches the exact approved PDF',sha(attachedPdf)===sha(secondPdf));
+}
+await action('zeo',submitted2,'decision',{version:2,action:'approve',note:'',flags:[]},409);ok('One approval resolves the request');
 await action('jefferson',record,'retry',{},409);ok('A sent reply cannot be retried / duplicated');
 const notice=(await state('cryssa')).notifications.find(n=>n.inquiryId===record.id&&n.title==='New inquiry');await call('cryssa','notifications',{ids:[notice.id]});ok('Notification read receipts are per staff member',!(await state('judy')).notifications.find(n=>n.id===notice.id).readBy.includes('judy'));
 await call('cryssa','users',{id:'zeo',role:'Supervisor',active:true,canApprove:false},403);ok('Staff role changes require admin permission');

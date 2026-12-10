@@ -10,7 +10,10 @@ const ready=state.inquiries.find(record=>record.status==='Preparing proposal'&&r
 assert.ok(ready,'Run the document editor browser test before this check.');
 const pdf=await call('cryssa','file/'+ready.id+'/pdf'),word=await call('cryssa','file/'+ready.id+'/docx');
 assert.equal(pdf.subarray(0,5).toString(),'%PDF-');assert.ok(word.length>10000);
-let record=(await call('cryssa','inquiries/'+ready.id+'/submit',{revision:ready.revision})).inquiry;
+const emailOn=state.mail.proposalEmail===true; // proposal email is off by default (2026-12-10): approval releases in the owner portal, which needs an owner
+let current=ready;
+if(!emailOn&&!current.ownerId){await call('cryssa','inquiries/'+current.id+'/activity',{tab:'11111111-1111-4111-8111-111111111111',action:'start'});current=(await call('cryssa','inquiries/'+current.id+'/owner',{revision:current.revision,ownerId:'soa'})).inquiry;}
+let record=(await call('cryssa','inquiries/'+current.id+'/submit',{revision:current.revision})).inquiry;
 assert.equal(record.status,'Awaiting approval');const version=record.submissions.at(-1);
 assert.equal(version.fields.agentName,'Editor Test Agent');assert.deepEqual(version.fields,record.generated.fields);
 assert.ok((await call('zeo','bootstrap')).notifications.some(notice=>notice.inquiryId===record.id&&notice.title.includes('approval')));
@@ -18,7 +21,10 @@ console.log('PASS Editor details and original-layout proposal are frozen for sup
 record=(await call('zeo','inquiries/'+record.id+'/decision',{revision:record.revision,version:version.version,action:'approve',note:'Document editor workflow verified.',flags:[]})).inquiry;
 assert.equal(record.status,'Sent');assert.equal(record.submissions.at(-1).decision.actorId,'zeo');
 assert.equal(createHash('sha256').update(await call('zeo','file/'+record.id+'/pdf?version='+version.version)).digest('hex'),createHash('sha256').update(pdf).digest('hex'));
+if(!emailOn){assert.equal(record.submissions.at(-1).delivery.mode,'in-app');}
+else{
 const eml=(await call('zeo','file/'+record.id+'/eml?version='+version.version)).toString();
 assert.ok(eml.includes('Content-Type: application/pdf'));const attachment=eml.split('Content-Type: application/pdf')[1].split('\r\n\r\n')[1].split('\r\n--')[0];
 assert.deepEqual(Buffer.from(attachment.replace(/\s/g,''),'base64'),pdf);
-console.log('PASS Zeo approval automatically prepares the local reply with the exact edited proposal PDF');
+}
+console.log(emailOn?'PASS Zeo approval automatically prepares the local reply with the exact edited proposal PDF':'PASS Zeo approval releases the exact edited proposal PDF in the owner portal');

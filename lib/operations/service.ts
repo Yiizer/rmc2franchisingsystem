@@ -5,6 +5,7 @@ import { getDivisionTable } from './division-store';
 import { randomUUID, createHash } from 'node:crypto';
 import { assertClientReady, startClientProtection, updateClientReview } from './client-service';
 import { protectionFor } from './client-rules';
+import { NO_OWNER_MESSAGE, proposalEmailOn } from './delivery-mode';
 import { isSafeEmail, mailConfig, maskEmail } from './mail-config';
 import type { MailConfig } from './mail-config';
 import { MAIL_REASONS, MailSendError, mailTransport } from './mail-transport';
@@ -20,7 +21,7 @@ import { templateBytes } from './template-source';
 import { canEditInquiry, canPrepareProposal, documentIssues, defaultEmail, LABELS } from './types';
 import { canApproveProposal, canConfirmDelivery, canImportInquiry, isOwnerScoped } from './permissions';
 import { applyOwner } from './client-rules';
-import type { CatalogTemplate, InquiryRecord, MailDraft, Notice, Staff } from './types';
+import type { CatalogTemplate, InquiryRecord, MailDraft, Notice, Staff, Submission } from './types';
 import { proposalChecks, proposalFields } from './proposal-fields';
 import { nextWorkAction } from './work-progress';
 import { customDocument, customEditsSchema } from './custom-documents';
@@ -135,19 +136,30 @@ export async function submit(id:string,user:Staff,revision:number) {
 }
 export async function decide(id:string,user:Staff,input:unknown) {
   canReview(user);const body=z.object({revision:z.number().int(),version:z.number().int(),action:z.enum(['approve','return']),note:z.string().max(10000),flags:z.array(z.string().max(150)).max(30),failSend:z.boolean().optional(),customizationReviewed:z.boolean().optional()}).parse(input);
+  const emailOn=proposalEmailOn(); // read once: the same answer decides whether to release in the portal here and whether to deliver below
   const result=await transaction(async()=>{
     const record=await lockedInquiry(id);checkRevision(record,body.revision);await assertClientReady(record,false,body.action==='return');const latest=record.submissions.at(-1); // a return only sends it back: a missing unit must not trap the proposal in review; approving stays strict
     if(record.status!=='Awaiting approval'||!latest||latest.version!==body.version||latest.decision)throw new AppError('Another reviewer has already decided this proposal. Refresh the queue.',409);
     if(body.action==='approve'&&latest.generated.customization&&!body.customizationReviewed)throw new AppError('Review and acknowledge the customized content before approving.');
     if(body.action==='approve'&&latest.generated.customization&&body.flags.some(flag=>flag.startsWith('Custom edit ')))throw new AppError('Return flagged customized edits for correction before approving.');
     if(body.action==='return'&&!body.note.trim())throw new AppError('Add a correction note before returning the proposal.');
+    if(body.action==='approve'&&!emailOn&&!record.ownerId)throw new AppError(NO_OWNER_MESSAGE,400);
     latest.decision={action:body.action,actorId:user.id,at:new Date().toISOString(),note:body.note,flags:body.flags,...(latest.generated.customization?{customizationReviewed:body.action==='approve'&&!!body.customizationReviewed}:{})};
     if(body.action==='return'){record.status='Needs correction';record.returnNote=body.note;record.returnFlags=body.flags;audit(record,user,'Returned proposal v'+latest.version+' for correction: '+body.note);await notify(record,'Proposal needs correction',body.note,[latest.submittedBy]);}
+    else if(!emailOn){audit(record,user,'Approved proposal v'+latest.version);await releaseInApp(record,latest,user,latest.decision.at);}
     else{record.status='Approved — sending';audit(record,user,'Approved proposal v'+latest.version+' — automatic agent reply queued');await notify(record,'Proposal approved',`${user.name} approved v${latest.version}. The agent reply is being prepared.`,[latest.submittedBy]);const outboxId=randomUUID();latest.email={...latest.email,to:replyRecipient(record)};await db.run('INSERT INTO outbox (id,inquiry_id,version,kind,status,data) VALUES (?,?,?,?,?,?)',outboxId,id,latest.version,'proposal','ready',JSON.stringify({id:outboxId,createdAt:new Date().toISOString(),email:latest.email,pdf:latest.generated.pdf,filename:latest.generated.filename,error:''}));}
     await persist(record,body.revision);return record;
   });
-  if(body.action==='approve')await deliver(id,result.submissions.at(-1)!.version,user,!!body.failSend);
+  if(body.action==='approve'&&emailOn)await deliver(id,result.submissions.at(-1)!.version,user,!!body.failSend);
   return await inquiry(id);
+}
+/** Releases an approved proposal in the owner's portal (no email): the delivery record, client protection, the Sent status and the notices. Runs inside the caller's transaction; the caller persists. */
+export async function releaseInApp(record:InquiryRecord,latest:Submission,user:Staff,at:string){
+  latest.delivery={id:randomUUID(),at,mode:'in-app',file:'',sentBy:user.id};
+  startClientProtection(record,at,'proposal',latest.fields);
+  record.status='Sent';delete record.mailFailure;delete record.mailUncertain;delete record.mailDryRun;
+  audit(record,user,'Released proposal v'+latest.version+' in the owner portal');
+  await notify(record,'Proposal released',`Proposal v${latest.version} for ${record.fields.company||'this client'} is ready in the portal.`,[latest.submittedBy,...(record.ownerId?[record.ownerId]:[])],true);
 }
 // ---- Outbound mail (outbox states: ready -> sending -> sent | failed | uncertain) ----
 const STALE_SENDING_MS=120000;
@@ -258,6 +270,25 @@ export async function retry(id:string,user:Staff,revision:number) {
   const record=await inquiry(id);
   if(!['Approved — email failed','Approved — sending'].includes(record.status))throw new AppError('There is no failed or unfinished approved reply to retry.',409);
   await assertClientReady(record);await deliver(id,record.submissions.at(-1)!.version,user);return await inquiry(id);
+}
+/** Head-only: releases an approved proposal that email could not deliver (or never finished) in the owner portal instead. */
+export async function releaseStuck(id:string,user:Staff,input:unknown) {
+  if(!canConfirmDelivery(user))throw new AppError('Only the Head can release a proposal in the portal.',403);
+  const body=z.object({revision:z.number().int()}).parse(input);
+  checkRevision(await inquiry(id),body.revision);
+  await recoverStuckMail(); // after the revision check: recovery bumps the revision and must not cause a spurious conflict
+  return await transaction(async()=>{
+    const record=await lockedInquiry(id),revision=record.revision,latest=record.submissions.at(-1);
+    if(!UNCERTAIN_STATUSES.includes(record.status)||!latest||latest.decision?.action!=='approve'||latest.delivery)throw new AppError('Only an approved proposal whose email did not finish can be released here.',409);
+    if(!record.ownerId)throw new AppError(NO_OWNER_MESSAGE,400);
+    const live=await db.get("SELECT id FROM outbox WHERE inquiry_id=? AND version=? AND kind='proposal' AND status='sending'",id,latest.version);
+    if(live)throw new AppError('This approved reply is still being delivered. Try again in a few minutes.',409);
+    await assertClientReady(record);
+    await releaseInApp(record,latest,user,new Date().toISOString());
+    await persist(record,revision);
+    await db.run("UPDATE outbox SET status='released' WHERE inquiry_id=? AND version=? AND kind='proposal' AND status<>'sent'",id,latest.version);
+    return record;
+  });
 }
 const confirmInput=z.object({revision:z.number().int(),reason:z.string().trim().min(10).max(1000)});
 const needDeliveryConfirmer=(user:Staff)=>{if(!canConfirmDelivery(user))throw new AppError('Only the Head can confirm a delivery.',403);};

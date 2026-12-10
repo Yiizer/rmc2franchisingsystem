@@ -10,6 +10,7 @@ const dir = path.resolve('test-results', 'mail-service', String(Date.now()));
 if (/[\\/]\.data([\\/]|$)/.test(dir)) throw new Error('refusing to run against .data');
 process.env.RMC2_DATA_DIR = dir;
 process.env.RMC2_MAIL_TEST_HOOK = '1';
+process.env.RMC2_PROPOSAL_EMAIL = 'on'; // these tests cover the email path, which is off by default since 2026-12-10
 for (const key of Object.keys(process.env)) if (/^RMC2_(MAIL_(?!TEST_HOOK)|SMTP_)/.test(key)) delete process.env[key];
 register();
 const imp = file => import(pathToFileURL(path.resolve('lib/operations', file)).href);

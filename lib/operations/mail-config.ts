@@ -1,6 +1,7 @@
 // Server-side only: reads mail credentials from the environment. Never import this from a client component
 // (the `server-only` package is not installed; the UI imports only the MailStatus type from ./types).
 import path from 'node:path';
+import { proposalEmailOn } from './delivery-mode';
 import type { MailStatus } from './types';
 
 export type MailMode = 'local' | 'smtp';
@@ -80,9 +81,9 @@ export function maskEmail(address: string) {
 export const inboxImportOn = () => (process.env.RMC2_INBOX_IMPORT ?? '').trim().toLowerCase() === 'on';
 export function mailStatusFor(config: MailConfig): MailStatus {
   const inboxImport = inboxImportOn();
-  if (config.mode === 'local') return { mode: 'local', env: 'local', label: 'LOCAL TEST MAILBOX · nothing is sent', dryRun: false, inboxImport, ...(config.warning ? { warning: config.warning } : {}) };
+  if (config.mode === 'local') return { mode: 'local', env: 'local', label: 'LOCAL TEST MAILBOX · nothing is sent', dryRun: false, inboxImport, proposalEmail: proposalEmailOn(), ...(config.warning ? { warning: config.warning } : {}) };
   const redirectedTo = config.env === 'production' ? undefined : config.redirectTo.map(maskEmail).join(', ');
   const label = config.env === 'production' ? 'LIVE EMAIL' : 'TEST EMAIL · to ' + redirectedTo;
-  return { mode: 'smtp', env: config.env, label: label + (config.dryRun ? ' · DRY RUN, not sent' : ''), ...(redirectedTo ? { redirectedTo } : {}), dryRun: config.dryRun, inboxImport };
+  return { mode: 'smtp', env: config.env, label: label + (config.dryRun ? ' · DRY RUN, not sent' : ''), ...(redirectedTo ? { redirectedTo } : {}), dryRun: config.dryRun, inboxImport, proposalEmail: proposalEmailOn() };
 }
 export const mailStatus = (): MailStatus => mailStatusFor(mailConfig());

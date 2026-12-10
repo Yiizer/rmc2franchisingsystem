@@ -5,10 +5,10 @@ import './operations-submission-status.css';
 export type SubmissionState='waiting'|'review'|'correction'|'sending'|'failed'|'uncertain'|'dryrun'|'sent';
 type Tone='info'|'hold'|'error'|'done';
 type StepMark='complete'|'current'|'pending';
-type Props={state:SubmissionState;version:number;submittedAt:string;submittedBy:string;templateName?:string;agentEmail?:string;pageCount?:number;reviewers:string[];returnNote?:string;returnFlags?:string[];decidedBy?:string;decidedAt?:string;deliveryMode?:string;confirmedManually?:boolean;failureReason?:string;};
+type Props={state:SubmissionState;version:number;submittedAt:string;submittedBy:string;templateName?:string;agentEmail?:string;pageCount?:number;reviewers:string[];returnNote?:string;returnFlags?:string[];decidedBy?:string;decidedAt?:string;deliveryMode?:string;confirmedManually?:boolean;failureReason?:string;emailOn?:boolean;};
 
 // Same layout for every state; only the chip, headline, body and flow marks change.
-export default function SubmissionStatus({state,version,submittedAt,submittedBy,templateName,agentEmail,pageCount,reviewers,returnNote,returnFlags=[],decidedBy,decidedAt,deliveryMode,confirmedManually,failureReason}:Props){
+export default function SubmissionStatus({state,version,submittedAt,submittedBy,templateName,agentEmail,pageCount,reviewers,returnNote,returnFlags=[],decidedBy,decidedAt,deliveryMode,confirmedManually,failureReason,emailOn=true}:Props){
   const titleId=useId();
   const names=reviewers.join(' or ')||'A supervisor';
   const content:Record<SubmissionState,{tone:Tone;chip:string;icon:ReactNode;headline:string;body:string;extra?:string;next:string;marks:[StepMark,StepMark,StepMark];tags:[string,string,string]}>={
@@ -21,7 +21,14 @@ export default function SubmissionStatus({state,version,submittedAt,submittedBy,
     dryrun:{tone:'hold',chip:'Dry run · not sent',icon:<Clock3 size={18}/>,headline:'Dry run complete — not sent',body:'The email was built and checked but not sent. Turn dry run off, then use Retry approved reply to send it for real.',next:'Nothing reached the agent or the test inbox. Use Download dry-run email in the action bar to inspect it.',marks:['complete','complete','current'],tags:['Done','Approved','Not sent']},
     sent:{tone:'done',chip:'Sent',icon:<CheckCircle2 size={18}/>,headline:deliveryMode==='smtp-redirected'&&!confirmedManually?'Reply sent to the test inbox':'Reply sent',body:(decidedBy?'Approved by '+decidedBy:'Approved')+(decidedAt?' · '+decidedAt:'')+(confirmedManually?'. Manually confirmed — not verified by Gmail.':(deliveryMode==='smtp-redirected'?'. Reply sent to the test inbox (redirected from '+(agentEmail||'the agent')+'). Use Download email in the action bar below.':deliveryMode==='smtp-live'?'. Reply sent. Use Download email in the action bar below.':'. Saved to the local test mailbox. Use Download email in the action bar below.')),next:confirmedManually?'An Admin confirmed delivery from the sending account’s Sent folder.':deliveryMode==='smtp-redirected'?'In test mode the agent is not emailed. Download a copy of the reply with its approved PDF.':deliveryMode==='smtp-live'?'The agent has the approved PDF. Download a copy of the reply if needed.':'Gmail is not connected. Download the reply with its approved PDF.',marks:['complete','complete','complete'],tags:['Done','Approved','Sent']}
   };
-  const c=content[state],steps=[{label:'Submitted',icon:<Check size={20}/>},{label:'Supervisor review',icon:state==='correction'?<MessageSquare size={19}/>:<Clock3 size={20}/>},{label:'Reply to agent',icon:<Mail size={19}/>}];
+  if(!emailOn){ // proposal email is off: approval releases the proposal in the owner portal
+    const stuck={marks:['complete','complete','current'] as [StepMark,StepMark,StepMark],tags:['Done','Approved','Not released'] as [string,string,string]};
+    content.waiting.next=names+' reviews this version, then it is released in the owner portal.';
+    content.review.next='Approve to release it in the owner portal, or return it to '+submittedBy+' for correction.';
+    for(const key of ['sending','failed','uncertain'] as const)content[key]={...content[key],...stuck,chip:'Approved · not released',headline:'Approved, not yet released',body:'The approval is kept. The Head can release this proposal in the owner portal from the action bar below.',extra:undefined,next:'The owner sees the proposal as soon as it is released.'};
+    if(deliveryMode==='in-app')content.sent={...content.sent,chip:'Released',headline:'Released in the portal',body:(decidedBy?'Approved by '+decidedBy:'Approved')+(decidedAt?' · '+decidedAt:'')+'. The owner has the proposal in their portal.',next:'The owner was notified in the app. No email was sent.'};
+  }
+  const c=content[state],steps=[{label:'Submitted',icon:<Check size={20}/>},{label:'Supervisor review',icon:state==='correction'?<MessageSquare size={19}/>:<Clock3 size={20}/>},{label:emailOn?'Reply to agent':'Release in portal',icon:<Mail size={19}/>}];
   return <section role="region" className={'ops-card ops-submission-status tone-'+c.tone} aria-labelledby={titleId}>
     <div className="ops-submission-main">
       <div className="ops-submission-lead">
