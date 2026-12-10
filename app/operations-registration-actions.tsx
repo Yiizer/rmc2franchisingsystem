@@ -6,6 +6,7 @@ import { Archive, FileCheck2, XCircle } from 'lucide-react';
 
 import { toast } from 'sonner';
 
+import { openRevisionRequest } from '@/lib/operations/types';
 import type { ClientState, InquiryRecord, Staff } from '@/lib/operations/types';
 
 import { canApproveProposal } from '@/lib/operations/permissions';
@@ -22,7 +23,7 @@ export default function RegistrationActions({record,state,user,locked,lockedReas
 
   const [mode,setMode]=useState<'decline'|'bor'|'expiry'|null>(null),[reason,setReason]=useState(''),[reference,setReference]=useState(''),[file,setFile]=useState<File|null>(null),[confirmed,setConfirmed]=useState(false),[previous,setPrevious]=useState<InquiryRecord|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[emailSend,setEmailSend]=useState(true),[emailBody,setEmailBody]=useState('');
 
-  if(record.closure||state.state==='archived'||record.status==='Awaiting approval'&&!(canApproveProposal(user))||['Sent','Approved — sending','Approved — email failed','Supervisor editing'].includes(record.status))return children?<div className="ops-resolution-options">{children}</div>:null;
+  if(record.closure||state.state==='archived'||record.status==='Awaiting approval'&&!(canApproveProposal(user))||openRevisionRequest(record)||['Sent','Approved — sending','Approved — email failed','Supervisor editing'].includes(record.status))return children?<div className="ops-resolution-options">{children}</div>:null;
 
   async function open(mode:'decline'|'bor'|'expiry'){
 

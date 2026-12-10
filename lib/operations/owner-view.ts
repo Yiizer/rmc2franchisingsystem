@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AppError, allUsers, db, inquiries, jsonParam, emitNotice } from './database';
-import { hasPendingReport, lastActivityAt, protectionDaysLeft, protectionFor, protectionExpired } from './client-rules';
+import { deliveredSubmission, hasPendingReport, lastActivityAt, protectionDaysLeft, protectionFor, protectionExpired, revisionBlocked } from './client-rules';
 import { synchronizeInquiryIndex, stateFor } from './inquiry-index';
 import { detailLabel, detailsRequestAnswerable, openDetailsRequest } from './detail-items';
 import { isOwnerScoped } from './permissions';
@@ -8,8 +8,8 @@ import { recordServerError } from './problem-reports';
 import { jsonText } from './sql-dialect';
 import { getDivisionTable } from './division-table';
 import { divisionBranches, listedBranch, visibleOwnerIds } from './owner-access';
-import { reportStatus } from './types';
-import type { ClientState, InquiryRecord, Notice, Staff } from './types';
+import { REVISION_ITEMS, openRevisionRequest, reportStatus } from './types';
+import type { ClientState, InquiryRecord, Notice, RevisionItem, Staff } from './types';
 
 // Everything a Division Head / SOA may see. Nothing here returns an InquiryRecord: each value is copied field by field into a small DTO, so a field
 // added to the record later can never leak by accident. NOT in the DTO: notes, chat, history, other agents, client-review matches, other inquiries'
@@ -23,8 +23,12 @@ export type OwnerClient = {
   protection:{ startedAt:string; expiresAt:string; daysLeft:number; held:boolean }|null;
   progressReports:OwnerReport[]; hasSentProposal:boolean; sentAt:string|null;
   /** The details franchising asked for in the app, still unanswered; null otherwise. `revision` is the inquiry revision `POST owner-details` expects. No staff name. */
+  /** Newest first. */ revisionRequests:OwnerRevision[];
+  /** True only while the proposal is released, protection is active and no request is open (the server re-checks on POST). */ canRequestRevision:boolean;
   detailsRequest:null|{ revision:number; askedAt:string; note:string; items:{ key:string; label:string; value:string }[] };
 };
+/** One revision request as the owner sees it: labels, never staff names. */
+export type OwnerRevision = { id:string; at:string; items:{ key:RevisionItem; label:string }[]; note:string; status:'open'|'done'; doneAt:string|null; fromVersion:number; doneVersion:number|null };
 export type OwnerNotice = { id:string; inquiryId:string; title:string; message:string; at:string; read:boolean };
 export type OwnerUser = Pick<Staff,'id'|'name'|'email'|'role'|'position'|'division'|'phone'|'username'|'mustChangePassword'> & { /** SOA: their branch when listed today. */ branch?:string; /** Division Head: the branches they pick from when submitting. */ branches?:string[] };
 
@@ -34,7 +38,7 @@ async function ownerUserWithBranch(user:Staff):Promise<OwnerUser>{
   return {...ownerUser(user),...(branch?{branch}:{}),...(user.role==='DivisionHead'?{branches:divisionBranches(table,user.division)}:{})};
 }
 const notFound=()=>new AppError('Not found',404);
-const sentSubmission=(record:InquiryRecord)=>record.submissions.filter(item=>item.delivery&&!item.delivery.dryRun).at(-1);
+const sentSubmission=deliveredSubmission; // the latest DELIVERED version: a revision in preparation or awaiting approval never replaces what the owner holds
 
 /** Short, owner-facing label for the internal status. */
 export function ownerStatusLabel(record:InquiryRecord,state:ClientState):string{
@@ -42,10 +46,12 @@ export function ownerStatusLabel(record:InquiryRecord,state:ClientState):string{
   if(record.closure)return record.closure.kind==='transferred'?'Transferred':'Closed';
   if(state.state==='archived')return 'Protection expired';
   if(state.state==='identify')return 'Received';
+  if(openRevisionRequest(record))return 'Revision requested'; // until the new version is released, whatever the staff step is
   switch(record.status){
     case 'New inquiry':return 'Received';
     case 'Preparing proposal':case 'Needs correction':return 'Preparing proposal';
     case 'Waiting for agent details':return 'Waiting for your details';
+    case 'Revision requested':return 'Revision requested';
     case 'Awaiting approval':case 'Supervisor editing':return 'Proposal under review';
     case 'Approved — sending':case 'Approved — email failed':return 'Proposal approved';
     case 'Sent':return 'Released';
@@ -64,6 +70,8 @@ export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.n
     protection:protection?{startedAt:protection.startedAt,expiresAt:protection.expiresAt,daysLeft:protectionDaysLeft(protection,now),held:hasPendingReport(record)}:null,
     progressReports:(record.progressReports||[]).map(report=>({id:report.id,submittedAt:report.recordedAt,summary:report.summary,reference:report.reference,status:reportStatus(report),decidedAt:report.decidedAt||null,rejectReason:reportStatus(report)==='rejected'?report.rejectReason||null:null,hasAttachment:!!report.attachment})).sort((a,b)=>b.submittedAt.localeCompare(a.submittedAt)),
     hasSentProposal:!!sent,sentAt:sent?.delivery?.at||null,
+    revisionRequests:(record.revisionRequests||[]).map(item=>({id:item.id,at:item.at,items:item.items.map(key=>({key,label:REVISION_ITEMS.find(entry=>entry.key===key)?.label||key})),note:item.note,status:item.status,doneAt:item.doneAt||null,fromVersion:item.fromVersion,doneVersion:item.doneVersion??null})).sort((a,b)=>b.at.localeCompare(a.at)),
+    canRequestRevision:!revisionBlocked(record,now),
     detailsRequest:open?{revision:record.revision,askedAt:open.updatedAt||open.at,note:open.note||'',items:(open.items||[]).map(key=>({key,label:detailLabel(key,!!state.unit),value:record.fields[key]||''}))}:null,
   };
 }

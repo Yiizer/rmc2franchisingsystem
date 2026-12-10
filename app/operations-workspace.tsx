@@ -6,7 +6,7 @@ import { ArrowLeft, ArrowRight, Check, ChevronRight, ClipboardCheck, Download, F
 import { toast } from 'sonner';
 import { canApproveProposal, canConfirmDelivery, canSetInquiryOwner } from '@/lib/operations/permissions';
 import OwnerPicker from './operations-owner-picker';
-import { FORM_GROUPS, LABELS, canEditInquiry, canPrepareProposal, defaultEmail, documentIssues, editableStatus, manilaTime, isSampleForm } from '@/lib/operations/types';
+import { FORM_GROUPS, LABELS, REVISION_ITEMS, openRevisionRequest, canEditInquiry, canPrepareProposal, defaultEmail, documentIssues, editableStatus, manilaTime, isSampleForm } from '@/lib/operations/types';
 import type { CatalogTemplate, FormFields, InquiryRecord, MailDraft, Staff, Submission, ClientState, CustomizedProposal, CustomEdit } from '@/lib/operations/types';
 import { api, endpoint, staffName, Modal, Status, Empty } from './operations-common';
 import { hasSharedMobile } from '@/lib/operations/phone';
@@ -203,6 +203,9 @@ export default function InquiryWorkspace({initial,user,users,templates,renderers
     {dirty&&!editable&&<div className="ops-readonly-explanation">Your unsaved changes are kept on this device. Start handling again before saving them.</div>}
     {!showStatus&&!record.historicalAgentChangeBlocked&&clientState.state==='clear'&&(!preparationOpen||!canPrepareProposal(user))&&<div className="ops-readonly-explanation">{canPrepareProposal(user)?record.status==='Awaiting approval'?user.canApprove?'Review the saved version, or choose Edit before approval.':'Waiting for supervisor review.':'This approved version is saved in history.':'View only. Employees and supervisors prepare proposals.'}</div>}
     {conflict&&<div className="ops-message amber"><CircleAlert size={19}/><div><b>A colleague updated this inquiry.</b><p>Your edits are still here. Reload before saving.</p></div><button className="ops-btn" onClick={()=>{adopt(initial);toast.success('Latest version loaded');}}>Reload latest</button></div>}
+    {openRevisionRequest(record)&&!showStatus&&(rev=>
+      <div className="ops-message amber ops-revision-banner" role="note"><MessageSquare size={21}/><div><b>Revision requested by the owner</b><p>Change the ticked items, then send the new version for approval. The owner keeps the released proposal until it is released again.</p>
+        <ul>{rev.items.map(key=><li key={key}>{REVISION_ITEMS.find(item=>item.key===key)?.label||key}</li>)}</ul><p>{rev.note}</p><small>Asked {manilaTime(rev.at)} · on version {rev.fromVersion}</small></div></div>)(openRevisionRequest(record)!)}
     {record.status==='Needs correction'&&!showStatus&&<div className="ops-message amber"><MessageSquare size={21}/><div><b>Supervisor correction note</b><p>{record.returnNote}</p>{record.returnFlags.length>0&&<small>Flagged: {record.returnFlags.map(flag=>flag.replace(/^Custom edit [^:]+: /,'')).join(', ')}</small>}</div></div>}
     {step===0&&<HistoricalMatches onOpenInquiry={onOpenRelated} record={record} user={user} locked={dirty||!!busy||conflict} onChange={adopt} onRefresh={onRefresh}/>}
     {step===0&&showProtection&&<section id="client-protection-controls" aria-label="Client protection and progress reports"><h3>Client protection &amp; progress reports</h3><ClientProtectionPanel record={record} state={clientState} user={user} users={users} locked={dirty||!!busy||conflict} onChange={adopt} onRefresh={onRefresh} onOpenRelated={onOpenRelated}/></section>}

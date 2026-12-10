@@ -22,6 +22,7 @@ import type { SendResult } from './mail-transport';
 import { jsonMerge } from './sql-dialect';
 import { deliveryText, failureStatus, mailSchema, recoverStuckMail, reserveSend, storeEml, toFailure } from './service';
 
+import { openRevisionRequest } from './types';
 import type { InquiryRecord, Staff } from './types';
 
 
@@ -40,7 +41,7 @@ async function blocksOthers(record:InquiryRecord){const orgs=await getOrganizati
 /** Everything that must hold before a request can be declined (after the "already declined" shortcut). Throws; the caller holds the row and lease locks. */
 async function declineGuards(record:InquiryRecord,user:Staff,id:string){
   if((await stateFor(record)).state==='archived')throw new AppError('This expired registration already belongs in Archives. Review a new incoming request instead.',409);
-  if(['Sent','Approved — sending','Approved — email failed'].includes(record.status))throw new AppError('An approved or sent proposal cannot be declined as a new request.',409);
+  if(['Sent','Approved — sending','Approved — email failed'].includes(record.status)||openRevisionRequest(record))throw new AppError('An approved or sent proposal cannot be declined as a new request.',409);
   if(['Awaiting approval','Supervisor editing'].includes(record.status)&&!canApproveProposal(user))throw new AppError('An approving supervisor must decide a submitted request.',403);
   if(!canApproveProposal(user)&&(isRegistered(record)||protectionFor(record)||await blocksOthers(record)))throw new AppError('An approving supervisor must decline a request that holds, or is blocking, a client registration.',403);
   await available(id,user);

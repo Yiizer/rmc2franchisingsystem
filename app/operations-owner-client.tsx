@@ -8,6 +8,7 @@ import { api, endpoint, Modal } from './operations-common';
 import { manilaDate, OwnerStatus, protectionView } from './operations-owner-chip';
 import { SkeletonPage } from './operations-skeleton';
 import DetailsNeeded from './operations-owner-details';
+import { RevisionModal } from './operations-owner-revision';
 
 const MAX_BYTES = 7 * 1024 * 1024;
 const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
@@ -89,8 +90,8 @@ export function FileReportModal({ client, onClose, onFiled }: { client: OwnerCli
 }
 
 export default function ClientPage({ id, initial, onBack, onChanged, now }: { id: string; initial?: OwnerClient; onBack: () => void; onChanged: () => void; now: number }) {
-  const [fetched, setClient] = useState<OwnerClient | null>(null), [missing, setMissing] = useState(false), [error, setError] = useState(''), [fileOpen, setFileOpen] = useState(false), [focusId, setFocusId] = useState('');
-  const reasonId = useId(), opener = useRef<HTMLButtonElement>(null);
+  const [fetched, setClient] = useState<OwnerClient | null>(null), [missing, setMissing] = useState(false), [error, setError] = useState(''), [fileOpen, setFileOpen] = useState(false), [revisionOpen, setRevisionOpen] = useState(false), [focusId, setFocusId] = useState('');
+  const reasonId = useId(), opener = useRef<HTMLButtonElement>(null), revisionOpener = useRef<HTMLButtonElement>(null);
   const load = useCallback(() => api<{ client: OwnerClient }>('my-clients/' + encodeURIComponent(id)).then(
     r => { setClient(r.client); setError(''); setMissing(false); },
     e => { if ((e as { status?: number }).status === 404) setMissing(true); else setError((e as Error).message); }), [id]);
@@ -99,7 +100,7 @@ export default function ClientPage({ id, initial, onBack, onChanged, now }: { id
   const events = useMemo(() => client ? timeline(client) : [], [client]);
   if (missing) return <NotFound onBack={onBack} />;
   if (!client) return error ? <div className="ops-oc-page"><p className="ops-message amber" role="alert">We couldn’t load this client. Check your connection and try again. <button className="ops-btn" onClick={() => void load()}>Try again</button></p></div> : <div className="ops-oc-page"><SkeletonPage label="Loading client…" tiles={3} /></div>;
-  const view = protectionView(client, now), pending = client.progressReports.some(r => r.status === 'pending');
+  const openRevision = client.revisionRequests.find(r => r.status === 'open'), view = protectionView(client, now), pending = client.progressReports.some(r => r.status === 'pending');
   const active = !!client.protection && view.tone !== 'expired' && view.tone !== 'neutral';
   const since = Math.max(Date.parse(client.protection?.startedAt || '') || 0, ...client.progressReports.filter(r => r.status === 'approved').map(r => Date.parse(r.decidedAt || '') || 0));
   const blocked = client.progressReports.filter(r => r.status === 'rejected' && (Date.parse(r.decidedAt || r.submittedAt) || 0) >= since).length >= 2;
@@ -133,14 +134,19 @@ export default function ClientPage({ id, initial, onBack, onChanged, now }: { id
           </div>
         </section>
         <section className="ops-card ops-oc-proposal" aria-label="Proposal"><div className="ops-card-head"><h2>Proposal</h2></div><div className="ops-pad">
-          {client.hasSentProposal ? <><p>Sent {manilaDate(client.sentAt!)}</p><a className="ops-btn primary" href={proposalHref} target="_blank" rel="noopener noreferrer">Open sent proposal<ArrowUpRight size={15} aria-hidden="true" /></a><small className="ops-oc-muted">Opens in a new tab</small></>
+          {client.hasSentProposal ? <><p>Sent {manilaDate(client.sentAt!)}</p><a className="ops-btn primary" href={proposalHref} target="_blank" rel="noopener noreferrer">Open sent proposal<ArrowUpRight size={15} aria-hidden="true" /></a><small className="ops-oc-muted">Opens in a new tab</small>{client.canRequestRevision && <button ref={revisionOpener} className="ops-btn" onClick={() => setRevisionOpen(true)}>Request a revision</button>}
+          {openRevision && <p className="ops-oc-note amber" role="status">Revision requested {manilaDate(openRevision.at)}. You keep this proposal until the new one is released.</p>}</>
             : <p>Your proposal isn’t ready yet. You’ll get a notification when it is sent.</p>}</div></section>
+        {client.revisionRequests.length > 0 && <section className="ops-card ops-oc-revisions" aria-label="Revision requests"><div className="ops-card-head"><h2>Revision requests <span className="ops-count">{client.revisionRequests.length}</span></h2></div><div className="ops-pad">
+          <ul className="ops-revision-history">{client.revisionRequests.map(r => <li key={r.id}><b>{r.items.map(i => i.label).join(', ')}</b><span>{r.note}</span>
+            <small>{r.status === 'open' ? 'Open since ' + manilaDate(r.at) + ' · waiting for the new version' : 'Asked ' + manilaDate(r.at) + ' · done ' + manilaDate(r.doneAt || r.at)}</small></li>)}</ul></div></section>}
         <section className="ops-card ops-oc-reports" aria-label="Progress reports"><div className="ops-card-head"><h2>Progress reports <span className="ops-count">{client.progressReports.length}</span></h2>{view.tone !== 'urgent' && fileButton}</div><div className="ops-pad">
           {reason && <p id={reasonId} className="ops-oc-note">{reason}</p>}
           {client.progressReports.length ? <ul className="ops-oc-report-list">{client.progressReports.map(r => <ReportItem key={r.id} clientId={client.id} report={r} focusId={focusId} now={now} />)}</ul> : <p>No progress reports yet.</p>}</div></section>
       </div>
       <aside className="ops-oc-side"><section className="ops-card" aria-label="Progress"><div className="ops-card-head"><h2>Progress</h2></div><ol className="ops-timeline">{events.map(e => <li key={e.key}><b>{e.label}</b><small>{manilaTime(e.at)} · {ageLabel(e.at, now)}</small></li>)}</ol></section></aside>
     </div>
+    {revisionOpen && <RevisionModal client={client} onClose={() => { setRevisionOpen(false); setTimeout(() => revisionOpener.current?.focus(), 0); }} onRequested={next => { setClient(next); setRevisionOpen(false); onChanged(); }} />}
     {fileOpen && <FileReportModal client={client} onClose={() => { setFileOpen(false); setTimeout(() => opener.current?.focus(), 0); }} onFiled={next => { const before = new Set(client.progressReports.map(r => r.id)); setClient(next); setFileOpen(false); setFocusId(next.progressReports.find(r => !before.has(r.id))?.id || ''); onChanged(); }} />}
   </div>;
 }

@@ -40,7 +40,7 @@ export default function InquiryList({view,filter,data,user,search,searching,load
   :[{label:'Mine',view:'My Inquiries',filter:'All statuses',count:counts?.mine??0},{label:'All',view:'Inquiries',filter:'All statuses',count:counts?.all??0},{label:'To prepare',view:'Inquiries',filter:'To prepare',count:counts?.toPrepare??0},{label:'Awaiting approval',view:'Inquiries',filter:'Awaiting approval',count:counts?.awaiting??0},{label:'On hold',view:'Inquiries',filter:'Duplicate client',count:counts?.onHold??0}];
  const tabFilter=view==='Inquiries'&&tabStatus.has(filter);
  const activeTab=(t:Tab)=>t.view===view&&(t.filter===filter||(!tabFilter&&t.filter==='All statuses'));
- const statusChoices=group==='closed'?(view==='Archives'?['Released','Declined','Expired','Transferred']:[]):group==='queue'?[]:['New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Supervisor editing','Approved — email failed','Sent','Sent today','Expiring protection'];
+ const statusChoices=group==='closed'?(view==='Archives'?['Released','Declined','Expired','Transferred']:[]):group==='queue'?[]:['New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Revision requested','Supervisor editing','Approved — email failed','Sent','Sent today','Expiring protection'];
  const statusFilter=!tabFilter&&filter!=='All statuses'?filter:'';
  const filterCount=(statusFilter?1:0)+(division!=='All divisions'?1:0);
  const all=columnSets[group].all,visible=all.filter(c=>columns.includes(c.key));
@@ -96,7 +96,7 @@ function Cell({column,record,data,user,now}:{column:string;record:InquirySummary
 function HandlerFree({record,state}:{record:InquirySummary;state?:WorkspaceData['clientStates'][string]}){
  if(state?.state==='archived')return <span className="ops-muted">View only</span>;
  if(state?.state==='duplicate')return <span className="ops-handler-free other">On hold</span>;
- return ['New inquiry','Preparing proposal','Waiting for agent details','Needs correction'].includes(record.status)?<span className="ops-handler-free">Available</span>:<span className="ops-muted">—</span>;
+ return ['New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Revision requested'].includes(record.status)?<span className="ops-handler-free">Available</span>:<span className="ops-muted">—</span>;
 }
 
 export function ColorLegend(){
@@ -112,7 +112,7 @@ function InquiryPreview({record,data,user,now,onClose,onOpen,onPrevious,onNext}:
  const panel=useRef<HTMLElement>(null),state=data.clientStates[record.id],f=record.fields;
  useEffect(()=>{panel.current?.focus();},[record.id]);
  const handler=data.activity.find(a=>a.inquiryId===record.id),mine=handler?.userId===user.id;
- const tone=handler?(mine?'mine':'other'):state?.state==='clear'&&['New inquiry','Preparing proposal','Waiting for agent details','Needs correction'].includes(record.status)?'avail':'';
+ const tone=handler?(mine?'mine':'other'):state?.state==='clear'&&['New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Revision requested'].includes(record.status)?'avail':'';
  const review=user.canApprove&&['Awaiting approval','Supervisor editing'].includes(record.status);
  const label=review?'Review proposal':mine?'Continue':'Open inquiry';
  const facts:[string,string|undefined][]=useMemo(()=>[['Agent',f.agentName],['Agent email',f.agentEmail],['Client contact',f.contactName||f.addressee],['Division',f.division||'Unconfirmed'],['Requested plan',f.requestedPlan],['Employees',f.employees],['Received',manilaTime(record.createdAt)],['Last updated',ageLabel(record.updatedAt,now)]],[f,record.createdAt,record.updatedAt,now]);

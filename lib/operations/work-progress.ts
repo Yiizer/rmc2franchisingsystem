@@ -8,6 +8,7 @@ export function workStep(record:InquiryRecord, userId:string) {
 }
 export function nextWorkAction(record:InquiryRecord,template?:Pick<CatalogTemplate,'sourceHash'>) {
   if(record.status==='Needs correction')return 'Correct the proposal';
+  if(record.status==='Revision requested')return 'Revise the proposal';
   if(record.status==='Waiting for agent details')return 'Check missing details';
   if(!record.templateId)return 'Choose a proposal';
   if(!record.generated)return 'Finish proposal details';

@@ -18,7 +18,7 @@ import { DETAIL_ITEM_KEYS, detailLabel, openDetailsRequest } from './detail-item
 import { isAppError } from './errors';
 import { MIME, deleteQuietly, files } from './file-store';
 import { templateBytes } from './template-source';
-import { canEditInquiry, canPrepareProposal, documentIssues, defaultEmail, LABELS } from './types';
+import { canEditInquiry, canPrepareProposal, documentIssues, defaultEmail, LABELS, closeRevisionRequest } from './types';
 import { canApproveProposal, canConfirmDelivery, canImportInquiry, isOwnerScoped } from './permissions';
 import { applyOwner } from './client-rules';
 import type { CatalogTemplate, InquiryRecord, MailDraft, Notice, Staff, Submission } from './types';
@@ -158,7 +158,8 @@ export async function releaseInApp(record:InquiryRecord,latest:Submission,user:S
   latest.delivery={id:randomUUID(),at,mode:'in-app',file:'',sentBy:user.id};
   startClientProtection(record,at,'proposal',latest.fields);
   record.status='Sent';delete record.mailFailure;delete record.mailUncertain;delete record.mailDryRun;
-  audit(record,user,'Released proposal v'+latest.version+' in the owner portal');
+  const asked=closeRevisionRequest(record,at,latest.version);
+  audit(record,user,'Released proposal v'+latest.version+' in the owner portal'+(asked?' — revision request closed':''));
   await notify(record,'Proposal released',`Proposal v${latest.version} for ${record.fields.company||'this client'} is ready in the portal.`,[latest.submittedBy,...(record.ownerId?[record.ownerId]:[])],true);
 }
 // ---- Outbound mail (outbox states: ready -> sending -> sent | failed | uncertain) ----
@@ -258,7 +259,7 @@ async function deliver(id:string,version:number,user:Staff,fail=false) {
       return;
     }
     const file=await storeEml('outbox/'+row.id+'.eml',result.eml),masked=maskedRedirect(config);
-    await transaction(async()=>{const record=await lockedInquiry(id),revision=record.revision,latest=record.submissions.find(s=>s.version===version);if(!latest||latest.decision?.action!=='approve')throw new AppError('No approval exists for this package.',409);if(latest.delivery)return;startClientProtection(record,new Date().toISOString(),'proposal',latest.fields);latest.delivery={id:row.id,at:result.at,mode:result.mode,file,sentBy:user.id,...(masked?{redirectedTo:masked}:{})};record.status='Sent';delete record.mailFailure;delete record.mailUncertain;delete record.mailDryRun;audit(record,user,'Approved proposal v'+version+' '+text.audit);await persist(record,revision);await db.run('UPDATE outbox SET status=?,data=? WHERE id=?','sent',JSON.stringify({...JSON.parse((await db.get('SELECT data FROM outbox WHERE id=?',row.id) as {data:string}).data),file,error:''}),row.id);await notify(record,text.notice,`${config.mode==='local'?latest.email.to:'Agent'} · proposal v${version}. ${text.detail}`,[latest.submittedBy]);});
+    await transaction(async()=>{const record=await lockedInquiry(id),revision=record.revision,latest=record.submissions.find(s=>s.version===version);if(!latest||latest.decision?.action!=='approve')throw new AppError('No approval exists for this package.',409);if(latest.delivery)return;startClientProtection(record,new Date().toISOString(),'proposal',latest.fields);latest.delivery={id:row.id,at:result.at,mode:result.mode,file,sentBy:user.id,...(masked?{redirectedTo:masked}:{})};closeRevisionRequest(record,result.at,latest.version);record.status='Sent';delete record.mailFailure;delete record.mailUncertain;delete record.mailDryRun;audit(record,user,'Approved proposal v'+version+' '+text.audit);await persist(record,revision);await db.run('UPDATE outbox SET status=?,data=? WHERE id=?','sent',JSON.stringify({...JSON.parse((await db.get('SELECT data FROM outbox WHERE id=?',row.id) as {data:string}).data),file,error:''}),row.id);await notify(record,text.notice,`${config.mode==='local'?latest.email.to:'Agent'} · proposal v${version}. ${text.detail}`,[latest.submittedBy]);});
   }catch{
     // The message left (or was prepared) but we could not record it. Never auto-retry: that could send twice.
     await recordFailure(id,version,user,row.id,{code:'UNKNOWN',safeReason:'The email was sent but the result could not be saved. Check the mailbox, then ask the Head to confirm it.',uncertain:!result.dryRun});
@@ -315,7 +316,7 @@ export async function confirmSent(id:string,user:Staff,input:unknown) {
     const mode:DeliveryMode=data.mode==='local-test'||data.mode==='smtp-live'?data.mode:'smtp-redirected';
     startClientProtection(record,at,'proposal',latest.fields);
     latest.delivery={id:row.id,at,mode,file:'',sentBy:user.id,confirmedManually:true,...(data.redirectedTo?{redirectedTo:data.redirectedTo}:{})};
-    record.status='Sent';delete record.mailUncertain;delete record.mailFailure;delete record.mailDryRun;
+    closeRevisionRequest(record,at,latest.version);record.status='Sent';delete record.mailUncertain;delete record.mailFailure;delete record.mailDryRun;
     audit(record,user,'Manually confirmed — not verified by SMTP. Reason: '+body.reason);await persist(record,body.revision);
     await db.run('UPDATE outbox SET status=?,data=? WHERE id=?','sent',JSON.stringify({...data,error:''}),row.id);
     await notify(record,'Approved reply confirmed manually',`Proposal v${latest.version} was confirmed as sent by the Head (not verified by the mail server).`,[latest.submittedBy]);

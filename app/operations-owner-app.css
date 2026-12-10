@@ -83,6 +83,15 @@
 .ops-file-report label,.ops-file-field{display:grid;gap:6px}
 .ops-file-report textarea,.ops-file-report input:not([type=file]){font-size:16px}
 .ops-reason-hint{font-size:var(--ops-text-xs);color:var(--ops-muted)}
+.ops-revision-items{display:grid;gap:8px;border:1px solid var(--ops-line);border-radius:var(--ops-radius);padding:10px 14px;margin:0;min-width:0}
+.ops-revision-items legend{font-size:var(--ops-text-sm);font-weight:600;padding:0 6px}
+.ops-revision-item{display:flex!important;align-items:center;gap:10px;min-height:32px;cursor:pointer}
+.ops-revision-item input{width:18px;height:18px;flex:none}
+.ops-revision-history{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.ops-revision-history li{display:grid;gap:4px;padding:10px 12px;border:1px solid var(--ops-line);border-radius:var(--ops-radius)}
+.ops-revision-history small{color:var(--ops-muted)}
+.ops-revision-banner{border-left:3px solid var(--ops-amber-line)}
+.ops-revision-banner ul{margin:4px 0;padding-left:18px}
 .ops-char-count{font-size:var(--ops-text-xs);color:var(--ops-muted);justify-self:end}
 .ops-field-label{font-size:var(--ops-text-sm);font-weight:600}
 .ops-file-pick{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;justify-self:start;position:relative}

@@ -29,7 +29,7 @@ const querySchema = z.object({
   cursor: z.string().max(1000).optional(), metadataVersion: z.string().max(100).optional(),
 // The old History view (saved bookmarks) is now Archives filtered to Released; an explicit filter on the old address is kept.
 }).transform(query => query.view==='History' ? {...query, view:'Archives', filter:query.filter==='All statuses'?'Released':query.filter} : query);
-const preparing = ['Preparing proposal', 'Needs correction', 'Waiting for agent details'];
+const preparing = ['Preparing proposal', 'Needs correction', 'Revision requested', 'Waiting for agent details'];
 const reviewing = ['Awaiting approval', 'Supervisor editing'];
 const versions = async () => Object.fromEntries(((await db.all('SELECT scope,version FROM workspace_versions')) as {scope:string;version:number}[]).map(row => [row.scope,row.version]));
 let cache: {version:number; orgStamp:string; until:number; today:string; summaries:InquirySummary[]; states:ReturnType<typeof clientStates>; pendingReports:Omit<PendingProgressReport,'ownerName'>[]} | undefined;

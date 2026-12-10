@@ -13,7 +13,7 @@ export const RESERVATION_MS=15*60000;
 export const HANDOVER_COOLDOWN_MS=5*60000;
 const HANDOVER_REQUEST_LIFE_MS=60*60000;
 const activitySchema=z.object({tab:z.string().uuid(),action:z.enum(['poll','start','heartbeat','leave','request-handover','dismiss-handover','take-over']),targetUserId:z.string().min(1).max(100).optional()}).strict();
-const ACTIVE_STATUSES="('New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Supervisor editing')";
+const ACTIVE_STATUSES="('New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Revision requested','Supervisor editing')";
 
 /** Who may take a lock away from its holder (defined in types.ts so the browser shares it). */
 export { canTakeOver } from './types';

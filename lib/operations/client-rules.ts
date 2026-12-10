@@ -1,4 +1,4 @@
-import { isSampleForm, reportStatus } from './types';
+import { isSampleForm, openRevisionRequest, reportStatus } from './types';
 import { companyName, normalizeClient } from './company-names';
 import { matchOrganization } from './organizations';
 import type { OrganizationList } from './organizations';
@@ -37,6 +37,16 @@ export function protectionFor(record:InquiryRecord):ClientProtection|null {
   const contacts=[...record.detailRequests.filter(item=>item.channel!=='app').map(item=>({at:item.at,fields:record.fields,kind:'details' as const})),...record.submissions.filter(item=>item.delivery).map(item=>({at:item.delivery!.at,fields:item.fields,kind:'proposal' as const}))].filter(item=>Number.isFinite(Date.parse(item.at))).sort((a,b)=>a.at.localeCompare(b.at));
   const first=contacts[0];
   return first?{startedAt:first.at,activityAt:first.at,expiresAt:new Date(Date.parse(first.at)+CLIENT_PROTECTION_MS).toISOString(),...protectedAgent(record,first.fields),activityKind:first.kind}:null;
+}
+/** The proposal delivered to the owner (not a draft or a submission waiting for approval). */
+export const deliveredSubmission=(record:Pick<InquiryRecord,'submissions'>)=>record.submissions.filter(item=>item.delivery&&!item.delivery.dryRun).at(-1);
+export const REVISION_ALREADY_OPEN='A revision request for this client is already open.';
+/** Why the owner cannot ask for a revision now (the 409 text), or undefined when they can: released, protection active (not closed, past its end or archived), none open yet. */
+export function revisionBlocked(record:InquiryRecord,now=Date.now()):string|undefined{
+  if(openRevisionRequest(record))return REVISION_ALREADY_OPEN;
+  if(record.status!=='Sent'||!deliveredSubmission(record))return 'Only a released proposal can be revised.';
+  if(!protectionFor(record)||isClientArchived(record,now))return 'Protection for this client has ended, so a revision cannot be requested.';
+  return undefined;
 }
 export function isClientArchived(record:InquiryRecord,now=Date.now()){const protection=protectionFor(record);return !!record.closure||!!protection&&protectionExpired(record,protection,now);}
 // Capped: a "now" taken a little before protection started (page opened earlier, or a client clock behind the server) must never show 31.
