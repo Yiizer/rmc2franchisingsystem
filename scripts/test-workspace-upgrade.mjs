@@ -106,9 +106,11 @@ try{
   proposal=await act('emerson',proposal,'save',payload(proposal));proposal=await act('emerson',proposal,'generate');proposal=await act('emerson',proposal,'submit');
   assert.equal(proposal.submissions.length,2);assert.deepEqual(proposal.submissions[0].generated,frozen.generated);assert.deepEqual(proposal.submissions[0].fields,frozen.fields);assert.equal(proposal.submissions[1].supervisorRevision.by,'emerson');
   const reviewedPdf=await call('emerson','file/'+proposal.id+'/pdf?version=2');
+  const emailOn=(await bootstrap('zeo')).mail.proposalEmail===true; // approval releases in the owner portal unless RMC2_PROPOSAL_EMAIL=on (2026-12-10)
+  if(!emailOn)proposal=await act('emerson',proposal,'owner',{ownerId:'soa'});
   proposal=await act('zeo',proposal,'decision',{version:2,action:'approve',note:'Reviewed the minor changes.',flags:[],customizationReviewed:true});assert.equal(proposal.status,'Sent');
   assert.deepEqual(await call('zeo','file/'+proposal.id+'/pdf?version=2'),reviewedPdf);
-  const eml=(await call('zeo','file/'+proposal.id+'/eml?version=2')).toString();assert.ok(eml.replace(/\r\n/g,'').includes(reviewedPdf.toString('base64')));
+  if(emailOn){const eml=(await call('zeo','file/'+proposal.id+'/eml?version=2')).toString();assert.ok(eml.replace(/\r\n/g,'').includes(reviewedPdf.toString('base64')));}else assert.equal(proposal.submissions[1].delivery.mode,'in-app');
   pass('Supervisor edits produce a new version; either supervisor approves it; the delivered PDF is exact and the old version is unchanged');
   const added=await call('emerson','template-upload',uploadForm(changed,''),201);await call('emerson','template-publish',{id:added.id,reviewed:true});
   const addedTemplate=(await bootstrap('emerson')).templates.find(t=>t.id===added.template.id);assert.ok(addedTemplate.active);await call('emerson','template-active',{id:addedTemplate.id,expectedHash:addedTemplate.sourceHash,active:false});

@@ -53,11 +53,15 @@ const pdf=await call('file/'+record.id+'/pdf');assert.equal(pdf.subarray(0,5).to
 record=await act('submit');const frozen=structuredClone(record.submissions[0]);assert.equal(frozen.generated.sourceHash,semi.sourceHash);
 pass('The new DepEd outpatient-limit variant generates and submits the exact updated master');
 await call('logout',{});await call('login',{email:'emerson@rmc2.local',password:'Rmc2Local!2026'});
+const emailOn=(await call('bootstrap')).mail.proposalEmail===true; // approval releases in the owner portal unless RMC2_PROPOSAL_EMAIL=on (2026-12-10)
+if(!emailOn)record=await act('owner',{ownerId:'soa'});
 record=await act('decision',{version:1,action:'approve',note:'Reviewed the updated source in isolated QA.',flags:[]});
 assert.equal(record.status,'Sent');assert.deepEqual(record.submissions[0].generated,frozen.generated);assert.deepEqual(await call('file/'+record.id+'/pdf?version=1'),pdf);
+if(!emailOn)assert.equal(record.submissions[0].delivery.mode,'in-app');else{
 const eml=(await call('file/'+record.id+'/eml?version=1')).toString('utf8');
 const attachment=eml.match(/Content-Disposition: attachment;[^\r]+\r\nContent-Transfer-Encoding: base64\r\n\r\n([\s\S]*?)\r\n--/);
 assert.ok(attachment);assert.deepEqual(Buffer.from(attachment[1].replace(/\s/g,''),'base64'),pdf);
+}
 pass('Supervisor approval and the local reply retain the same updated PDF bytes');
 await call('logout',{});
 await writeFile(out+'/checks.json',JSON.stringify({checks,inquiryId:record.id},null,2));

@@ -7,6 +7,7 @@ import { setup } from './feedback-harness.mjs';
 
 const t = await setup('reply-recipient');
 process.env.RMC2_MAIL_TEST_HOOK = '1';
+process.env.RMC2_PROPOSAL_EMAIL = 'on'; // this test covers the proposal email recipient; the email is off by default since 2026-12-10
 const [service, forms, activity, registration, transport, recipient, fileStore] = await Promise.all(['service', 'forms', 'activity', 'registration-actions', 'mail-transport', 'reply-recipient', 'file-store'].map(t.load));
 const db = t.db, cryssa = t.user('cryssa'), head = t.user('emerson'), dh = t.user('division-head');
 

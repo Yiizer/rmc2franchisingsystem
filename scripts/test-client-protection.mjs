@@ -190,10 +190,17 @@ try{
   const storedPdf='packages/'+randomUUID()+'.pdf';await mkdir(path.dirname(path.join(data,storedPdf)),{recursive:true});await writeFile(path.join(data,storedPdf),pdfBytes);
   const generated={id:randomUUID(),templateId:'test-private-fixture',sourceHash:'fixture',renderer:'native-word-v2',pdf:storedPdf,docx:'not-downloaded.docx',filename:'fictional-test-proposal',generatedAt:new Date().toISOString(),preparedBy:'cryssa',fingerprint:'isolated-test',fields:{...proposal.fields},pageCount:1};
   proposal=fixture(proposal,{status:'Awaiting approval',generated,submissions:[{version:1,at:new Date().toISOString(),submittedBy:'cryssa',fields:{...proposal.fields},email:{...proposal.email},emailOverrides:[],generated,notes:'',warnings:[]}]});
-  proposal=await act('emerson',proposal,'decision',{version:1,action:'approve',note:'Fictional QA approval.',flags:[],failSend:true});
-  pass('An unsuccessful proposal send does not start the countdown',proposal.status==='Approved — email failed'&&!proposal.protection);
-  proposal=await act('cryssa',proposal,'retry');
-  pass('The countdown starts only when the approved proposal is successfully delivered',proposal.status==='Sent'&&!!proposal.protection&&proposal.protection.agentEmail==='proposal-agent@example.test');
+  if((await state('cryssa')).mail.proposalEmail===true){ // email path (RMC2_PROPOSAL_EMAIL=on)
+    proposal=await act('emerson',proposal,'decision',{version:1,action:'approve',note:'Fictional QA approval.',flags:[],failSend:true});
+    pass('An unsuccessful proposal send does not start the countdown',proposal.status==='Approved — email failed'&&!proposal.protection);
+    proposal=await act('cryssa',proposal,'retry');
+    pass('The countdown starts only when the approved proposal is successfully delivered',proposal.status==='Sent'&&!!proposal.protection&&proposal.protection.agentEmail==='proposal-agent@example.test');
+  }else{ // default since 2026-12-10: approval releases in the owner portal, and that is when the countdown starts (for the owner)
+    await act('emerson',proposal,'decision',{version:1,action:'approve',note:'Fictional QA approval.',flags:[]},400); // no owner yet: refused
+    proposal=await act('emerson',await current(proposal.id),'owner',{ownerId:'division-head'});
+    proposal=await act('emerson',proposal,'decision',{version:1,action:'approve',note:'Fictional QA approval.',flags:[]});
+    pass('The countdown starts when the approved proposal is released in the owner portal',proposal.status==='Sent'&&proposal.submissions[0].delivery.mode==='in-app'&&!!proposal.protection&&proposal.protection.ownerId==='division-head');
+  }
   const frozen=JSON.stringify(proposal.submissions);
   proposal=fixture(proposal,{protection:{...proposal.protection,startedAt:new Date(Date.now()-5*86400000).toISOString(),activityAt:new Date(Date.now()-5*86400000).toISOString(),expiresAt:new Date(Date.now()+25*86400000).toISOString()}});
   // Phase 2: the owning Division Head files through my-clients/:id/progress-report; the Head (Emerson) approves. Frozen submissions must not change.
