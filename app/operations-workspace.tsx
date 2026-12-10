@@ -187,7 +187,7 @@ export default function InquiryWorkspace({initial,user,users,templates,renderers
   const variantName=selected?(selected.variant||selected.name.split('·').at(-1)?.trim()||selected.name):'';
   const stepDetails=[latest?'Details confirmed':unitBlocked?'Unit not specified':!reviewIssues.length&&clientState.state==='clear'?'Details complete':clientState.state==='duplicate'?'Client match on hold':reviewIssues.length?reviewIssues.length+(reviewIssues.length===1?' detail':' details')+' to check':'Confirm the key details',
     latest?((latest.generated.templateName||'Template').split('·').at(-1)?.trim()||'Template')+' submitted':selected?(customization?'Customized ':'')+variantName+' selected':'Not chosen yet',
-    record.status==='Sent'?'Sent to agent':record.status==='Awaiting approval'?'Waiting for approval':submitted?'Approved':generated&&!stale?'PDF prepared':generated?'PDF needs updating':selected?'Not prepared yet':'After template'];
+    record.status==='Sent'?'Released in the portal':record.status==='Awaiting approval'?'Waiting for approval':submitted?'Approved':generated&&!stale?'PDF prepared':generated?'PDF needs updating':selected?'Not prepared yet':'After template'];
   const waitingToStart=!!nextAction&&nextAction.tone==='start';
   const barAction:PrimaryAction|undefined=waitingToStart?{label:['Choose template','Continue to preview',record.supervisorEdit?'Save reviewed version':'Prepare PDF & email'][step],forward:step<2,disabled:true,reason:'Start handling to continue.'}:nextAction;
   return <div className={'ops-simple-workspace ops-workspace-redesign'+(clientState.state==='duplicate'&&step===0?' is-duplicate-review':'')} data-stage={step}>

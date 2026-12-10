@@ -43,9 +43,9 @@ await check('Directory rows: historical won statuses and live Sent use the group
   assert.match(clients, /statusEvidence/, 'the original status evidence is still carried');
 });
 
-await check('Owner status table: a sent proposal reads Enrolled and "Proposal sent" is gone from owner-view', async () => {
+await check('Owner status table: a sent proposal reads Released (was Enrolled; 2026-12-10) and "Proposal sent" is gone from owner-view', async () => {
   const view = await read('lib/operations/owner-view.ts');
-  assert.match(view, /case 'Sent':return 'Enrolled';/);
+  assert.match(view, /case 'Sent':return 'Released';/);
   assert.ok(!view.includes("'Proposal sent'"));
 });
 
@@ -55,10 +55,10 @@ const sources = Object.fromEntries(await Promise.all(appFiles.map(async name => 
 await check('No operations screen renders the word "Won"', () => {
   for (const [name, text] of Object.entries(sources)) assert.ok(!/>[^<{]*\bWon\b[^<]*</.test(text) && !/['"`]Won['"`]/.test(text), name + ' mentions Won');
 });
-await check('The status pill, History tab, status filter and owner status colours say Enrolled', () => {
-  assert.match(sources['operations-common.tsx'], /statusLabel=\(value:string\)=>value==='Sent'\?'Enrolled':value/);
-  assert.match(sources['operations-inquiry-list.tsx'], /label:'Enrolled',view:'History'/);
+await check('The status pill, Archives tab, status filter and owner status colours say Released (the Directory keeps Enrolled)', () => {
+  assert.match(sources['operations-common.tsx'], /statusLabel=\(value:string\)=>value==='Sent'\?'Released':value/);
+  assert.match(sources['operations-inquiry-list.tsx'], /label:'Archives',view:'Archives'/);
   assert.match(sources['operations-inquiry-list.tsx'], /statusLabel\(s\)/);
-  assert.match(sources['operations-owner-chip.tsx'], /'Enrolled': 'green'/);
+  assert.match(sources['operations-owner-chip.tsx'], /'Released': 'green'/);
 });
 console.log(checks.length + ' checks passed');

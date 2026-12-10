@@ -19,12 +19,12 @@ const columnSets:Record<string,{all:Column[];defaults:string[]}>={
  closed:{all:[{key:'status',label:'Status'},{key:'agent',label:'Agent'},{key:'protection',label:'Protection'},{key:'sent',label:'Sent by'},{key:'received',label:'Received'},{key:'updated',label:'Updated'},{key:'division',label:'Division'}],defaults:['status','agent','protection','updated']},
  queue:{all:[{key:'status',label:'Status'},{key:'prepared',label:'Prepared by'},{key:'agent',label:'Agent'},{key:'waiting',label:'Waiting'},{key:'protection',label:'Protection'},{key:'received',label:'Received'},{key:'division',label:'Division'}],defaults:['status','agent','waiting','protection']},
 };
-export const listGroup=(view:string)=>['History','Archives'].includes(view)?'closed':['Approval Queue','Returned Proposals'].includes(view)?'queue':'inquiries';
+export const listGroup=(view:string)=>view==='Archives'?'closed':['Approval Queue','Returned Proposals'].includes(view)?'queue':'inquiries';
 const tabStatus=new Set(['To prepare','Awaiting approval','Duplicate client','Needs correction']);
 function readColumns(group:string){try{const v=JSON.parse(window.localStorage.getItem('rmc2.columns.'+group)||'null');if(Array.isArray(v))return v as string[];}catch{/* storage blocked */}return columnSets[group].defaults;}
 
 export function nextStepLabel(record:InquirySummary,state:WorkspaceData['clientStates'][string]|undefined,canApprove:boolean){
- return state?.state==='archived'?'View archived inquiry':state?.state==='duplicate'?'Review the client match':state?.state==='identify'?'Identify the client':record.status==='Awaiting approval'?(canApprove?'Review submitted proposal':'Waiting for supervisor'):record.status==='Sent'?'View sent proposal':record.status==='Needs correction'?'Review correction note':record.status==='New inquiry'?'Review the submitted form':'Continue the proposal';
+ return state?.state==='archived'?'View archived inquiry':state?.state==='duplicate'?'Review the client match':state?.state==='identify'?'Identify the client':record.status==='Awaiting approval'?(canApprove?'Review submitted proposal':'Waiting for supervisor'):record.status==='Sent'?'View released proposal':record.status==='Needs correction'?'Review correction note':record.status==='New inquiry'?'Review the submitted form':'Continue the proposal';
 }
 
 export default function InquiryList({view,filter,data,user,search,searching,loading,division,sort,onSearch,onFilter,onDivision,onSort,onPage,onGo,onOpen,onImport,now}:{view:string;filter:string;data:WorkspaceView;user:Staff;search:string;searching:boolean;loading:boolean;division:string;sort:ListSort;onSearch:(v:string)=>void;onFilter:(v:string)=>void;onDivision:(v:string)=>void;onSort:(v:ListSort)=>void;onPage:(page:number)=>void;onGo:(view:string,filter?:string)=>void;onOpen:(record:InquirySummary)=>void;onImport:()=>void;now:number}){
@@ -35,20 +35,20 @@ export default function InquiryList({view,filter,data,user,search,searching,load
  const [preview,setPreview]=useState<{scope:string;id:string}|null>(null),scope=view+'|'+filter,detail=preview?.scope===scope?preview.id:'';
  const setDetail=(id:string)=>setPreview(id?{scope,id}:null);
  const saveColumns=(next:string[])=>{setColumnMap(m=>({...m,[group]:next}));try{window.localStorage.setItem('rmc2.columns.'+group,JSON.stringify(next));}catch{/* not persisted */}};
- const tabs:Tab[]=group==='closed'?[{label:'Enrolled',view:'History',filter:'All statuses',count:counts?.sent??0},{label:'Archived',view:'Archives',filter:'All statuses',count:counts?.archived??0}]
+ const tabs:Tab[]=group==='closed'?[{label:'Archives',view:'Archives',filter:'All statuses',count:counts?.archived??0}]
   :group==='queue'?[{label:'Waiting',view:'Approval Queue',filter:'All statuses',count:counts?.waiting??0},{label:'Returned for correction',view:'Returned Proposals',filter:'All statuses',count:counts?.returned??0},...(canDecideProgressReport(user)?[{label:'Progress reports',view:'Progress Reports',filter:'All statuses',count:data.pendingProgressReports?.length??0}]:[])]
   :[{label:'Mine',view:'My Inquiries',filter:'All statuses',count:counts?.mine??0},{label:'All',view:'Inquiries',filter:'All statuses',count:counts?.all??0},{label:'To prepare',view:'Inquiries',filter:'To prepare',count:counts?.toPrepare??0},{label:'Awaiting approval',view:'Inquiries',filter:'Awaiting approval',count:counts?.awaiting??0},{label:'On hold',view:'Inquiries',filter:'Duplicate client',count:counts?.onHold??0}];
  const tabFilter=view==='Inquiries'&&tabStatus.has(filter);
  const activeTab=(t:Tab)=>t.view===view&&(t.filter===filter||(!tabFilter&&t.filter==='All statuses'));
- const statusChoices=group==='closed'?(view==='Archives'?['Expired','Declined','Transferred']:[]):group==='queue'?[]:['New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Supervisor editing','Approved — email failed','Sent','Sent today','Expiring protection'];
+ const statusChoices=group==='closed'?(view==='Archives'?['Released','Declined','Expired','Transferred']:[]):group==='queue'?[]:['New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Supervisor editing','Approved — email failed','Sent','Sent today','Expiring protection'];
  const statusFilter=!tabFilter&&filter!=='All statuses'?filter:'';
  const filterCount=(statusFilter?1:0)+(division!=='All divisions'?1:0);
  const all=columnSets[group].all,visible=all.filter(c=>columns.includes(c.key));
  const index=records.findIndex(r=>r.id===detail),selected=index>=0?records[index]:undefined;
  const busy=loading||searching;
  const title=group==='closed'?'Closed':group==='queue'?'Approval Queue':'Inquiries';
- const subtitle=group==='closed'?(view==='Archives'?'Expired, declined and transferred registrations, with their original files and history.':'Approved replies and their retained proposal versions.'):group==='queue'?'Submitted proposals waiting for a decision, oldest first.':view==='My Inquiries'?'Inquiries you have started, edited or are handling.':'Every inquiry and its current handler.';
- const empty:Record<string,string>={'My Inquiries':'Inquiries you start or edit will show here.',Inquiries:'No inquiries match this view.','Approval Queue':'Nothing waiting for approval.','Returned Proposals':'No proposals are waiting for corrections.',History:'Enrolled clients will show here.',Archives:'Expired, declined and transferred requests will show here.'};
+ const subtitle=group==='closed'?(view==='Archives'?'Released, declined, expired and transferred registrations, with their original files and history.':'Approved replies and their retained proposal versions.'):group==='queue'?'Submitted proposals waiting for a decision, oldest first.':view==='My Inquiries'?'Inquiries you have started, edited or are handling.':'Every inquiry and its current handler.';
+ const empty:Record<string,string>={'My Inquiries':'Inquiries you start or edit will show here.',Inquiries:'No inquiries match this view.','Approval Queue':'Nothing waiting for approval.','Returned Proposals':'No proposals are waiting for corrections.',Archives:'Released, declined, expired and transferred requests will show here.'};
  return <div className="dir-page dir-full-page ops-inquiry-list">
   <header className="dir-page-heading"><div><h1>{title}</h1><p>{subtitle}</p></div>{group==='inquiries'&&canImportInquiry(user)&&<button className="ops-btn primary" onClick={onImport}><Upload size={16}/>Import agent form</button>}</header>
   <section className="dir-register" aria-label={title} aria-busy={busy}>
@@ -103,7 +103,7 @@ export function ColorLegend(){
  return <details className="ops-legend"><summary aria-label="What the colors mean"><Info size={15}/>Colors</summary><div>
   <section><h3>Buttons</h3><ul><li className="lg-action">Orange · your next step</li><li className="lg-avail">Blue · available to pick up</li></ul></section>
   <section><h3>Who is handling</h3><ul><li className="lg-avail"><Users size={13}/>Available</li><li className="lg-mine"><CheckCircle2 size={13}/>You</li><li className="lg-other"><LockKeyhole size={13}/>A colleague · view only</li></ul></section>
-  <section><h3>Status</h3><ul><li className="ops-badge blue">New inquiry</li><li className="ops-badge amber">Preparing</li><li className="ops-badge purple">Awaiting approval</li><li className="ops-badge red">Needs correction</li><li className="ops-badge green">Enrolled</li><li className="ops-badge slate">Closed</li></ul></section>
+  <section><h3>Status</h3><ul><li className="ops-badge blue">New inquiry</li><li className="ops-badge amber">Preparing</li><li className="ops-badge purple">Awaiting approval</li><li className="ops-badge red">Needs correction</li><li className="ops-badge green">Released</li><li className="ops-badge slate">Closed</li></ul></section>
   <section><h3>Protection countdown</h3><ul><li className="ops-client-pill protected">More than 7 days</li><li className="ops-client-pill warning">7 days or less</li><li className="ops-client-pill duplicate">Expired or on hold</li><li className="ops-client-pill neutral">Not started</li></ul></section>
  </div></details>;
 }

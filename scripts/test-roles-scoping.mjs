@@ -207,8 +207,8 @@ pass('A duplicate submission by another Division Head returns only alreadyProtec
   const allowedKeys=['id','client','status','createdAt','lastActivityAt','division','branch','protection','progressReports','hasSentProposal','sentAt','submittedBy','mine','detailsRequest'];
   assert.deepEqual(Object.keys(dto).sort(),allowedKeys.sort(),'DTO has exactly the agreed fields');
   assert.deepEqual(Object.keys(dto.protection).sort(),['daysLeft','expiresAt','held','startedAt']);
-  /* the owner-facing label for a delivered proposal is 'Enrolled' since the 2026-11-07 feedback round (owner-view.ts ownerStatusLabel) */
-  assert.equal(dto.status,'Enrolled');assert.equal(dto.hasSentProposal,true);assert.equal(dto.protection.daysLeft,20);assert.equal(dto.protection.held,false);
+  /* the owner-facing label for a delivered proposal is 'Released' since the 2026-12-10 round (was 'Enrolled') (owner-view.ts ownerStatusLabel) */
+  assert.equal(dto.status,'Released');assert.equal(dto.hasSentProposal,true);assert.equal(dto.protection.daysLeft,20);assert.equal(dto.protection.held,false);
   const text=JSON.stringify(dto);
   for(const secret of ['history','chat','notes','storage','agentEmail','clientReview','matches','Sampaguita'])assert.equal(text.includes(secret),false,'DTO must not contain '+secret);
   // everything of A is invisible to B, in exactly the same way as a missing id

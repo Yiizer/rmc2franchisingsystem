@@ -8,7 +8,7 @@ import './operations-dashboard.css';
 import './operations-lists.css';
 
 // Same building blocks as the employee dashboard and Inquiries list: ops-heading, ops-stats cards, ops-table / ops-inquiry-table.
-type Filter = 'all' | 'received' | 'preparing' | 'review' | 'enrolled' | 'ending' | 'pending' | 'rejected' | 'details';
+type Filter = 'all' | 'received' | 'preparing' | 'review' | 'released' | 'ending' | 'pending' | 'rejected' | 'details';
 type Sort = 'activity' | 'ending' | 'name';
 const PAGE = 25;
 const ending = (c: OwnerClient, now: number) => !!c.protection && !c.protection.held && Date.parse(c.protection.expiresAt) > now && c.protection.daysLeft <= 7;
@@ -18,14 +18,14 @@ const MATCH: Record<Filter, (c: OwnerClient, now: number) => boolean> = {
   received: c => statusIn(c, ['Received']),
   preparing: c => statusIn(c, ['Preparing proposal', 'Waiting for your details']),
   review: c => statusIn(c, ['Proposal under review', 'Proposal approved']),
-  enrolled: c => statusIn(c, ['Enrolled']),
+  released: c => statusIn(c, ['Released']),
   ending: (c, now) => ending(c, now),
   pending: c => hasPendingReport(c),
   rejected: c => lastReport(c)?.status === 'rejected',
   details: c => !!c.detailsRequest,
 };
 const NeedBadge = () => <span className="ops-badge amber ops-oc-need"><TriangleAlert size={12} aria-hidden="true" />Details needed</span>;
-const CARDS: { key: Filter; label: string; tone: string }[] = [{ key: 'received', label: 'Received', tone: 'blue' }, { key: 'preparing', label: 'In preparation', tone: 'amber' }, { key: 'review', label: 'Under review', tone: 'purple' }, { key: 'enrolled', label: 'Enrolled', tone: 'green' }, { key: 'ending', label: 'Protection expiring', tone: 'slate' }];
+const CARDS: { key: Filter; label: string; tone: string }[] = [{ key: 'received', label: 'Received', tone: 'blue' }, { key: 'preparing', label: 'In preparation', tone: 'amber' }, { key: 'review', label: 'Under review', tone: 'purple' }, { key: 'released', label: 'Released', tone: 'green' }, { key: 'ending', label: 'Protection expiring', tone: 'slate' }];
 
 export default function MyClients({ division = false, clients, loading, error, onRetry, onOpen, onSubmit, now }: { division?: boolean; clients: OwnerClient[] | null; loading: boolean; error: string; onRetry: () => void; onOpen: (id: string) => void; onSubmit: () => void; now: number }) {
   const [search, setSearch] = useState(''), [sort, setSort] = useState<Sort>('activity'), [filter, setFilter] = useState<Filter>('all'), [page, setPage] = useState(1);

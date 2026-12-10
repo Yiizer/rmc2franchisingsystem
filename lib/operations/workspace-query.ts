@@ -27,7 +27,8 @@ const querySchema = z.object({
   noticePage: z.coerce.number().int().min(1).max(1000000).default(1),
   selected: z.string().max(100).default(''), knownRevision: z.coerce.number().int().min(0).optional(),
   cursor: z.string().max(1000).optional(), metadataVersion: z.string().max(100).optional(),
-});
+// The old History view (saved bookmarks) is now Archives filtered to Released; an explicit filter on the old address is kept.
+}).transform(query => query.view==='History' ? {...query, view:'Archives', filter:query.filter==='All statuses'?'Released':query.filter} : query);
 const preparing = ['Preparing proposal', 'Needs correction', 'Waiting for agent details'];
 const reviewing = ['Awaiting approval', 'Supervisor editing'];
 const versions = async () => Object.fromEntries(((await db.all('SELECT scope,version FROM workspace_versions')) as {scope:string;version:number}[]).map(row => [row.scope,row.version]));
@@ -106,15 +107,16 @@ async function workspaceSnapshot(user: Staff, query: z.infer<typeof querySchema>
   const users = await allUsers(), names = new Map(users.map(person=>[person.id,person.name]));
   const active = data.summaries.filter(record=>data.states[record.id].state!=='archived');
   const pending = active.filter(record=>reviewing.includes(record.status)&&data.states[record.id].state==='clear');
-  let records = query.view==='Archives' ? data.summaries.filter(record=>data.states[record.id].state==='archived')
-    : query.view==='History' ? active.filter(record=>record.status==='Sent')
+  // Released = a delivered proposal whose client is still protected (stored status 'Sent'); once protection ends it is archived and reads Expired.
+  const released = active.filter(record=>record.status==='Sent');
+  let records = query.view==='Archives' ? data.summaries.filter(record=>data.states[record.id].state==='archived'||record.status==='Sent')
     : query.view==='Returned Proposals' ? active.filter(record=>record.status==='Needs correction')
     : query.view==='Approval Queue' ? (canApproveProposal(user)?pending.slice().sort((a,b)=>(a.submittedAt||a.createdAt).localeCompare(b.submittedAt||b.createdAt)||a.id.localeCompare(b.id)):[])
     : query.view==='My Inquiries' ? active.filter(record=>record.handledBy.includes(user.id)||activity.some(a=>a.inquiryId===record.id&&a.userId===user.id)) : active;
   const search = query.search.trim().toLowerCase();
   records = records.filter(record=>{
     const state = data.states[record.id];
-    return (query.filter==='All statuses'||query.view==='Archives'&&query.filter==='Expired'&&!['Declined','Transferred'].includes(record.status)&&!!state.protection&&Date.parse(state.protection.expiresAt)<=now||query.filter==='To prepare'&&preparing.includes(record.status)&&state.state==='clear'||query.filter==='Sent today'&&record.status==='Sent'&&day(record.deliveredAt||record.updatedAt)===data.today||query.filter==='Duplicate client'&&state.state==='duplicate'||query.filter==='Expiring protection'&&!!state.protection&&protectionDaysLeft(state.protection,now)<=7||record.status===query.filter)
+    return (query.filter==='All statuses'||query.view==='Archives'&&(query.filter==='Released'&&state.state!=='archived'&&record.status==='Sent'||query.filter==='Expired'&&state.state==='archived'&&!['Declined','Transferred'].includes(record.status))||query.filter==='To prepare'&&preparing.includes(record.status)&&state.state==='clear'||query.filter==='Sent today'&&record.status==='Sent'&&day(record.deliveredAt||record.updatedAt)===data.today||query.filter==='Duplicate client'&&state.state==='duplicate'||query.filter==='Expiring protection'&&!!state.protection&&protectionDaysLeft(state.protection,now)<=7||record.status===query.filter)
       && (query.division==='All divisions'||(record.fields.division||'Unconfirmed')===query.division)
       && (!search || [record.id,record.fields.company,record.fields.contactName,record.fields.addressee,record.fields.agentName,...record.handledBy.map(id=>names.get(id)||id)].join(' ').toLowerCase().includes(search));
   });
@@ -123,7 +125,7 @@ async function workspaceSnapshot(user: Staff, query: z.infer<typeof querySchema>
     const by:Record<string,(a:InquirySummary,b:InquirySummary)=>number>={oldest:(a,b)=>a.createdAt.localeCompare(b.createdAt),updated:(a,b)=>b.updatedAt.localeCompare(a.updatedAt),account:(a,b)=>(a.fields.company||'').localeCompare(b.fields.company||'',undefined,{sensitivity:'base'})};
     records = records.slice().sort((a,b)=>by[query.sort](a,b)||a.id.localeCompare(b.id));
   }
-  const listViews = ['My Inquiries','Inquiries','History','Archives','Approval Queue','Returned Proposals'];
+  const listViews = ['My Inquiries','Inquiries','Archives','Approval Queue','Returned Proposals'];
   // Tab counts for the list pages (whole view, before search/division filters).
   const mine = active.filter(record=>record.handledBy.includes(user.id)||activity.some(a=>a.inquiryId===record.id&&a.userId===user.id));
   const tabCounts = listViews.includes(query.view) ? {
@@ -131,8 +133,7 @@ async function workspaceSnapshot(user: Staff, query: z.infer<typeof querySchema>
     toPrepare:active.filter(record=>preparing.includes(record.status)&&data.states[record.id].state==='clear').length,
     awaiting:active.filter(record=>record.status==='Awaiting approval').length,
     onHold:active.filter(record=>data.states[record.id].state==='duplicate').length,
-    sent:active.filter(record=>record.status==='Sent').length,
-    archived:data.summaries.length-active.length,
+    archived:data.summaries.length-active.length+released.length, // the one Archives tab: archived plus released
     waiting:canApproveProposal(user)?pending.length:0,
     returned:active.filter(record=>record.status==='Needs correction').length,
   } : undefined;
