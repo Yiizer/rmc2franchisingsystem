@@ -8,7 +8,7 @@ import { claimReminderSlot, runClaimedReminders, staffProtectionReminders, listO
 import { setInquiryOwner } from '@/lib/operations/owners';
 import { getOrganizationList } from '@/lib/operations/organization-list';
 import { answerDetails } from '@/lib/operations/owner-details';
-import { requestRevision } from '@/lib/operations/revision-requests';
+import { requestRevision, closeRevisionWithoutChanges } from '@/lib/operations/revision-requests';
 import { excludeOrganization, linkOrganization, organizationSuggestions, readOrganizations, saveOrganizations, unlinkOrganization } from '@/lib/operations/organization-store';
 import { declineInquiry, transferWithBor, decideAgentTransfer, requestExpiredTransfer } from '@/lib/operations/registration-actions';
 import { beginSupervisorEdit, cancelSupervisorEdit } from '@/lib/operations/supervisor-edit';
@@ -38,7 +38,7 @@ import { templateBytes } from '@/lib/operations/template-source';
 import { isAppError } from '@/lib/operations/errors';
 import { isStorageError } from '@/lib/operations/file-store';
 import { customDocument, customEditsSchema } from '@/lib/operations/custom-documents';
-import { confirmNotSent, confirmSent, customize, decide, generate, intake, intakeFields, recoverStuckMail, releaseStuck, requestDetails, retry, saveDraft, submit } from '@/lib/operations/service';
+import { confirmNotSent, confirmSent, customize, decide, generate, intake, intakeFields, recoverStuckMail, releaseStuck, requestDetails, retry, saveDraft, selfRelease, submit } from '@/lib/operations/service';
 import { inboxImportOn, mailStatus } from '@/lib/operations/mail-config';
 import { proposalEmailOn } from '@/lib/operations/delivery-mode';
 import { organizationsPageOn } from '@/lib/operations/organizations-page';
@@ -269,7 +269,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
   }
   if(route[0]==='inquiries'&&route[1]){const id=route[1],action=route[2],body=await json(request);
     if(action==='activity')return response(await updateInquiryActivity(id,user,tokenHash(request.cookies.get('rmc2_session')!.value),body));
-    const result=action==='request-expired-transfer'?await requestExpiredTransfer(id,user,body):action==='review-historical'?await reviewHistorical(id,user,body):action==='agent-transfer-decision'?await decideAgentTransfer(id,user,body):action==='decline'?await declineInquiry(id,user,body):action==='begin-review-edit'?await beginSupervisorEdit(id,user,body):action==='cancel-review-edit'?await cancelSupervisorEdit(id,user,body):action==='review-client'?await reviewClientRegistration(id,user,body):action==='customize'?await customize(id,user,body):action==='remove-attachment'?await removeAttachment(id,user,body):action==='save'?await saveDraft(id,user,body):action==='generate'?await generate(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='submit'?await submit(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='decision'?await decide(id,user,body):action==='release'?await releaseStuck(id,user,body):action==='retry'?await retry(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='owner'?await setInquiryOwner(id,user,body):action==='request-details'?await requestDetails(id,user,body):action==='confirm-sent'?await confirmSent(id,user,body):action==='confirm-not-sent'?await confirmNotSent(id,user,body):null;
+    const result=action==='request-expired-transfer'?await requestExpiredTransfer(id,user,body):action==='review-historical'?await reviewHistorical(id,user,body):action==='agent-transfer-decision'?await decideAgentTransfer(id,user,body):action==='decline'?await declineInquiry(id,user,body):action==='begin-review-edit'?await beginSupervisorEdit(id,user,body):action==='cancel-review-edit'?await cancelSupervisorEdit(id,user,body):action==='review-client'?await reviewClientRegistration(id,user,body):action==='customize'?await customize(id,user,body):action==='remove-attachment'?await removeAttachment(id,user,body):action==='save'?await saveDraft(id,user,body):action==='generate'?await generate(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='self-release'?await selfRelease(id,user,body):action==='close-revision'?await closeRevisionWithoutChanges(id,user,body):action==='submit'?await submit(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='decision'?await decide(id,user,body):action==='release'?await releaseStuck(id,user,body):action==='retry'?await retry(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='owner'?await setInquiryOwner(id,user,body):action==='request-details'?await requestDetails(id,user,body):action==='confirm-sent'?await confirmSent(id,user,body):action==='confirm-not-sent'?await confirmNotSent(id,user,body):null;
     if(!result)throw new AppError('Action not found',404);return response({inquiry:await withHistoricalHold(result)});}
   throw new AppError('Route not found',404);
 }catch(error){return errorResponse(error,ctx);}}

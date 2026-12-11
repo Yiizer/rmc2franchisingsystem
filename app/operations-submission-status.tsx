@@ -5,10 +5,10 @@ import './operations-submission-status.css';
 export type SubmissionState='waiting'|'review'|'correction'|'sending'|'failed'|'uncertain'|'dryrun'|'sent';
 type Tone='info'|'hold'|'error'|'done';
 type StepMark='complete'|'current'|'pending';
-type Props={state:SubmissionState;version:number;submittedAt:string;submittedBy:string;templateName?:string;agentEmail?:string;pageCount?:number;reviewers:string[];returnNote?:string;returnFlags?:string[];decidedBy?:string;decidedAt?:string;deliveryMode?:string;confirmedManually?:boolean;failureReason?:string;emailOn?:boolean;};
+type Props={state:SubmissionState;version:number;submittedAt:string;submittedBy:string;templateName?:string;agentEmail?:string;/** The Division Head / SOA who filed the inquiry: shown instead of the agent email while proposal email is off (PO 2026-12-12). */filedBy?:string;pageCount?:number;reviewers:string[];returnNote?:string;returnFlags?:string[];decidedBy?:string;decidedAt?:string;deliveryMode?:string;confirmedManually?:boolean;failureReason?:string;emailOn?:boolean;};
 
 // Same layout for every state; only the chip, headline, body and flow marks change.
-export default function SubmissionStatus({state,version,submittedAt,submittedBy,templateName,agentEmail,pageCount,reviewers,returnNote,returnFlags=[],decidedBy,decidedAt,deliveryMode,confirmedManually,failureReason,emailOn=true}:Props){
+export default function SubmissionStatus({state,version,submittedAt,submittedBy,templateName,agentEmail,filedBy,pageCount,reviewers,returnNote,returnFlags=[],decidedBy,decidedAt,deliveryMode,confirmedManually,failureReason,emailOn=true}:Props){
   const titleId=useId();
   const names=reviewers.join(' or ')||'A supervisor';
   const legacySent={tone:'done' as Tone,chip:'Sent',icon:<CheckCircle2 size={18}/>,headline:deliveryMode==='smtp-redirected'&&!confirmedManually?'Reply sent to the test inbox':'Reply sent',body:(decidedBy?'Approved by '+decidedBy:'Approved')+(decidedAt?' · '+decidedAt:'')+(confirmedManually?'. Manually confirmed — not verified by Gmail.':(deliveryMode==='smtp-redirected'?'. Reply sent to the test inbox (redirected from '+(agentEmail||'the agent')+'). Use Download email in the action bar below.':deliveryMode==='smtp-live'?'. Reply sent. Use Download email in the action bar below.':'. Saved to the local test mailbox. Use Download email in the action bar below.')),next:confirmedManually?'An Admin confirmed delivery from the sending account’s Sent folder.':deliveryMode==='smtp-redirected'?'In test mode the agent is not emailed. Download a copy of the reply with its approved PDF.':deliveryMode==='smtp-live'?'The agent has the approved PDF. Download a copy of the reply if needed.':'Gmail is not connected. Download the reply with its approved PDF.',marks:['complete','complete','complete'] as [StepMark,StepMark,StepMark],tags:['Done','Approved','Sent'] as [string,string,string]};
@@ -44,7 +44,7 @@ export default function SubmissionStatus({state,version,submittedAt,submittedBy,
       </div>
       <dl className="ops-submission-meta">
         <div><dt>Template</dt><dd>{templateName||'Not recorded'}</dd></div>
-        <div><dt>Agent email</dt><dd>{agentEmail||'Not supplied'}</dd></div>
+        {emailOn?<div><dt>Agent email</dt><dd>{agentEmail||'Not supplied'}</dd></div>:<div><dt>Filed by</dt><dd>{filedBy||'Not linked'}</dd></div>}
         {!!pageCount&&<div><dt>Pages</dt><dd>{pageCount}</dd></div>}
       </dl>
     </div>

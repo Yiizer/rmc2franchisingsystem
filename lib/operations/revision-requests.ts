@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { AppError, allUsers, audit, catalog, inquiry, notify, persist, transaction } from './database';
+import { AppError, allUsers, audit, catalog, db, inquiry, notify, persist, transaction } from './database';
 import { visibleOwnerIds } from './owner-access';
 import { lockedInquiry } from './inquiry-index';
 import { assertClientReady } from './client-service';
 import { deliveredSubmission, revisionBlocked } from './client-rules';
-import { canFileProgressReport, canPrepareProposal } from './permissions';
+import { canApproveProposal, canFileProgressReport, canPrepareProposal } from './permissions';
+import { colleagueHolding } from './activity';
 import { ownerClient } from './owner-view';
 import type { OwnerClient } from './owner-view';
-import { REVISION_ITEMS, REVISION_NOTE_MAX, REVISION_NOTE_MIN } from './types';
+import { REVISION_ITEMS, REVISION_NOTE_MAX, REVISION_NOTE_MIN, openRevisionRequest } from './types';
 import type { InquiryRecord, RevisionItem, RevisionRequest, Staff } from './types';
 
 export { REVISION_ITEMS };
@@ -64,4 +65,39 @@ export async function requestRevision(id: string, user: Staff, input: unknown): 
     return record;
   });
   return ownerClient(user, saved.id);
+}
+
+const closeSchema = z.object({ revision: z.number().int(), reason: z.string().trim().min(REVISION_NOTE_MIN, `Write at least ${REVISION_NOTE_MIN} characters on why no change is needed.`).max(REVISION_NOTE_MAX) }).strict();
+/**
+ * A Head or approving Supervisor closes an open revision request without changes (PO 2026-12-12). The client goes back to Released with the same
+ * proposal and protection; the owner is told why in the app and may ask again. Refused while a revised version is waiting for approval or was returned
+ * (that version must be finished first), and while a colleague is handling the inquiry.
+ */
+export async function closeRevisionWithoutChanges(id: string, user: Staff, input: unknown) {
+  if (!canApproveProposal(user)) throw new AppError('Only the Head or an approving supervisor can close a revision request without changes.', 403);
+  const body = closeSchema.parse(input);
+  return await transaction(async () => {
+    const record = await lockedInquiry(id);
+    if (record.revision !== body.revision) throw new AppError('Reload this inquiry before closing the revision request.', 409);
+    await db.lock('lease:' + id);
+    const open = openRevisionRequest(record), delivered = deliveredSubmission(record);
+    if (!open || !delivered) throw new AppError('There is no open revision request to close.', 409);
+    if (record.submissions.at(-1) !== delivered) throw new AppError('A revised version was already submitted for this request. Approve it, or correct and resubmit it, first.', 409);
+    if (record.status !== 'Revision requested') throw new AppError('There is no open revision request to close.', 409);
+    const holder = await colleagueHolding(id, user);
+    if (holder) throw new AppError('A colleague is handling this inquiry. Ask them to release it first.', 423);
+    const at = new Date().toISOString();
+    Object.assign(open, { status: 'closed' as const, closedAt: at, closedBy: user.id, closedReason: body.reason });
+    record.status = 'Sent';
+    // The template the owner asked for was only preselected for staff: put back the released one.
+    if (open.templateId && record.preferredTemplateId === open.templateId) delete record.preferredTemplateId;
+    record.templateId = delivered.generated.templateId;
+    audit(record, user, `Closed the revision request without changes (v${delivered.version} stays released): ${body.reason}`);
+    await persist(record, body.revision);
+    await db.run('DELETE FROM inquiry_activity WHERE inquiry_id=?', id); await db.run('DELETE FROM inquiry_handover WHERE inquiry_id=?', id);
+    const company = record.fields.company || record.id;
+    await notify(record, 'Revision request closed', `${company} · ${user.name} closed your revision request without changes: ${body.reason}`, [...(record.ownerId ? [record.ownerId] : []), ...(open.by !== record.ownerId ? [open.by] : [])], true);
+    await notify(record, 'Revision request closed', `${company} · ${user.name} closed the revision request without changes.`, [delivered.submittedBy].filter(person => person !== user.id));
+    return record;
+  });
 }

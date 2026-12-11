@@ -21,7 +21,8 @@ function tabsFor(user: Staff, emailOn: boolean): Tab[] {
     { id: 'profile', label: 'Profile', hint: 'Name and username', Icon: UserRound },
     { id: 'security', label: 'Security', hint: 'Password and sessions', Icon: ShieldCheck },
     { id: 'notifications', label: 'Notifications', hint: 'Alerts on your phone', Icon: BellRing },
-    ...(canUseEmailTemplates(user) ? [{ id: 'email' as const, label: emailOn ? 'Email templates' : 'Message templates', hint: 'Your default wording', Icon: Mail }] : []),
+    // Only with proposal email on: while it is off nothing uses these templates (PO 2026-12-12). Saved templates are kept for when it is switched back on.
+    ...(emailOn && canUseEmailTemplates(user) ? [{ id: 'email' as const, label: 'Email templates', hint: 'Your default wording', Icon: Mail }] : []),
   ];
 }
 
@@ -58,7 +59,7 @@ export function AccountSettings({ user, emailOn = false, onSignedOut }: { user: 
         {current.id === 'profile' && <ProfilePanel user={user} onSignedOut={onSignedOut} />}
         {current.id === 'security' && <SecurityPanel user={user} onSignedOut={onSignedOut} />}
         {current.id === 'notifications' && <Panel title="Notifications" lead="Choose which events reach this phone or browser. Each device is set up on its own."><PhoneNotifications /></Panel>}
-        {current.id === 'email' && <Panel title={emailOn ? 'Email templates' : 'Message templates'} lead={emailOn ? 'Write the greeting, wording and sign-off once. Each email starts from this text and stays editable.' : 'Saved wording from the old delivery flow. Approved proposals are released in the portal and declines are shown in the app.'}><EmailTemplatesSettings user={user} emailOn={emailOn} /></Panel>}
+        {emailOn && current.id === 'email' && <Panel title="Email templates" lead={'Write the greeting, wording and sign-off once. Each email starts from this text and stays editable.'}><EmailTemplatesSettings user={user} emailOn={emailOn} /></Panel>}
       </section>
     </div>
   </div>;

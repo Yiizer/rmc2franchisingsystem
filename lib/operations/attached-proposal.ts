@@ -8,6 +8,9 @@ import { assertClientReady } from './client-service';
 import { AppError, audit, catalog, inquiry, notify, persist, transaction } from './database';
 import { MIME, deleteQuietly, files } from './file-store';
 import { MAX_UPLOAD_BYTES } from './large-files';
+// Shared with the browser (release confirmation); kept exported here for existing importers.
+export { ATTACHED_FIELDS_CHANGED, NO_TEXT_WARNING, attachedFieldsChanged } from './release-checks';
+import { attachedFieldsChanged, NO_TEXT_WARNING } from './release-checks';
 import { canEditInquiry, canPrepareProposal } from './types';
 import type { GeneratedPackage, InquiryRecord, Staff } from './types';
 
@@ -25,8 +28,6 @@ export const ATTACH_COPY = {
   cannotOpen: "This PDF can't be opened. Save it again as a normal PDF.",
 } as const;
 export const NO_CUSTOMIZE = 'Customizing is no longer available. Use the template as is or attach a PDF.';
-/** Shown to the approver when the PDF has no readable text (a scan): the AI check cannot read it. */
-export const NO_TEXT_WARNING = 'AI check did not run: no readable text';
 
 const LOAD_MS = 10000, TEXT_MS = 10000;
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -34,12 +35,6 @@ const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
 /** An attached package is current while the same PDF is attached for the same template. The inquiry fields are not part of the PDF. */
 export function attachedFingerprint(sha: string, templateId: string) {
   return createHash('sha256').update(JSON.stringify({ attached: sha, templateId })).digest('hex');
-}
-/** Shown to the approver when the inquiry details were edited after the PDF was attached: the PDF itself does not follow them. */
-export const ATTACHED_FIELDS_CHANGED = 'Details changed after the PDF was attached: check the PDF matches them';
-/** Whether the inquiry details differ from those recorded when the PDF was attached (a blank and a missing value are the same). */
-export function attachedFieldsChanged(current: Record<string, unknown>, attachedWith: Record<string, unknown>) {
-  return [...new Set([...Object.keys(current), ...Object.keys(attachedWith)])].some(key => JSON.stringify(current[key] ?? '') !== JSON.stringify(attachedWith[key] ?? ''));
 }
 export const isAttached = (generated?: GeneratedPackage): generated is GeneratedPackage & { attached: NonNullable<GeneratedPackage['attached']> } => !!generated?.attached;
 
