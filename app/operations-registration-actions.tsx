@@ -19,7 +19,7 @@ import { SkeletonText } from './operations-skeleton';
 
 export type RegistrationAction={id:string;label:string;run:()=>void;tone:'danger'|'primary'|'secondary';disabled:boolean};
 
-export default function RegistrationActions({record,state,user,locked,lockedReason,onChange,onRefresh,children,selectedMatchId,renderActions,templateName}:{templateName?:string;record:InquiryRecord;state:ClientState;user:Staff;locked:boolean;lockedReason?:string;onChange:(record:InquiryRecord)=>void;onRefresh:()=>Promise<void>;children?:ReactNode;selectedMatchId?:string;renderActions?:(actions:RegistrationAction[])=>ReactNode}){
+export default function RegistrationActions({record,state,user,locked,lockedReason,onChange,onRefresh,children,selectedMatchId,renderActions,templateName,emailOn=false}:{/** Proposal email is on (RMC2_PROPOSAL_EMAIL=on): only then can a decline email the agent. */emailOn?:boolean;templateName?:string;record:InquiryRecord;state:ClientState;user:Staff;locked:boolean;lockedReason?:string;onChange:(record:InquiryRecord)=>void;onRefresh:()=>Promise<void>;children?:ReactNode;selectedMatchId?:string;renderActions?:(actions:RegistrationAction[])=>ReactNode}){
 
   const [mode,setMode]=useState<'decline'|'bor'|'expiry'|null>(null),[reason,setReason]=useState(''),[reference,setReference]=useState(''),[file,setFile]=useState<File|null>(null),[confirmed,setConfirmed]=useState(false),[previous,setPrevious]=useState<InquiryRecord|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[emailSend,setEmailSend]=useState(true),[emailBody,setEmailBody]=useState('');
 
@@ -44,14 +44,14 @@ export default function RegistrationActions({record,state,user,locked,lockedReas
 
   async function submit(event:React.FormEvent){event.preventDefault();setBusy(true);setError('');try{
 
-    let body:unknown=mode==='expiry'?{revision:record.revision,note:reason}:{revision:record.revision,reason,...(mode==='decline'?{email:{send:emailSend,body:emailBody}}:{})};
+    let body:unknown=mode==='expiry'?{revision:record.revision,note:reason}:{revision:record.revision,reason,...(mode==='decline'&&emailOn?{email:{send:emailSend,body:emailBody}}:{})};
 
     if(mode==='bor'){if(!previous||!file)throw Error('Choose the BOR document and confirm the existing registration.');const form=new FormData();Object.entries({revision:String(record.revision),previousId:previous.id,previousRevision:String(previous.revision),reference,note:reason,verified:String(confirmed)}).forEach(([key,value])=>form.set(key,value));form.set('file',file);body=form;}
 
     const result=await api<{inquiry:InquiryRecord}>('inquiries/'+record.id+'/'+(mode==='bor'?'bor-transfer':mode==='expiry'?'request-expired-transfer':'decline'),body);onChange(result.inquiry);await onRefresh();
     // Dry-run mail mode builds the email but declines nothing: keep the dialog open and say so.
-    if(mode==='decline'&&!result.inquiry.closure){setError('Email built but not sent (dry run). The request was not declined — untick Email the agent to decline without an email.');return;}
-    setMode(null);toast.success(mode==='expiry'?'Agent change sent for supervisor approval':mode==='bor'?(supervisor?'Client transferred with verified BOR':'Agent change sent for supervisor approval'):emailSend?'Request declined and archived. The agent was emailed.':'Request declined and archived');
+    if(mode==='decline'&&emailOn&&!result.inquiry.closure){setError('Email built but not sent (dry run). The request was not declined — untick Email the agent to decline without an email.');return;}
+    setMode(null);toast.success(mode==='expiry'?'Agent change sent for supervisor approval':mode==='bor'?(supervisor?'Client transferred with verified BOR':'Agent change sent for supervisor approval'):emailOn&&emailSend?'Request declined and archived. The agent was emailed.':record.ownerId?'Request declined and archived. The Division Head or SOA is told in the app.':'Request declined and archived');
 
   }catch(e){setError((e as Error).message);}finally{setBusy(false);}}
 
@@ -75,10 +75,11 @@ export default function RegistrationActions({record,state,user,locked,lockedReas
 
       <label>{mode==='bor'?'Verification notes':mode==='expiry'?'Reason for agent change':'Reason for declining'}<textarea required minLength={10} maxLength={3000} rows={4} value={reason} onChange={e=>setReason(e.target.value)}/></label>
 
-      {mode==='decline'&&<div className="ops-mail-form"><label className="ops-check"><input type="checkbox" checked={emailSend} onChange={e=>setEmailSend(e.target.checked)}/>Email the agent</label>{emailSend&&<><div className="ops-mail-to"><span>To — the agent who sent the request</span><output aria-label="Decline email recipient">{replyAddress(record)||'No reply address on this inquiry'}</output></div><label>Message to the agent<textarea aria-label="Decline email message" rows={8} maxLength={10000} value={emailBody} onChange={e=>setEmailBody(e.target.value)} required/></label><SaveAsTemplate kind="decline" body={emailBody} values={values} disabled={busy}/><small className="ops-muted">{PLACEHOLDER_HINT}</small></>}</div>}
+      {mode==='decline'&&!emailOn&&<p className="ops-muted" role="note">{record.ownerId?'The Division Head or SOA who filed this request sees this reason in their portal.':'No Division Head or SOA is linked to this request, so only staff see this reason.'}</p>}
+      {mode==='decline'&&emailOn&&<div className="ops-mail-form"><label className="ops-check"><input type="checkbox" checked={emailSend} onChange={e=>setEmailSend(e.target.checked)}/>Email the agent</label>{emailSend&&<><div className="ops-mail-to"><span>To — the agent who sent the request</span><output aria-label="Decline email recipient">{replyAddress(record)||'No reply address on this inquiry'}</output></div><label>Message to the agent<textarea aria-label="Decline email message" rows={8} maxLength={10000} value={emailBody} onChange={e=>setEmailBody(e.target.value)} required/></label><SaveAsTemplate kind="decline" body={emailBody} values={values} disabled={busy}/><small className="ops-muted">{PLACEHOLDER_HINT}</small></>}</div>}
       {mode==='bor'&&<label className="ops-check"><input required type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I checked the BOR’s authenticity, client identity and authorization for this agent.</label>}
 
-      {error&&<p className="ops-client-error" role="alert">{error}</p>}<div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={()=>setMode(null)}>Cancel</button><button className="ops-btn primary" disabled={busy||locked||mode==='bor'&&(!confirmed||!previous)||mode==='decline'&&emailSend&&!emailBody.trim()}>{mode==='bor'?<FileCheck2 size={16}/>:<Archive size={16}/>} {busy?'Saving…':mode==='expiry'?'Request supervisor approval':mode==='bor'?(supervisor?'Approve transfer':'Request supervisor approval'):'Decline & archive'}</button></div>
+      {error&&<p className="ops-client-error" role="alert">{error}</p>}<div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={()=>setMode(null)}>Cancel</button><button className="ops-btn primary" disabled={busy||locked||mode==='bor'&&(!confirmed||!previous)||mode==='decline'&&emailOn&&emailSend&&!emailBody.trim()}>{mode==='bor'?<FileCheck2 size={16}/>:<Archive size={16}/>} {busy?'Saving…':mode==='expiry'?'Request supervisor approval':mode==='bor'?(supervisor?'Approve transfer':'Request supervisor approval'):'Decline & archive'}</button></div>
 
     </form></Modal>}
 

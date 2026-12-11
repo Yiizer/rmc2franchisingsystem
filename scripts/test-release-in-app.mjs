@@ -88,6 +88,33 @@ await act('emerson',await submitted('awaiting','soa'),'release',{},409);ok('Only
   r=await act('emerson',r,'decision',{version:1,action:'approve',note:'',flags:[]});
   ok('...and approves, because release does not depend on the email draft',r.status==='Sent'&&r.submissions[0].delivery.mode==='in-app');
 }
+// 6. Decline without email (Task 7): the owner is told in the app with the reason; asking for the decline email is refused while off.
+{
+  const DECLINE_OFF='Decline emails are switched off. The owner is told in the app.';
+  async function filed(label){
+    const book=new ExcelJS.Workbook();await book.xlsx.load(sample);const company='[TEST] Decline '+label+' '+randomUUID();for(const cell of ['B10','D14','B21'])book.worksheets[0].getCell(cell).value=company;
+    const form=new FormData();form.append('file',new File([await book.xlsx.writeBuffer()],'decline-form.xlsx'));form.append('sender',label+'.agent@example.com');form.append('ownerId','soa');
+    return (await call('cryssa','intake',form,201)).inquiry;
+  }
+  const asked=await filed('email');
+  const refusedDecline=await call('cryssa','inquiries/'+asked.id+'/decline',{revision:asked.revision,reason:'[TEST] Duplicate of an existing request.',email:{send:true,body:'Dear agent, we cannot proceed.'}},400);
+  ok('Email send refused when off',refusedDecline.error===DECLINE_OFF);
+  ok('The refused decline changed nothing and queued no email',!row(asked.id).closure&&row(asked.id).revision===asked.revision&&!outboxKinds(asked.id).length);
+  const reason='[TEST] The client already has a provider until next year.';
+  const declined=await act('cryssa',asked,'decline',{reason,email:{send:false,body:''}});
+  ok('Declining with the email box unticked still works',declined.status==='Declined'&&declined.closure?.kind==='declined'&&!declined.closure.email);
+  const plain=await filed('plain');
+  const declinedPlain=await act('cryssa',plain,'decline',{reason});
+  ok('Declining without an email field works',declinedPlain.status==='Declined'&&!outboxKinds(plain.id).length);
+  const soaNotices=(await call('soa','bootstrap')).notifications;
+  ok('Owner gets Request declined with the reason',soaNotices.some(n=>n.inquiryId===declinedPlain.id&&n.title==='Request declined'&&n.message===reason));
+  const headNotices=(await call('emerson','bootstrap')).notifications;
+  ok('Staff still get the decline notice',headNotices.some(n=>n.inquiryId===declinedPlain.id&&n.title==='Request declined'));
+  await call('division-head','login',{email:'divisionhead@rmc2.local',password:'Rmc2Local!2026'});
+  ok('Only the filing Division Head / SOA is told, not other owners',!(await call('division-head','bootstrap')).notifications.some(n=>n.inquiryId===declinedPlain.id));
+  const dialog=(await import('node:fs')).readFileSync(path.resolve('app/operations-registration-actions.tsx'),'utf8');
+  ok('Decline dialog has no email option when off (source check)',/mode==='decline'&&emailOn&&<div className="ops-mail-form">/.test(dialog)&&/\.\.\.\(mode==='decline'&&emailOn\?\{email:/.test(dialog)&&!/mode==='decline'&&<div className="ops-mail-form">/.test(dialog));
+}
 // 5. The switch is exposed to the client for the UI.
 ok('The workspace learns whether proposal email is on',typeof (await call('emerson','bootstrap')).mail.proposalEmail==='boolean');
 process.stdout.write(`\n${checks.length} checks passed.\n`);

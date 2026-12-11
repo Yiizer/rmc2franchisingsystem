@@ -5,6 +5,7 @@ import { setup } from './feedback-harness.mjs';
 
 const t = await setup('email-templates');
 process.env.RMC2_MAIL_TEST_HOOK = '1';
+process.env.RMC2_PROPOSAL_EMAIL = 'on'; // these are the email-path templates (proposal, details, decline); with the switch off decline email is refused (test-release-in-app.mjs)
 const [templates, service, forms, activity, registration, transport, types] = await Promise.all(['email-templates', 'service', 'forms', 'activity', 'registration-actions', 'mail-transport', 'types'].map(t.load));
 const db = t.db, cryssa = t.user('cryssa'), jefferson = t.user('jefferson'), head = t.user('emerson'), zeo = t.user('zeo');
 const sent = [];

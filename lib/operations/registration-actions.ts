@@ -20,6 +20,7 @@ import { mailConfig } from './mail-config';
 import { mailTransport } from './mail-transport';
 import type { SendResult } from './mail-transport';
 import { jsonMerge } from './sql-dialect';
+import { DECLINE_EMAIL_OFF, proposalEmailOn } from './delivery-mode';
 import { deliveryText, failureStatus, mailSchema, recoverStuckMail, reserveSend, storeEml, toFailure } from './service';
 
 import { openRevisionRequest } from './types';
@@ -50,7 +51,8 @@ async function applyDecline(record:InquiryRecord,user:Staff,reason:string,expect
   record.closure={kind:'declined',at:new Date().toISOString(),by:user.id,reason,relatedId:record.clientReview?.matches[0]?.inquiryId,...(email?{email:{at:email.at,to:email.to,file:email.file}}:{})};
   delete record.mailDryRun;record.status='Declined';audit(record,user,'Declined request and moved to Archives: '+reason+(email?' — decline email: '+email.audit:''));await persist(record,expected);
   await db.run('DELETE FROM inquiry_activity WHERE inquiry_id=?',record.id);await db.run("DELETE FROM inquiry_handover WHERE inquiry_id=?",record.id);
-  await notify(record,'Request declined',reason,(await allUsers()).filter(person=>person.active).map(person=>person.id));return record;
+  // toOwner: the Division Head / SOA who filed it is told in the app, with the reason (PO 2026-12-10: no decline email by default).
+  await notify(record,'Request declined',reason,(await allUsers()).filter(person=>person.active).map(person=>person.id),true);return record;
 }
 const declineSchema=z.object({revision:z.number().int(),reason:z.string().trim().min(10).max(3000),email:z.object({send:z.boolean(),body:z.string().max(20000)}).strict().optional()}).strict();
 /**
@@ -62,6 +64,7 @@ export async function declineInquiry(id:string,user:Staff,input:unknown){
   // Franchising staff only, with or without the decline email (security review 2026-11-13: the no-email path let the IT Admin decline).
   if(!canPrepareProposal(user))throw new AppError('Use an Employee, Supervisor or Head account to decline a request.',403);
   const body=declineSchema.parse(input);
+  if(body.email?.send&&!proposalEmailOn())throw new AppError(DECLINE_EMAIL_OFF,400);
   if(!body.email?.send)return await transaction(async()=>{
     const record=await lockedInquiry(id);if(record.revision!==body.revision)throw new AppError('Reload this inquiry before declining it.',409);
     await db.lock('lease:'+id); // lock order: ck: → lease: → rows → idx-sync (matchingInquiries below takes idx-sync)
