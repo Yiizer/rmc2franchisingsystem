@@ -4,7 +4,6 @@ import { ArrowRightLeft, Info, ShieldCheck, Split } from 'lucide-react';
 import { toast } from 'sonner';
 import { canApproveProposal } from '@/lib/operations/permissions';
 import type { DuplicateClientMatch, InquiryRecord, Staff } from '@/lib/operations/types';
-import type { OrganizationList } from '@/lib/operations/organizations';
 import { api, staffName } from './operations-common';
 import { ReasonDialog } from './operations-reason-dialog';
 
@@ -92,14 +91,8 @@ export function ExcludeFromOrganization({ record, organization, organizationId, 
     {open && <ReasonDialog title={'Mark ' + company + ' as not part of ' + organization + '?'} confirmLabel="Mark as not part" onClose={() => setOpen(false)}
       onConfirm={async note => {
         try {
-          // The list is looked up by name when the caller does not know the id (a related match carries the name only).
-          let id = organizationId;
-          if (!id) {
-            const list = await api<OrganizationList>('organizations');
-            id = list.organizations.find(item => item.name.trim().toLowerCase() === organization.trim().toLowerCase())?.id;
-            if (!id) throw new Error('We couldn’t find ' + organization + ' on the Organizations page. Open that page and check the list.');
-          }
-          const result = await api<{ inquiry: InquiryRecord }>('organization-exclude', { inquiryId: record.id, revision: record.revision, organizationId: id, note });
+          // When the caller has only the organization name (a related match), the server resolves it without needing the Organizations page API.
+          const result = await api<{ inquiry: InquiryRecord }>('organization-exclude', { inquiryId: record.id, revision: record.revision, ...(organizationId ? { organizationId } : { organizationName: organization }), note });
           toast.success(company + ' marked as not part of ' + organization + '.');
           onChange(result.inquiry); await onRefresh(); setOpen(false);
         } catch (e) { throw plainError(e); }

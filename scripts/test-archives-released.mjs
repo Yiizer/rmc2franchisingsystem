@@ -59,23 +59,42 @@ await (async () => {
 })();
 await (async () => {
   const view = await list('Archives');
-  assert.equal(view.tabCounts.archived, 5, 'one tab count = archived + released');
+  assert.equal(view.tabCounts.archived, (await ids('Archives', 'All statuses')).length, 'All count = All statuses rows');
+  assert.equal(view.tabCounts.released, (await ids('Archives', 'Released')).length, 'Released count = Released rows');
+  assert.equal(view.tabCounts.declined, (await ids('Archives', 'Declined')).length, 'Declined count = Declined rows');
+  assert.equal(view.tabCounts.expired, (await ids('Archives', 'Expired')).length, 'Expired count = Expired rows');
+  assert.equal(view.tabCounts.transferred, (await ids('Archives', 'Transferred')).length, 'Transferred count = Transferred rows');
+  assert.equal(view.tabCounts.archived, 5, 'All tab count = archived + released');
+  assert.equal(view.tabCounts.released, 1, 'Released count excludes Sent records whose protection ended');
+  assert.equal(view.tabCounts.expired, 2, 'Expired count includes Sent-but-protection-ended records (archived and held)');
+  assert.equal(view.tabCounts.declined, 1);
+  assert.equal(view.tabCounts.transferred, 1);
+  assert.equal(view.tabCounts.released + view.tabCounts.declined + view.tabCounts.expired + view.tabCounts.transferred, view.tabCounts.archived, 'the four tab counts partition All');
   const old = await list('History');
   assert.deepEqual(old.inquiries.map(row => row.id), [released.id], 'view=History opens Archives filtered to Released');
   assert.equal(old.tabCounts.archived, 5);
+  assert.equal(old.tabCounts.released, 1);
   assert.deepEqual((await list('History', 'Declined')).inquiries.map(row => row.id), [declined.id], 'an explicit filter on an old URL is kept');
-  t.pass('Tab count includes released; an old view=History opens Archives filtered to Released and never errors');
+  t.pass('Each Archives tab count equals the filter count (Sent-but-protection-ended under Expired only); view=History opens Archives filtered to Released');
 })();
 await (async () => {
   const list_ = await src('app/operations-inquiry-list.tsx');
   assert.ok(!/label:'Enrolled'/.test(list_) && !/label:'Archived'/.test(list_), 'no separate Enrolled / Archived tabs');
-  assert.equal((list_.match(/view:'Archives'/g) || []).length, 1, 'exactly one closed tab');
-  assert.ok(/label:'Archives',view:'Archives'/.test(list_));
+  assert.ok(!/title=group==='closed'\?'Closed'/.test(list_) && /title=group==='closed'\?'Archives'/.test(list_), 'page title is Archives, not Closed');
   assert.ok(!/view:'History'/.test(list_));
+  const tabBlock = list_.match(/group==='closed'\?\[([^\]]+)\]/);
+  assert.ok(tabBlock, 'Archives tab list exists');
+  const labels = [...tabBlock[1].matchAll(/label:'([^']+)'/g)].map(m => m[1]);
+  const filters = [...tabBlock[1].matchAll(/filter:'([^']+)'/g)].map(m => m[1]);
+  const countKeys = [...tabBlock[1].matchAll(/counts\?\.(\w+)/g)].map(m => m[1]);
+  assert.deepEqual(labels, ['All', 'Released', 'Declined', 'Expired', 'Transferred'], 'five tabs in exact order');
+  assert.deepEqual(filters, ['All statuses', 'Released', 'Declined', 'Expired', 'Transferred'], 'each tab maps to its server filter');
+  assert.deepEqual(countKeys, ['archived', 'released', 'declined', 'expired', 'transferred'], 'each tab shows its server count');
+  assert.ok(/statusChoices=group==='closed'\|\|group==='queue'\?\[\]/.test(list_), 'redundant status choices removed from Archives Filters menu');
   assert.ok(list_.includes('Released, declined, expired and transferred requests will show here.'));
-  for (const name of ['Released', 'Declined', 'Expired', 'Transferred']) assert.ok(list_.includes("'" + name + "'"), name);
+  assert.ok(list_.includes('No declined requests yet.'), 'per-tab empty-state copy for Declined');
   assert.ok(list_.includes('View released proposal') && !list_.includes('View sent proposal'));
-  t.pass('Closed section shows one Archives tab with the Released / Declined / Expired / Transferred filters');
+  t.pass('Archives page has the five tabs (All, Released, Declined, Expired, Transferred) in order with counts and per-tab empty copy');
 })();
 await (async () => {
   const files = ['app/operations-common.tsx', 'lib/operations/owner-view.ts', 'app/operations-owner-clients.tsx', 'app/operations-owner-chip.tsx', 'app/operations-owner-client.tsx', 'app/operations-inquiry-list.tsx', 'app/operations-inquiry-table.tsx', 'app/operations-workspace.tsx', 'app/operations-app.tsx'];
@@ -90,12 +109,16 @@ await (async () => {
   // Every navigation target must be a page operations-app.tsx renders: a stale 'History' target gave a blank screen.
   const app = await src('app/operations-app.tsx') + await src('app/operations-owner-app.tsx'), shell = await src('app/operations-shell.tsx');
   assert.ok(!/item\('[^']*','History'/.test(shell), "no sidebar item targets 'History'");
+  assert.ok(!/item\('Closed',/.test(shell), "sidebar no longer says 'Closed'");
+  assert.ok(/item\('Archives','Archives'/.test(shell), "sidebar says 'Archives'");
+  assert.ok(!/closed\?'Closed'/.test(shell) && /closed\?'Archives'/.test(shell), "breadcrumb says 'Archives', not 'Closed'");
+  assert.ok(shell.includes("'closed/sent':'Archives'") && shell.includes("'closed/archived':'Archives'"), 'old closed/* hash links still open Archives');
   for (const file of ['app/operations-shell.tsx', 'app/operations-app.tsx', 'app/operations-inquiry-list.tsx']) assert.ok(!/\bgo\('History'|onGo\('History'|view:'History'/.test(await src(file)), file + " navigates to 'History'");
   const targets = [...shell.matchAll(/item\('[^']*','([^']+)'/g)].map(match => match[1]);
   assert.ok(targets.includes('Archives'));
   for (const target of targets) assert.ok(app.toLowerCase().includes("'" + target.toLowerCase() + "'"), 'nav target not rendered: ' + target); // case-insensitive: Problem Reports / Problem reports differ already (not this task)
   assert.ok(!/'History'/.test(shell) || /history:'Archives'/.test(shell), 'History only survives as an old-hash alias');
-  t.pass('Every sidebar target is a page the app renders; Closed opens Archives');
+  t.pass('Every sidebar target is a page the app renders; Archives opens Archives and old closed/* hashes still work');
 })();
 await (async () => {
   const model = await src('lib/operations/directory-model.ts');

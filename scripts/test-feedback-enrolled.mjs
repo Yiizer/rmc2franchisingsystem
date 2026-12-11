@@ -57,7 +57,7 @@ await check('No operations screen renders the word "Won"', () => {
 });
 await check('The status pill, Archives tab, status filter and owner status colours say Released (the Directory keeps Enrolled)', () => {
   assert.match(sources['operations-common.tsx'], /statusLabel=\(value:string\)=>value==='Sent'\?'Released':value/);
-  assert.match(sources['operations-inquiry-list.tsx'], /label:'Archives',view:'Archives'/);
+  assert.match(sources['operations-inquiry-list.tsx'], /label:'Released',view:'Archives',filter:'Released'/);
   assert.match(sources['operations-inquiry-list.tsx'], /statusLabel\(s\)/);
   assert.match(sources['operations-owner-chip.tsx'], /'Released': 'green'/);
 });

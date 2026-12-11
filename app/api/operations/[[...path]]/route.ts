@@ -41,6 +41,7 @@ import { customDocument, customEditsSchema } from '@/lib/operations/custom-docum
 import { confirmNotSent, confirmSent, customize, decide, generate, intake, intakeFields, recoverStuckMail, releaseStuck, requestDetails, retry, saveDraft, submit } from '@/lib/operations/service';
 import { inboxImportOn, mailStatus } from '@/lib/operations/mail-config';
 import { proposalEmailOn } from '@/lib/operations/delivery-mode';
+import { organizationsPageOn } from '@/lib/operations/organizations-page';
 import { sampleForm } from '@/lib/operations/forms';
 import { previewWorkbook } from '@/lib/operations/form-preview';
 import { fillDocx } from '@/lib/operations/documents';
@@ -116,7 +117,7 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
   if(route[0]==='inbound'&&route[1]&&route[2]==='attachment'){const file=await inboundAttachment(user,route[1],Number(route[3]));return await linkedBytes(file.bytes,file.type,file.name);}
   // A temporary-password session gets an empty workspace (workspaceView) and starts no background work.
   if(route[0]==='workspace'){const checking=!user.mustChangePassword&&await claimInboxCheck();if(checking)after(runClaimedInboxCheck);if(await claimHealthSample())after(runHealthSample);if(!user.mustChangePassword){if(await claimReminderSlot())after(runClaimedReminders);after(sweepTransfers);}const view=await workspaceView(user,request.nextUrl.searchParams);return response(checking?{...view,inboxChecking:true}:view);}
-  if(user.mustChangePassword){if(route[0]!=='bootstrap'&&!(route[0]==='it'&&route[1]==='bootstrap'&&route.length===2))throw new AppError('Set your own password in Settings to activate your account.',403);if(route[0]==='it'){if(!canSeeItConsole(user))throw new AppError('Only the IT Admin can use the IT console.',403);return response({user,users:[user],notices:[],mail:mailStatus()});}return response({user,users:[user],inquiries:[],clientStates:{},packageRenderers:{},activity:[],templates:[],notifications:[],integrations:{database:'',gmail:'',ai:'',documents:''},mail:mailStatus()});}
+  if(user.mustChangePassword){if(route[0]!=='bootstrap'&&!(route[0]==='it'&&route[1]==='bootstrap'&&route.length===2))throw new AppError('Set your own password in Settings to activate your account.',403);if(route[0]==='it'){if(!canSeeItConsole(user))throw new AppError('Only the IT Admin can use the IT console.',403);return response({user,users:[user],notices:[],mail:mailStatus()});}return response({user,users:[user],inquiries:[],clientStates:{},packageRenderers:{},activity:[],templates:[],notifications:[],integrations:{database:'',gmail:'',ai:'',documents:''},mail:mailStatus(),organizationsPage:organizationsPageOn()});}
 
   // IT console data (IT Admin only; each function answers 403 to anyone else). Opening the console also starts the 5-minute health sample, as the workspace does.
   if(route[0]==='it'&&route.length===2){
@@ -129,10 +130,10 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
     if(await claimHealthSample())after(runHealthSample);
     return response(data);
   }
-  if(route[0]==='bootstrap'){await recoverStuckMail();const snap=await db.snapshot(async()=>{const notices=(await db.all('SELECT data FROM notifications') as {data:string}[]).map(r=>JSON.parse(r.data) as Notice).filter(n=>n.recipientIds.includes(user.id)).sort((a,b)=>b.at.localeCompare(a.at));return {notices,records:await inquiries(),users:await allUsers(),activity:await activeInquiryActivity(),templates:await catalog(),orgs:await getOrganizationList()};});const records=snap.records;return response({user,users:snap.users,inquiries:records,clientStates:clientStates(records,undefined,snap.orgs),packageRenderers:await packageRenderers(records),activity:snap.activity,templates:snap.templates.map(({file,text,...t})=>({...t,text,file:''})),notifications:snap.notices,integrations:{database:databaseLabel(),gmail:proposalEmailOn()?'Local test mailbox · no real Gmail sends':'Local testing · password resets stay on this computer',documents:conversionName()},mail:mailStatus()});}
+  if(route[0]==='bootstrap'){await recoverStuckMail();const snap=await db.snapshot(async()=>{const notices=(await db.all('SELECT data FROM notifications') as {data:string}[]).map(r=>JSON.parse(r.data) as Notice).filter(n=>n.recipientIds.includes(user.id)).sort((a,b)=>b.at.localeCompare(a.at));return {notices,records:await inquiries(),users:await allUsers(),activity:await activeInquiryActivity(),templates:await catalog(),orgs:await getOrganizationList()};});const records=snap.records;return response({user,users:snap.users,inquiries:records,clientStates:clientStates(records,undefined,snap.orgs),packageRenderers:await packageRenderers(records),activity:snap.activity,templates:snap.templates.map(({file,text,...t})=>({...t,text,file:''})),notifications:snap.notices,integrations:{database:databaseLabel(),gmail:proposalEmailOn()?'Local test mailbox · no real Gmail sends':'Local testing · password resets stay on this computer',documents:conversionName()},mail:mailStatus(),organizationsPage:organizationsPageOn()});}
   if(route[0]==='divisions')return response(await readDivisionTable(user));
-  if(route[0]==='organizations'&&route.length===1)return response(await readOrganizations(user));
-  if(route[0]==='organization-suggestions'&&route.length===1)return response(await organizationSuggestions(user));
+  if(organizationsPageOn()&&route[0]==='organizations'&&route.length===1)return response(await readOrganizations(user));
+  if(organizationsPageOn()&&route[0]==='organization-suggestions'&&route.length===1)return response(await organizationSuggestions(user));
   if(route[0]==='problem-reports'&&route.length===1)return response(await listProblemReports(user));
   if(route[0]==='push'&&!route[1])return response(await pushSettings(user));
   if(route[0]==='directory')return response(route[1]==='client'&&route[2]?await directoryClient(route[2]):route[1]?{record:await directoryRecord(route[1])}:await clientDirectory(request.nextUrl.searchParams));
@@ -212,10 +213,10 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
   if(route[0]==='template-publish')return response({template:await publishTemplate(user,await json(request))});
   if(route[0]==='template-active')return response({template:await setTemplateActive(user,await json(request))});
   if(route[0]==='divisions')return response(await saveDivisionTable(user,await json(request)));
-  if(route[0]==='organizations'&&route.length===1)return response(await saveOrganizations(user,await json(request)));
+  if(organizationsPageOn()&&route[0]==='organizations'&&route.length===1)return response(await saveOrganizations(user,await json(request)));
   if(route[0]==='organization-link'&&route.length===1){const done=await linkOrganization(user,await json(request));return response({inquiry:await withHistoricalHold(done.inquiry),organizations:done.organizations});}
-  if(route[0]==='organization-exclude'&&route.length===1){const done=await excludeOrganization(user,await json(request));return response({inquiry:await withHistoricalHold(done.inquiry),organizations:done.organizations});}
-  if(route[0]==='organization-unlink'&&route.length===1)return response(await unlinkOrganization(user,await json(request)));
+  if(route[0]==='organization-exclude'&&route.length===1){const raw=await json(request);let input=raw;if(raw&&typeof raw==='object'&&!Array.isArray(raw)&&!('organizationId' in raw)&&typeof (raw as Record<string,unknown>).organizationName==='string'){const {organizationName,...rest}=raw as Record<string,unknown>;const name=(organizationName as string).trim().toLowerCase();const found=(await getOrganizationList()).organizations.find(item=>item.name.trim().toLowerCase()===name);input={...rest,organizationId:found?.id||'__missing__'};}const done=await excludeOrganization(user,input);return response({inquiry:await withHistoricalHold(done.inquiry),organizations:done.organizations});}
+  if(organizationsPageOn()&&route[0]==='organization-unlink'&&route.length===1)return response(await unlinkOrganization(user,await json(request)));
   if(route[0]==='problem-reports'&&route.length===1)return response(await submitProblemReport(user,await json(request),request.headers.get('user-agent')||''),201);
   if(route[0]==='problem-reports'&&route[1]&&route[2]==='status'&&route.length===3)return response(await updateProblemReport(user,route[1],await json(request)));
   if(route[0]==='push'&&route[1]==='subscribe')return response(await savePushSubscription(user,await json(request)));

@@ -1,7 +1,7 @@
 // Permission / negative API checks for the 2026-12-10 routes: organizations (read, save, suggestions, link, exclude, unlink), related decisions
 // (review-client related-*), in-app request-details and owner-details. Live HTTP against the isolated QA server on 127.0.0.1:5190 with
 // RMC2_DATA_DIR under test-results/ (the same directory the server uses: two extra QA accounts are added to it directly).
-// Made-up companies only. Run: RMC2_DATA_DIR=<dir> node scripts/test-related-permissions-api.mjs (server started on that dir with RMC2_SEED_DEMO=1).
+// Made-up companies only. Run: RMC2_DATA_DIR=<dir> node scripts/test-related-permissions-api.mjs (server started on that dir with RMC2_SEED_DEMO=1 RMC2_ORGANIZATIONS_PAGE=on).
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
