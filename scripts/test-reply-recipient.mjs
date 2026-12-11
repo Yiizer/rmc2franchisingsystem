@@ -79,7 +79,8 @@ async function threeOutcomes(label, make, expected, edit) {
 
 // ---------- 3. An owner-linked inquiry ----------
 {
-  await threeOutcomes('owner-submitted', () => uploaded('ignored@example.com', {}, dh), dh.email);
+  const ownerExtras = { referenceName: '[TEST] Reference Person', referencePhone: '09171234567' };
+  await threeOutcomes('owner-submitted', () => uploaded('ignored@example.com', { extras: ownerExtras }, dh), dh.email);
   await threeOutcomes('owner-linked email import', () => uploaded(dh.email, { origin: 'email', ownerId: dh.id }), dh.email, r => { r.fields.agentEmail = 'someone.else@example.com'; });
   t.pass('Owner-linked: all three go to the Division Head’s account email, not to the form’s agent email');
 }
@@ -147,8 +148,8 @@ async function threeOutcomes(label, make, expected, edit) {
   const read = name => readFileSync('lib/operations/' + name, 'utf8');
   const code = readdirSync('lib/operations').filter(name => name.endsWith('.ts')).map(name => [name, read(name)]);
   const sends = code.flatMap(([name, text]) => [...text.matchAll(/\.send\(\{[^}]*?\bto:([^,}]+)/g)].map(match => [name, match[1].trim()]));
-  assert.ok(sends.length >= 2); // the proposal reply and the decline (details are asked in the app now)
-  for (const [name, expr] of sends)assert.ok(['draft.to', 'mail.email.to'].includes(expr), name + ' sends to ' + expr);
+  assert.ok(sends.length >= 2); // the proposal reply and the decline (details are asked in the app now); password-reset sends to the account's own user.email
+  for (const [name, expr] of sends) assert.ok(name === 'password-reset.ts' ? expr === 'user.email' : ['draft.to', 'mail.email.to'].includes(expr), name + ' sends to ' + expr);
   const service = read('service.ts'), registration = read('registration-actions.ts');
   assert.equal(/fields\.agentEmail/.test(service.replace(/documentIssues|agentEmail\?\.trim\(\)\.toLowerCase\(\)/g, '')) && /to:\s*record\.fields\.agentEmail/.test(service), false, 'service.ts does not build a To from fields.agentEmail');
   assert.equal(/to:\s*record\.fields\.agentEmail/.test(service) || /to:\s*record\.fields\.agentEmail/.test(registration), false);
