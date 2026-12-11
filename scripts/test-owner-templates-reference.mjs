@@ -9,7 +9,7 @@ import PizZip from 'pizzip';
 import { setup } from './feedback-harness.mjs';
 
 const t = await setup('owner-templates');
-const [service, ownerView, guard, detailItems, rules, documents, activity, database] = await Promise.all(['service', 'owner-view', 'scope-guard', 'detail-items', 'client-rules', 'documents', 'activity', 'database'].map(t.load));
+const [service, ownerView, guard, detailItems, rules, documents, activity, database, forms] = await Promise.all(['service', 'owner-view', 'scope-guard', 'detail-items', 'client-rules', 'documents', 'activity', 'database', 'forms'].map(t.load));
 const { db } = t, cryssa = t.user('cryssa'), dh = t.user('division-head'), soa = t.user('soa'), admin = t.user('admin');
 const active = (await database.catalog()).filter(x => x.active);
 assert.ok(active.length >= 2, 'the catalog has templates to choose from');
@@ -31,6 +31,7 @@ const submit = (who, company, over = {}, extra = {}) => service.intakeFields(who
   const json = JSON.stringify(list);
   for (const secret of ['sourceId', 'sourceHash', 'sourceName', 'docx', '"text"', 'placeholders', 'storage', '"file"']) assert.ok(!json.includes(secret), 'no ' + secret);
   for (const x of active) { assert.ok(!json.includes(x.sourceHash)); assert.ok(!json.includes(x.sourceName)); if (x.text) assert.ok(!json.includes(x.text.slice(0, 40))); }
+  assert.ok(!list.some(item => /preview/i.test(item.description)), 'no description tells owners to preview');
   t.pass('Owner sees names and descriptions only (no sourceId, docx, text, hashes or paths)');
 }
 
@@ -51,7 +52,7 @@ let owned;
   for (const [name, over] of [['no reference at all', { referenceName: undefined, referencePhone: undefined }], ['no name', { referenceName: undefined }], ['no phone', { referencePhone: undefined }], ['blank name', { referenceName: '  ' }], ['one-letter name', { referenceName: 'A' }], ['121-character name', { referenceName: 'x'.repeat(121) }]])
     assert.equal(await t.status(submit(soa, 'Ref Missing Co ' + name, over)), 400, name + ' -> 400');
   t.pass('Owner submit without a (valid) reference gives 400');
-  for (const phone of ['12345', 'abc', '09ab5557788', '(02) 8123 4567', '02 8123 4567', '032 234 5678', '0917 555 77']) {
+  for (const phone of ['9'.repeat(60), '12345', 'abc', '09ab5557788', '(02) 8123 4567', '02 8123 4567', '032 234 5678', '0917 555 77']) {
     const err = await submit(soa, 'Bad Phone Co ' + (++n), { referencePhone: phone }).catch(e => e);
     assert.equal(err.status ?? 400, 400, phone + ' -> 400'); assert.ok(err.message, phone);
     assert.equal(err.message, "Enter the reference's Philippine mobile number.", 'the ruled message for ' + phone);
@@ -76,6 +77,21 @@ let owned;
   const plain = await service.intakeFields(cryssa, { fields: { ...values('Staff Plain Co'), agentEmail: 'a@example.com' }, idempotencyKey: randomUUID() });
   assert.equal((await t.get(plain.id)).reference, undefined, 'staff entries need no reference');
   t.pass('Staff entries need no reference and cannot attach one');
+}
+
+// ---------- 3b. Every owner path needs the reference: the file upload (intake) too ----------
+{
+  const xlsx = async company => new File([new Uint8Array(await forms.sampleForm(values(company)))], company + '.xlsx');
+  const before = (await db.get('SELECT COUNT(*) n FROM inquiries')).n;
+  assert.equal(await t.status(service.intake(soa, await xlsx('File No Ref Co'), '')), 400, 'owner file upload without a reference -> 400');
+  assert.equal(await t.status(service.intake(soa, await xlsx('File Bad Ref Co'), '', { extras: { referenceName: 'Ana', referencePhone: '(02) 8123 4567' } })), 400, 'landline -> 400');
+  assert.equal((await db.get('SELECT COUNT(*) n FROM inquiries')).n, before, 'nothing created');
+  const ok = await service.intake(soa, await xlsx('File With Ref Co'), '', { extras: { referenceName: '[TEST] Ana Reference', referencePhone: '09175557788', preferredTemplateId: first.id } });
+  const rec = await t.get(ok.id);
+  assert.equal(rec.reference.phone, '9175557788'); assert.equal(rec.templateId, first.id); assert.ok(!('referenceName' in rec.fields));
+  assert.equal(await t.status(service.intake(cryssa, await xlsx('Staff File Co'), 'a@example.com', { extras: { referenceName: 'Ana', referencePhone: '09175557788' } })), 400, 'staff cannot attach one');
+  assert.equal((await t.get((await service.intake(cryssa, await xlsx('Staff File Plain Co'), 'a@example.com')).id)).reference, undefined, 'staff imports need none');
+  t.pass('The file upload path enforces the reference for owners and is unchanged for staff');
 }
 
 // ---------- 4. Reference is staff-only: not in the owner DTO, the details request, the proposal or identity matching ----------
@@ -130,7 +146,20 @@ let owned;
   const changed = await service.saveDraft(picked.id, cryssa, { revision: current.revision, fields: current.fields, templateId: second.id, notes: '', email: current.email, emailOverrides: [] });
   assert.equal(changed.templateId, second.id, 'staff change the template');
   assert.ok(changed.history.some(h => h.changes?.some(c => c.field === 'Proposal template' && c.before === first.id && c.after === second.id)));
+  assert.equal(changed.preferredTemplateId, undefined, 'choosing another template settles the preference');
   t.pass('Staff can change the preferred template with the existing template control');
+
+  // The preference stays (and the step reads "Choose a proposal") until staff change the template or move on to preparing.
+  const workProgress = await import(new URL('work-progress.mjs', 'file://' + t.out + '/').href);
+  const p2 = await submit(soa, 'Pref Keep Co', { preferredTemplateId: first.id });
+  await activity.updateInquiryActivity(p2.id, cryssa, await t.session(cryssa), { tab: randomUUID(), action: 'start' });
+  let cur = await t.get(p2.id);
+  assert.equal(workProgress.nextWorkAction(cur), 'Choose a proposal', 'a preference alone is not a choice');
+  const save = async (over = {}) => { cur = await t.get(p2.id); return service.saveDraft(p2.id, cryssa, { revision: cur.revision, fields: cur.fields, templateId: first.id, notes: 'n' + Math.random(), email: cur.email, emailOverrides: [], ...over }); };
+  assert.equal((await save()).preferredTemplateId, first.id, 'a plain save of the same template keeps the preference');
+  assert.equal((await save({ checkpoint: { step: 1, paused: false } })).preferredTemplateId, first.id, 'still on the template step');
+  assert.equal((await save({ checkpoint: { step: 2, paused: false } })).preferredTemplateId, undefined, 'moving on to preparing settles it');
+  t.pass('The preference is cleared only when staff change the template or move past the template step');
 }
 
 // ---------- 6. Route checks against a running QA server (optional) ----------
@@ -149,6 +178,11 @@ if (base) {
   const id = ((await get(owner, 'my-templates')).body.templates ?? (await get(owner, 'my-templates')).body)[0].id;
   for (const route of ['source/' + id, 'template-stage/' + id, 'template-history']) assert.ok([403, 404].includes((await get(owner, route)).status), 'owner refused on ' + route);
   assert.equal((await get(staff, 'source/' + id)).status, 200, 'staff still download the template source');
+  const send = async (cookie, extra) => { const f = new FormData(); f.set('file', new Blob([new Uint8Array(await forms.sampleForm(values('Http File Co ' + (++n))))]), 'form.xlsx'); for (const [k, v] of Object.entries(extra)) f.set(k, v); const r = await fetch(base + '/api/operations/intake', { method: 'POST', headers: { cookie }, body: f }); return r.status; };
+  assert.equal(await send(owner, {}), 400, 'owner POST intake without a reference -> 400');
+  assert.equal(await send(owner, { referenceName: '[TEST] Ana', referencePhone: '12345' }), 400);
+  assert.equal(await send(owner, { referenceName: '[TEST] Ana Reference', referencePhone: '09175557788' }), 201, 'with a valid reference -> 201');
+  assert.equal(await send(staff, { sender: 'agent@example.test' }), 201, 'staff upload needs no reference');
   t.pass('HTTP: my-templates 200 for owners with {id,name,description} only; 403 for staff, Head and Admin; template file routes refuse owners');
 } else console.log('SKIP route checks (set RMC2_TEST_URL to a QA server)');
 

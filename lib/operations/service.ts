@@ -110,7 +110,7 @@ export async function saveDraft(id:string,user:Staff,input:unknown) {
     if(record.templateId!==body.templateId)changes.push({field:'Proposal template',before:record.templateId,after:body.templateId});
     if(record.notes!==body.notes)changes.push({field:'Internal notes',before:record.notes,after:body.notes});
     for(const key of ['to','subject','body'] as const)if(record.email[key]!==body.email[key]&&body.emailOverrides.includes(key))changes.push({field:'Email '+key,before:record.email[key],after:body.email[key]});
-    record.fields=proposalFields(body.fields,record.source.fields);record.templateId=body.templateId;delete record.preferredTemplateId; /* staff have now confirmed the template */record.notes=body.notes;record.emailOverrides=[...new Set(body.emailOverrides)];
+    record.fields=proposalFields(body.fields,record.source.fields);if(record.preferredTemplateId&&(body.templateId!==record.preferredTemplateId||(body.checkpoint?.step??0)>=2))delete record.preferredTemplateId; /* staff chose another template or moved on to preparing: the owner's preference is settled */record.templateId=body.templateId;record.notes=body.notes;record.emailOverrides=[...new Set(body.emailOverrides)];
     if(body.checkpoint)record.workProgress={...record.workProgress,[user.id]:{...body.checkpoint,at:new Date().toISOString()}};
     const automatic=await draftEmail(record,await chosen(record),user);
     record.email=Object.fromEntries((['to','subject','body'] as const).map(key=>[key,key!=='to'&&record.emailOverrides.includes(key)?body.email[key]:automatic[key]])) as MailDraft;
@@ -371,14 +371,34 @@ export async function requestDetails(id:string,user:Staff,input:unknown) {
     return record;
   });
 }
+export type OwnerExtrasInput={referenceName?:string;referencePhone?:string;preferredTemplateId?:string};
+/** Division Head / SOA submissions: the character reference is required (name 2-120 characters, Philippine MOBILE number) and a preferred template is optional
+ *  (must be active). Staff may send neither. Shared by intake() so the typed form, the file upload and the large-file upload all enforce it. */
+export async function ownerExtras(user:Staff,input:OwnerExtrasInput):Promise<{reference?:{name:string;phone:string};preferredTemplate?:{id:string;name:string}}>{
+  if(!isOwnerScoped(user)){
+    if(input.referenceName!==undefined||input.referencePhone!==undefined||input.preferredTemplateId!==undefined)throw new AppError('Only a Division Head or SOA gives a character reference or a preferred template.',400);
+    return {};
+  }
+  const name=(input.referenceName||'').replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g,' ').replace(/\s+/g,' ').trim();
+  if(name.length<2||name.length>120)throw new AppError('Enter the character reference’s name (2 to 120 characters).',400);
+  const phone=philippinePhone(input.referencePhone||'');
+  if(!phone.valid||!phone.national.startsWith('9'))throw new AppError(REFERENCE_PHONE_MESSAGE,400);
+  const wanted=(input.preferredTemplateId||'').trim();
+  if(!wanted)return {reference:{name,phone:phone.national}};
+  const template=(await catalog()).find(item=>item.id===wanted&&item.active);
+  if(!template)throw new AppError('Choose one of the listed templates.',400);
+  return {reference:{name,phone:phone.national},preferredTemplate:{id:template.id,name:template.name}};
+}
 /** Inquiries a Division Head / SOA may submit in 24 hours. */
 const OWNER_DAILY_INTAKE=20;
 /** `origin` says how the form arrived (stored on the source; item 9). `idempotencyKey` is a settings key: a repeat within 24 h returns the first inquiry (item 7). */
-export async function intake(user:Staff,file:File,sender:string,options:{ownerId?:string|null;origin?:'email'|'upload'|'manual';idempotencyKey?:string;fromAddress?:string;reference?:{name:string;phone:string};preferredTemplate?:{id:string;name:string}}={}) {
+export async function intake(user:Staff,file:File,sender:string,options:{ownerId?:string|null;origin?:'email'|'upload'|'manual';idempotencyKey?:string;fromAddress?:string;extras?:OwnerExtrasInput}={}) {
   // A Division Head / SOA submits their own client: it goes through the same intake and duplicate checks and is owned by them.
   const scoped=isOwnerScoped(user);
   if(!scoped&&!canImportInquiry(user))throw new AppError('Use an employee account to import an inquiry.',403);
   if(scoped)sender=user.email;
+  // Every owner path (typed form, file upload, large-file upload) needs the character reference; staff cannot attach one.
+  const {reference,preferredTemplate}=await ownerExtras(user,options.extras||{});
   const replay=options.idempotencyKey?await replayedIntake(options.idempotencyKey):undefined;if(replay)return replay;
   // Division Heads / SOAs reach the form parsers directly: cap their submissions per day. Checked early (cheap refusal) and again under a per-user lock in the creating transaction, so parallel requests cannot all pass.
   const checkCap=async()=>{
@@ -406,8 +426,8 @@ export async function intake(user:Staff,file:File,sender:string,options:{ownerId
     const at=new Date().toISOString();const record:InquiryRecord={id:'INQ-'+manilaYear()+'-'+'00000',revision:1,status:'New inquiry',createdAt:at,updatedAt:at,fields:{...source.fields},source,email:defaultEmail(source.fields),emailOverrides:[],templateId:'',submissions:[],handledBy:[],history:[{id:randomUUID(),at,actorId:user.id,actor:user.name,action:scoped?'Submitted by '+user.name+' (own client). All active staff notified.':'Imported agent email form. All active staff notified.'+(owner?' Linked to '+owner.name+'.':'')}],chat:[],notes:'',returnNote:'',returnFlags:[],detailRequests:[]};
     if(owner)applyOwner(record,owner);
     // Owner-only extras from Submit inquiry. The reference stays OUT of `fields` (staff-only: never on the proposal, in a details request or in client matching).
-    if(options.preferredTemplate){record.templateId=record.preferredTemplateId=options.preferredTemplate.id;record.history.push({id:randomUUID(),at,actorId:user.id,actor:user.name,action:'Owner prefers template '+options.preferredTemplate.name});}
-    if(options.reference){record.reference={name:options.reference.name,phone:options.reference.phone,at,by:user.id};record.history.push({id:randomUUID(),at,actorId:user.id,actor:user.name,action:'Character reference given by '+user.name});}
+    if(preferredTemplate){record.templateId=record.preferredTemplateId=preferredTemplate.id;record.history.push({id:randomUUID(),at,actorId:user.id,actor:user.name,action:'Owner prefers template '+preferredTemplate.name});}
+    if(reference){record.reference={name:reference.name,phone:reference.phone,at,by:user.id};record.history.push({id:randomUUID(),at,actorId:user.id,actor:user.name,action:'Character reference given by '+user.name});}
     if(scoped)ownBranch(record,user,divisionTable);
     // No Division Head / SOA linked: fill the division (and the proper branch name) from the branch on the form, using the
     // division table (PO, 2026-11-06). Unclear or unlisted branches stay "Unconfirmed" for staff; the original form text
@@ -450,8 +470,8 @@ const manualFieldsSchema=z.object({
   idempotencyKey:z.string().uuid(),
   /** Division Head / SOA only (Submit inquiry): an optional preferred template and the required character reference. */
   preferredTemplateId:z.string().max(100).optional(),
-  referenceName:z.string().max(300).optional(),
-  referencePhone:z.string().max(40).optional(),
+  referenceName:z.string().max(2000).optional(),
+  referencePhone:z.string().max(2000).optional(),
 }).strict();
 const REFERENCE_PHONE_MESSAGE="Enter the reference's Philippine mobile number.";
 /**
@@ -465,25 +485,12 @@ export async function intakeFields(user:Staff,input:unknown,fromEmail?:{fromAddr
   const body=manualFieldsSchema.parse(input),scoped=isOwnerScoped(user);
   const {agentEmail,...cells}=body.fields;
   if(!scoped&&!canImportInquiry(user))throw new AppError('Use an employee account to import an inquiry.',403);
-  // Character reference (required) and preferred template (optional): Division Head / SOA submissions only, validated before anything is written.
-  let reference:{name:string;phone:string}|undefined,preferredTemplate:{id:string;name:string}|undefined;
-  if(scoped){
-    const name=(body.referenceName||'').replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g,' ').replace(/\s+/g,' ').trim();
-    if(name.length<2||name.length>120)throw new AppError('Enter the character reference’s name (2 to 120 characters).',400);
-    const phone=philippinePhone(body.referencePhone||'');
-    if(!phone.valid||!phone.national.startsWith('9'))throw new AppError(REFERENCE_PHONE_MESSAGE,400);
-    reference={name,phone:phone.national};
-    if(body.preferredTemplateId?.trim()){
-      const template=(await catalog()).find(item=>item.id===body.preferredTemplateId!.trim()&&item.active);
-      if(!template)throw new AppError('Choose one of the listed templates.',400);
-      preferredTemplate={id:template.id,name:template.name};
-    }
-  }else if(body.referenceName!==undefined||body.referencePhone!==undefined||body.preferredTemplateId!==undefined)throw new AppError('Only a Division Head or SOA gives a character reference or a preferred template.',400);
+  const extras={referenceName:body.referenceName,referencePhone:body.referencePhone,preferredTemplateId:body.preferredTemplateId};
   if(!scoped&&!isSafeEmail((agentEmail||'').trim()))throw new AppError('Enter a valid agent email: replies go to this address.',400);
   const company=cells.company.trim().replace(/[\\/:*?"<>|\r\n]+/g,' ').slice(0,80).replace(/[\s.]+$/,'').trim()||'Account';
   const bytes=await sampleForm({...cells,sector:cells.sector||'Private'});
   const file=new File([new Uint8Array(bytes)],'Manual entry – '+company+'.xlsx',{type:MIME.xlsx});
-  return await intake(user,file,(agentEmail||'').trim(),{ownerId:body.ownerId,origin:fromEmail?'email':'manual',...(reference?{reference}:{}),...(preferredTemplate?{preferredTemplate}:{}),...(fromEmail?{fromAddress:fromEmail.fromAddress}:{}),idempotencyKey:'intake_key:'+user.id+':'+body.idempotencyKey});
+  return await intake(user,file,(agentEmail||'').trim(),{ownerId:body.ownerId,origin:fromEmail?'email':'manual',extras,...(fromEmail?{fromAddress:fromEmail.fromAddress}:{}),idempotencyKey:'intake_key:'+user.id+':'+body.idempotencyKey});
 }
 
 /**

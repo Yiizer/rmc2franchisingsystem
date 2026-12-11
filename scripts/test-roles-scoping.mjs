@@ -22,6 +22,8 @@ const pass=name=>{checks.push(name);console.log('PASS '+name);};
 const status=async promise=>{try{await promise;return 200;}catch(e){return e.name==='ZodError'?400:e.status??('ERR '+(e.name||'')+' '+e.message);}};
 const user=id=>{const u=users.find(person=>person.id===id);assert.ok(u,id);return u;};
 const head=user('emerson'),zeo=user('zeo'),cryssa=user('cryssa'),admin=user('admin'),dhA=user('division-head'),soa=user('soa');
+// Owner file uploads need a character reference (Task 5).
+const OWN={referenceName:'[TEST] Reference Person',referencePhone:'09175557788'};
 const PASSWORD=database.LOCAL_PASSWORD,DAY=86400000;
 
 // ---------- 1. Permission matrix ----------
@@ -125,7 +127,7 @@ async function sentProposal(id){ // a delivered proposal with a real private PDF
 }
 
 // ---------- 3. Owners: in-app submission, manual import, e-mail, duplicates ----------
-const mine=await service.intake(dhA,await formFor('Alpha Trading Corp'),'ignored@example.com');
+const mine=await service.intake(dhA,await formFor('Alpha Trading Corp'),'ignored@example.com',{extras:OWN});
 assert.equal(mine.ownerId,dhA.id);assert.equal(mine.fields.division,'Division 4','division fills from the owner');assert.equal(mine.ownerAgent.email,dhA.email);
 assert.equal(mine.fields.agentEmail,dhA.email,'the reply address is the account address, not a typed one');
 pass('A Division Head submitting a form owns it; division fills from their account');
@@ -167,7 +169,7 @@ const proposalKey=await sentProposal(clientA.id);
 const protectedA=await get(clientA.id);
 assert.equal(protectedA.protection.ownerId,dhA.id);assert.equal(protectedA.protection.agentEmail,dhA.email,'protection belongs to the owner account');
 // duplicate by DH B
-const dup=await service.intake(dhBUser,await formFor('Alpha Trading Corp','Agent Smith','Baguio'),'x@example.com');
+const dup=await service.intake(dhBUser,await formFor('Alpha Trading Corp','Agent Smith','Baguio'),'x@example.com',{extras:OWN});
 const dupResult=await ownerView.ownerIntakeResult(dup);
 assert.equal(dupResult.alreadyProtected,true);assert.equal(dupResult.message,'This client is already protected.');
 const leak=JSON.stringify(dupResult);
@@ -176,7 +178,7 @@ assert.equal((await get(dup.id)).clientReview.state,'duplicate','staff still get
 assert.equal(dupResult.client.status,'Already protected');
 pass('A duplicate submission by another Division Head returns only alreadyProtected, with no details of the other owner or client');
 {
-  const sameOwner=await service.intake(dhA,await formFor('Alpha Trading Corp'),'x@example.com');
+  const sameOwner=await service.intake(dhA,await formFor('Alpha Trading Corp'),'x@example.com',{extras:OWN});
   assert.equal((await get(sameOwner.id)).clientReview.matches[0].sameAgent,true,'same owner account counts as the same agent');
   assert.equal((await get(dup.id)).clientReview.matches[0].sameAgent,false,'different owner accounts are different agents');
   pass('Same-agent comparison uses ownerId when both sides have one');
@@ -219,7 +221,7 @@ pass('A duplicate submission by another Division Head returns only alreadyProtec
   assert.equal(await status(ownerView.ownerClient(cryssa,clientA.id)),404,'my-clients is for owners only');
   pass('Division Head B cannot read A through my-clients/:id, proposal or report file (404 identical to a missing id); the DTO holds only the agreed fields');
   const file=await ownerView.ownerProposalFile(dhA,clientA.id);assert.equal(file.storage,proposalKey);
-  assert.equal(await status(ownerView.ownerProposalFile(dhA,(await service.intake(dhA,await formFor('No Proposal Corp'),'x@example.com')).id)),404,'a record without a sent proposal has no proposal file');
+  assert.equal(await status(ownerView.ownerProposalFile(dhA,(await service.intake(dhA,await formFor('No Proposal Corp'),'x@example.com',{extras:OWN})).id)),404,'a record without a sent proposal has no proposal file');
   await patch(clientA.id,r=>{r.submissions[0].delivery.dryRun=true;});
   assert.equal(await status(ownerView.ownerProposalFile(dhA,clientA.id)),404,'a dry-run delivery is not a sent proposal');
   await patch(clientA.id,r=>{delete r.submissions[0].delivery.dryRun;});
@@ -236,7 +238,7 @@ pass('A duplicate submission by another Division Head returns only alreadyProtec
   assert.equal(JSON.stringify(boot.user).includes('password'),false);
   assert.ok(boot.notifications.every(n=>ownIds.includes(n.inquiryId)));
   assert.deepEqual(Object.keys(boot.notifications[0]||{id:1,inquiryId:1,title:1,message:1,at:1,read:1}).sort(),['at','id','inquiryId','message','read','title']);
-  assert.equal((await service.intake(dhA,await formFor('Notice Probe Corp'),'x@example.com')).ownerId,dhA.id);
+  assert.equal((await service.intake(dhA,await formFor('Notice Probe Corp'),'x@example.com',{extras:OWN})).ownerId,dhA.id);
   pass('Bootstrap for a Division Head carries only their user, own clients and own notifications (no recipient lists, no other clients)');
   void staffMade;
 }
@@ -294,21 +296,21 @@ const target=clientA.id;
 
 // ---------- 6. The hold ----------
 {
-  const rec=await service.intake(dhA,await formFor('Held Corp'),'x@example.com');
+  const rec=await service.intake(dhA,await formFor('Held Corp'),'x@example.com',{extras:OWN});
   await patch(rec.id,r=>{r.status='Sent';r.protection=protect(r,-2);r.progressReports=[{id:'p1',sentAt:r.createdAt,recordedAt:new Date(Date.now()-3*DAY).toISOString(),recordedBy:dhA.id,submittedBy:dhA.id,sender:dhA.email,summary:'pending report text',reference:'ref',status:'pending'}];});
   let r=await get(rec.id);
   assert.equal(rules.isClientArchived(r),false,'past expiry with a pending report is not archived');
   let state=rules.clientStates([r])[rec.id];assert.notEqual(state.state,'archived');assert.equal(state.held,true);
   const dto=await ownerView.ownerClient(dhA,rec.id);assert.equal(dto.protection.held,true);assert.notEqual(dto.status,'Protection expired');
   // a new request for the same client is still blocked while held
-  const rival=await service.intake(dhBUser,await formFor('Held Corp','Agent Smith','Baguio'),'x@example.com');
+  const rival=await service.intake(dhBUser,await formFor('Held Corp','Agent Smith','Baguio'),'x@example.com',{extras:OWN});
   assert.equal((await get(rival.id)).clientReview.state,'duplicate','a held client still protects against other agents');
   const ended=await clientService.decideProgressReport(rec.id,'p1',zeo,{action:'reject',reason:'Not enough evidence'});
   assert.equal(rules.isClientArchived(ended),true,'after rejection past the old date, protection has ended');
   assert.equal(rules.clientStates([ended])[rec.id].state,'archived');
   assert.equal((await ownerView.ownerClient(dhA,rec.id)).status,'Protection expired');
   // approval after the old expiry renews from the decision
-  const rec2=await service.intake(dhA,await formFor('Held Two Corp'),'x@example.com');
+  const rec2=await service.intake(dhA,await formFor('Held Two Corp'),'x@example.com',{extras:OWN});
   await patch(rec2.id,r=>{r.status='Sent';r.protection=protect(r,-1);r.progressReports=[{id:'p2',sentAt:r.createdAt,recordedAt:new Date().toISOString(),recordedBy:dhA.id,submittedBy:dhA.id,sender:dhA.email,summary:'pending report text',reference:'ref',status:'pending'}];});
   const renewed=await clientService.decideProgressReport(rec2.id,'p2',head,{action:'approve'});
   assert.equal(rules.isClientArchived(renewed),false);assert.ok(Date.parse(renewed.protection.expiresAt)>Date.now()+29*DAY);
@@ -318,7 +320,7 @@ const target=clientA.id;
 
 // ---------- 7. Reminders ----------
 {
-  const rec=await service.intake(dhA,await formFor('Reminder Corp'),'x@example.com');
+  const rec=await service.intake(dhA,await formFor('Reminder Corp'),'x@example.com',{extras:OWN});
   const mine=async()=>(await notices()).filter(n=>n.inquiryId===rec.id&&n.title==='Protection ending soon');
   await patch(rec.id,r=>{r.status='Sent';r.protection=protect(r,10);});
   await ownerView.listOwnerClients(dhA);assert.equal((await mine()).length,0,'more than 7 days left: nothing yet');
@@ -333,12 +335,12 @@ const target=clientA.id;
   await ownerView.ownerBootstrap(dhA);assert.equal((await mine()).length,2,'never repeated');
   assert.notEqual(exp7,(await get(rec.id)).protection.expiresAt);
   // first seen already inside 2 days: only the 2-day reminder
-  const late=await service.intake(dhA,await formFor('Late Reminder Corp'),'x@example.com');
+  const late=await service.intake(dhA,await formFor('Late Reminder Corp'),'x@example.com',{extras:OWN});
   await patch(late.id,r=>{r.status='Sent';r.protection=protect(r,1);});
   await ownerView.listOwnerClients(dhA);
   assert.equal((await notices()).filter(n=>n.inquiryId===late.id&&n.title==='Protection ending soon').length,1);
   // pending report or expired client: no reminder
-  const held=await service.intake(dhA,await formFor('No Reminder Corp'),'x@example.com');
+  const held=await service.intake(dhA,await formFor('No Reminder Corp'),'x@example.com',{extras:OWN});
   await patch(held.id,r=>{r.status='Sent';r.protection=protect(r,1);r.progressReports=[{id:'q',sentAt:r.createdAt,recordedAt:r.createdAt,recordedBy:dhA.id,sender:'a@b.co',summary:'pending report text',reference:'ref',status:'pending'}];});
   await ownerView.listOwnerClients(dhA);
   assert.equal((await notices()).filter(n=>n.inquiryId===held.id&&n.title==='Protection ending soon').length,0);
@@ -427,7 +429,7 @@ const target=clientA.id;
   const holdRecord={progressReports:[{id:'r',status:'pending',sentAt:new Date().toISOString(),recordedAt:new Date().toISOString()}]};
   assert.equal(rules.protectionExpired(holdRecord,{expiresAt:new Date(Date.now()-3*DAY).toISOString()}),false,'held 3 days past the date');
   assert.equal(rules.protectionExpired(holdRecord,{expiresAt:new Date(Date.now()-8*DAY).toISOString()}),true,'not held more than 7 days past the date');
-  const capped=await service.intake(dhA,await formFor('Rejection Cap Co'),'x@example.com');
+  const capped=await service.intake(dhA,await formFor('Rejection Cap Co'),'x@example.com',{extras:OWN});
   await sentProposal(capped.id);
   await patch(capped.id,r=>{r.protection=protect(r,20);r.protection.ownerId=dhA.id;});
   for(const n of [1,2]){const f=await clientService.addProgressReport(capped.id,dhA,{...reportInput,reference:'Attempt '+n});await clientService.decideProgressReport(capped.id,f.progressReports.at(-1).id,zeo,{action:'reject',reason:'Not enough detail'});}

@@ -20,10 +20,12 @@ type Props = {
   onChoose: (id: string) => void;
   onPreview: (template: CatalogTemplate) => void;
   onCustomize: (id: string) => void;
+  /** The template the Division Head / SOA preferred on Submit inquiry, until staff settle it. */
+  ownerPreferredId?: string;
 };
 
-function TemplateCard({ template, recommended, selected, customized, editable, busy, onChoose, onPreview, onCustomize }: {
-  template: CatalogTemplate; recommended: boolean; selected: boolean; customized: boolean;
+function TemplateCard({ template, recommended, selected, customized, ownerPrefers, editable, busy, onChoose, onPreview, onCustomize }: {
+  template: CatalogTemplate; recommended: boolean; selected: boolean; customized: boolean; ownerPrefers: boolean;
 } & Pick<Props, 'editable' | 'busy' | 'onChoose' | 'onPreview' | 'onCustomize'>) {
   return <article className={'ops-template-card' + (selected ? ' selected' : '')} aria-label={template.name}>
     <div className="ops-template-card-heading">
@@ -33,6 +35,7 @@ function TemplateCard({ template, recommended, selected, customized, editable, b
     <div className="ops-template-card-meta"><span>{template.variant}</span><small>{template.sourceId}</small>{customized && <span>Customized copy</span>}</div>
     <p className="ops-template-description">{templateDescription(template)}</p>
     {recommended && <span className="ops-template-match">Suggested match</span>}
+    {ownerPrefers && <span className="ops-template-match">Owner prefers: {template.name}</span>}
     <div className="ops-template-card-actions">
       <button className="ops-btn" onClick={() => onPreview(template)} aria-label={'Preview ' + template.name}><Eye size={15}/>Preview</button>
       <button className={'ops-btn ops-select-template' + (selected ? ' is-selected' : '')} aria-label={selected ? 'Selected ' + template.name : 'Select ' + template.name} aria-pressed={selected} disabled={!editable || busy} onClick={() => { if (!selected) onChoose(template.id); }}>{selected ? <><Check size={15}/>Selected</> : 'Select template'}</button>
@@ -41,7 +44,7 @@ function TemplateCard({ template, recommended, selected, customized, editable, b
   </article>;
 }
 
-export default function WorkspaceTemplates({ templates, suggestions, review, reviewStale, onReview, selectedId, customization, editable, busy, onChoose, onPreview, onCustomize }: Props) {
+export default function WorkspaceTemplates({ templates, suggestions, review, reviewStale, onReview, selectedId, customization, editable, busy, onChoose, onPreview, onCustomize, ownerPreferredId }: Props) {
   const active = templates.filter(template => template.active);
   const families = [...new Set(active.map(template => template.family))];
   const initialFamily = active.find(template => template.id === selectedId)?.family || families[0] || '';
@@ -50,7 +53,7 @@ export default function WorkspaceTemplates({ templates, suggestions, review, rev
   const [advisorOpen,setAdvisorOpen]=useState(true);
   const visibleFamily = families.includes(family) ? family : initialFamily;
   const others = active.filter(template => template.family === visibleFamily);
-  const card = (template: CatalogTemplate, recommended = false) => <TemplateCard key={template.id} template={template} recommended={recommended} selected={selectedId === template.id} customized={customization?.templateId === template.id} editable={editable && active.some(current => current.id === template.id)} busy={busy} onChoose={onChoose} onPreview={onPreview} onCustomize={onCustomize}/>;
+  const card = (template: CatalogTemplate, recommended = false) => <TemplateCard key={template.id} template={template} recommended={recommended} selected={selectedId === template.id} customized={customization?.templateId === template.id} ownerPrefers={!!ownerPreferredId && ownerPreferredId === template.id} editable={editable && active.some(current => current.id === template.id)} busy={busy} onChoose={onChoose} onPreview={onPreview} onCustomize={onCustomize}/>;
   return <section className="ops-workspace-templates" aria-label="Proposal templates">
     <p className="ops-section-intro">Preview a plan, then select it or make a customized copy.</p>
     {!editable && <p className="ops-locked-reason">View only. Selection and customization are available when you can edit this inquiry.</p>}

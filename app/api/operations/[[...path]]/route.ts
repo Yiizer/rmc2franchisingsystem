@@ -137,6 +137,7 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
   if(route[0]==='monitoring'&&route[1]==='proposals'&&route.length===2)return response(await proposalStats(user,request.nextUrl.searchParams));
   if(route[0]==='monitoring'&&route[1]==='proposals'&&route[2]==='employee'&&route.length===3)return response(await proposalEmployee(user,request.nextUrl.searchParams));
   // Templates page of a Division Head / SOA: reached only through ownerGet above (names and descriptions). Staff and the Admin never use it.
+  // Keep this AFTER the ownerGet dispatch above: owners are answered there, so only non-owner roles can reach this 403.
   if(route[0]==='my-templates')throw new AppError('Only a Division Head or SOA can use this page.',403);
   if(route[0]==='my-team'&&route.length===1)return response(await listTeam(user)); // Division Head only; an SOA passes the whitelist and gets 403 here
   if(route[0]==='email-templates'&&route.length===1)return response(await getEmailTemplates(user));
@@ -239,7 +240,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     return response({docx:result.bytes.toString('base64'),blocks:result.blocks,changes:result.changes});
   }
   if(route[0]==='logout'){const token=request.cookies.get('rmc2_session')?.value;if(token)await db.run('DELETE FROM sessions WHERE token=?',tokenHash(token));const result=response({ok:true});result.cookies.delete('rmc2_session');return result;}
-  if(route[0]==='intake'){const form=await resolveUploads(user,await request.formData()),file=form.get('file');if(!(file instanceof File))throw new AppError('Choose the agent’s submitted PDF or Excel form.');const ownerField=form.get('ownerId'),options=!isOwnerScoped(user)&&typeof ownerField==='string'&&ownerField?{ownerId:ownerField}:{};const record=await intake(user,file,String(form.get('sender')||''),options);return isOwnerScoped(user)?response(await ownerIntakeResult(record),201):response({inquiry:record},201);}
+  if(route[0]==='intake'){const form=await resolveUploads(user,await request.formData()),file=form.get('file');if(!(file instanceof File))throw new AppError('Choose the agent’s submitted PDF or Excel form.');const ownerField=form.get('ownerId'),options=!isOwnerScoped(user)&&typeof ownerField==='string'&&ownerField?{ownerId:ownerField}:{};const extra=(name:string)=>{const value=form.get(name);return typeof value==='string'?value:undefined;};const record=await intake(user,file,String(form.get('sender')||''),{...options,extras:{referenceName:extra('referenceName'),referencePhone:extra('referencePhone'),preferredTemplateId:extra('preferredTemplateId')}});return isOwnerScoped(user)?response(await ownerIntakeResult(record),201):response({inquiry:record},201);}
   if(route[0]==='intake-fields'&&route.length===1){const record=await intakeFields(user,await json(request));return isOwnerScoped(user)?response(await ownerIntakeResult(record),201):response({inquiry:record},201);}
   if(route[0]==='my-team'){ // Division Head only (division-team.ts answers 403 for anyone else, with one message for every failure)
     if(route.length===2&&route[1]==='create')return response(await createSoa(user,await json(request)),201);

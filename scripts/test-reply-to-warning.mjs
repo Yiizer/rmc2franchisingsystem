@@ -22,7 +22,7 @@ const uploaded = await service.intake(cryssa, await file(), 'agent@example.com',
 assert.equal(uploaded.source.replyToFrom, undefined);
 t.pass('Upload without a From address: no warning');
 
-const owner = await service.intake(dh, await file(), 'ignored@example.com', { fromAddress: 'someone@else.example' });
+const owner = await service.intake(dh, await file(), 'ignored@example.com', { fromAddress: 'someone@else.example', extras: { referenceName: '[TEST] Reference Person', referencePhone: '09175557788' } });
 assert.equal(owner.source.replyToFrom, undefined);
 t.pass('A Division Head / SOA submission replies to their own account: no warning');
 

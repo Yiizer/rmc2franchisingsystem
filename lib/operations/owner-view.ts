@@ -10,7 +10,7 @@ import { jsonText } from './sql-dialect';
 import { getDivisionTable } from './division-table';
 import { divisionBranches, listedBranch, visibleOwnerIds } from './owner-access';
 import { REVISION_ITEMS, openRevisionRequest, reportStatus } from './types';
-import type { ClientState, InquiryRecord, Notice, RevisionItem, Staff } from './types';
+import type { CatalogTemplate, ClientState, InquiryRecord, Notice, RevisionItem, Staff } from './types';
 
 // Everything a Division Head / SOA may see. Nothing here returns an InquiryRecord: each value is copied field by field into a small DTO, so a field
 // added to the record later can never leak by accident. NOT in the DTO: notes, chat, history, other agents, client-review matches, other inquiries'
@@ -199,6 +199,8 @@ export async function ownerIntakeResult(record:InquiryRecord){
 
 /** The Templates page of a Division Head / SOA (PO, 2026-12-10): the active proposal templates by name and description only. Never a file path, source id,
  *  hash, document or template text; the route answers 403 to anyone who is not owner-scoped. */
+/** Owners cannot preview a template, so the staff fallback ("Preview this template…") is replaced by a neutral line. A reviewed description is kept as is. */
+const ownerDescription=(template:CatalogTemplate)=>{const text=templateDescription(template);return text.endsWith('Preview this template for its benefits, rates and eligibility.')?`${template.family} · ${template.variant}. Franchising will confirm the benefits and rates in your proposal.`:text;};
 export async function ownerTemplates():Promise<{id:string;name:string;description:string}[]>{
-  return (await catalog()).filter(template=>template.active).map(template=>({id:template.id,name:template.name,description:templateDescription(template)}));
+  return (await catalog()).filter(template=>template.active).map(template=>({id:template.id,name:template.name,description:ownerDescription(template)}));
 }

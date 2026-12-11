@@ -49,7 +49,7 @@ assert.equal(JSON.stringify(savedShared).includes('sharedMobile'), false, 'deriv
 t.pass('Employee/Head list summaries carry sharedMobile only for the matching inquiry; client review stays clear; no new blocker');
 
 // ---------- 5. An owner-linked inquiry uses the owner phone; owner-scoped users never see the flag ----------
-const owned = await service.intake(dh, await file('Owner Linked Co', dh.phone, '0917 000 0000'), 'ignored@example.com');
+const owned = await service.intake(dh, await file('Owner Linked Co', dh.phone, '0917 000 0000'), 'ignored@example.com', { extras: { referenceName: '[TEST] Reference Person', referencePhone: '09175557788' } });
 assert.equal(phone.hasSharedMobile(await t.get(owned.id)), true, 'client mobile equals the Division Head phone');
 const ownedRow = (await queries.workspaceView(head, new URLSearchParams({ view: 'Inquiries' }))).inquiries.find(item => item.id === owned.id);
 assert.equal(ownedRow?.sharedMobile, true);
