@@ -25,6 +25,8 @@ export async function api<T>(path:string,body?:unknown):Promise<T>{
  if(!response.ok)throw Object.assign(new Error(result.error||'We could not complete this request. Please try again.'),{status:response.status});return result;
 }
 export const staffName=(users:Staff[],id:string)=>users.find(u=>u.id===id)?.name||id;
+/** The Division Head / SOA who filed an inquiry, under their name: "Division 4 · SOA" (PO 2026-12-11: "Filed by" replaces "Owner"). */
+export const filedByDetail=(person:Pick<Staff,'role'|'division'>)=>(person.division||'No division')+' · '+(person.role==='SOA'?'SOA':person.role==='DivisionHead'?'Division Head':person.role);
 export const initials=(name:string)=>name.split(' ').map(w=>w[0]).slice(0,2).join('');
 /** Owner/staff-facing name of a workflow status: a released proposal reads "Released" (the stored status stays "Sent"). */
 export const statusLabel=(value:string)=>value==='Sent'?'Released':value==='Sent today'?'Released today':value;

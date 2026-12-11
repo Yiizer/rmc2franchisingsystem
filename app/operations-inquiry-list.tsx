@@ -4,7 +4,7 @@ import {Search,SlidersHorizontal,Columns3,X,ChevronLeft,ChevronRight,ArrowUp,Arr
 import type {InquirySummary,Staff,WorkspaceData,WorkspaceView} from '@/lib/operations/types';
 import {ageLabel,manilaTime} from '@/lib/operations/types';
 import {canDecideProgressReport,canImportInquiry} from '@/lib/operations/permissions';
-import {Status,initials,staffName,statusLabel} from './operations-common';
+import {Status,filedByDetail,initials,staffName,statusLabel} from './operations-common';
 import {HandlingBadge,heldFor} from './operations-activity';
 import {ProtectionIndicator} from './operations-client-protection';
 import './operations-directory.css';
@@ -15,13 +15,14 @@ type Tab={label:string;view:string;filter:string;count:number};
 type Column={key:string;label:string};
 export type ListSort='newest'|'oldest'|'updated'|'account';
 const columnSets:Record<string,{all:Column[];defaults:string[]}>={
- inquiries:{all:[{key:'status',label:'Status'},{key:'handler',label:'Handler'},{key:'agent',label:'Agent'},{key:'protection',label:'Protection'},{key:'received',label:'Received'},{key:'updated',label:'Updated'},{key:'division',label:'Division'}],defaults:['status','handler','agent','protection','updated']},
- closed:{all:[{key:'status',label:'Status'},{key:'agent',label:'Agent'},{key:'protection',label:'Protection'},{key:'sent',label:'Sent by'},{key:'received',label:'Received'},{key:'updated',label:'Updated'},{key:'division',label:'Division'}],defaults:['status','agent','protection','updated']},
- queue:{all:[{key:'status',label:'Status'},{key:'prepared',label:'Prepared by'},{key:'agent',label:'Agent'},{key:'waiting',label:'Waiting'},{key:'protection',label:'Protection'},{key:'received',label:'Received'},{key:'division',label:'Division'}],defaults:['status','agent','waiting','protection']},
+ inquiries:{all:[{key:'status',label:'Status'},{key:'handler',label:'Handler'},{key:'agent',label:'Agent'},{key:'filedBy',label:'Filed by'},{key:'protection',label:'Protection'},{key:'received',label:'Received'},{key:'updated',label:'Updated'},{key:'division',label:'Division'}],defaults:['status','handler','agent','filedBy','protection','updated']},
+ closed:{all:[{key:'status',label:'Status'},{key:'agent',label:'Agent'},{key:'filedBy',label:'Filed by'},{key:'protection',label:'Protection'},{key:'sent',label:'Sent by'},{key:'received',label:'Received'},{key:'updated',label:'Updated'},{key:'division',label:'Division'}],defaults:['status','agent','filedBy','protection','updated']},
+ queue:{all:[{key:'status',label:'Status'},{key:'prepared',label:'Prepared by'},{key:'agent',label:'Agent'},{key:'filedBy',label:'Filed by'},{key:'waiting',label:'Waiting'},{key:'protection',label:'Protection'},{key:'received',label:'Received'},{key:'division',label:'Division'}],defaults:['status','agent','filedBy','waiting','protection']},
 };
 export const listGroup=(view:string)=>view==='Archives'?'closed':['Approval Queue','Returned Proposals'].includes(view)?'queue':'inquiries';
 const tabStatus=new Set(['To prepare','Awaiting approval','Duplicate client','Needs correction']);
-function readColumns(group:string){try{const v=JSON.parse(window.localStorage.getItem('rmc2.columns.'+group)||'null');if(Array.isArray(v))return v as string[];}catch{/* storage blocked */}return columnSets[group].defaults;}
+/** Saved column choices; a list saved before "Filed by" existed gets it once, after Agent (removing it later sticks). */
+function readColumns(group:string){try{const store=window.localStorage,v=JSON.parse(store.getItem('rmc2.columns.'+group)||'null');if(Array.isArray(v)){const cols=v as string[],seen='rmc2.columns.'+group+'.filedBy';if(!cols.includes('filedBy')&&!store.getItem(seen)){const at=cols.indexOf('agent');cols.splice(at<0?cols.length:at+1,0,'filedBy');store.setItem('rmc2.columns.'+group,JSON.stringify(cols));}store.setItem(seen,'1');return cols;}}catch{/* storage blocked */}return columnSets[group].defaults;}
 
 export function nextStepLabel(record:InquirySummary,state:WorkspaceData['clientStates'][string]|undefined,canApprove:boolean){
  return state?.state==='archived'?'View archived inquiry':state?.state==='duplicate'?'Review the client match':state?.state==='identify'?'Identify the client':record.status==='Awaiting approval'?(canApprove?'Review submitted proposal':'Waiting for supervisor'):record.status==='Sent'?'View released proposal':record.status==='Needs correction'?'Review correction note':record.status==='New inquiry'?'Review the submitted form':'Continue the proposal';
@@ -84,6 +85,7 @@ function Cell({column,record,data,user,now}:{column:string;record:InquirySummary
  if(column==='status')return <><Status value={record.status}/><small>{nextStepLabel(record,state,user.canApprove)}</small></>;
  if(column==='handler'){const handler=data.activity.find(a=>a.inquiryId===record.id),person=data.users.find(u=>u.id===handler?.userId);return handler?<div className="ops-handler-cell"><span className="ops-avatar small">{initials(person?.name||handler.userId)}</span><HandlingBadge activity={[handler]} users={data.users} currentUserId={user.id}/></div>:<HandlerFree record={record} state={state}/>;}
  if(column==='agent')return <>{record.fields.agentName||'Not recorded'}<small>{record.fields.branch||''}</small></>;
+ if(column==='filedBy'){const person=record.ownerId?data.users.find(u=>u.id===record.ownerId):undefined;return person?<>{person.name}<small>{filedByDetail(person)}</small></>:record.ownerId?<>Division Head / SOA</>:<span className="ops-muted">Not linked</span>;}
  if(column==='protection')return <ProtectionIndicator state={state} now={now}/>;
  if(column==='received')return <>{manilaTime(record.createdAt)}<small>{ageLabel(record.createdAt,now)}</small></>;
  if(column==='updated')return <>{manilaTime(record.updatedAt)}<small>{ageLabel(record.updatedAt,now)}</small></>;
@@ -123,7 +125,7 @@ function InquiryPreview({record,data,user,now,onClose,onOpen,onPrevious,onNext}:
    {tone&&<div className={'ops-handling-card '+tone}><div>{tone==='mine'?<CheckCircle2 size={18}/>:tone==='other'?<LockKeyhole size={18}/>:<Users size={18}/>}<span><b>{tone==='mine'?'You’re handling this':tone==='other'?(handler!.reserved?'Reserved for '+staffName(data.users,handler!.userId):staffName(data.users,handler!.userId)+' is handling this · '+heldFor(handler!.startedAt)):'Available to pick up'}</b><small>{tone==='other'?'View only until they release it.':tone==='mine'?'Continue where you left off.':'Open it and choose Start handling.'}</small></span></div></div>}
    <div className="ops-preview-row"><span>Next step</span><b>{nextStepLabel(record,state,user.canApprove)}</b></div>
    <div className="ops-preview-row"><span>Protection</span><ProtectionIndicator state={state} now={now}/></div>
-   <div className="ops-preview-row"><span>Owner</span><b>{record.ownerId?staffName(data.users,record.ownerId):'Not linked'}</b></div>
+   <div className="ops-preview-row"><span>Filed by</span><b>{record.ownerId?staffName(data.users,record.ownerId):'Not linked'}</b></div>
    <dl className="dir-facts">{facts.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v||'Not recorded'}</dd></div>)}</dl>
   </div>
   <div className="ops-preview-actions"><button className={'ops-btn '+(tone==='other'||state?.state==='archived'?'secondary':'primary')} onClick={onOpen}>{tone==='other'?'View inquiry':label}<ArrowRight size={16}/></button></div>

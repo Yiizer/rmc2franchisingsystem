@@ -190,8 +190,8 @@ try {
   await ep.getByRole('button', { name: 'Start handling' }).first().click();
   await ep.getByRole('button', { name: 'Edit details' }).first().click();
   const edit = ep.getByRole('dialog', { name: 'Edit inquiry details' });
-  await edit.getByText('Owner (Division Head / SOA)').waitFor();
-  const picker = edit.getByRole('combobox', { name: 'Owner (Division Head / SOA)' });
+  await edit.getByText('Filed by (Division Head / SOA)').waitFor();
+  const picker = edit.getByRole('combobox', { name: 'Filed by (Division Head / SOA)' });
   await picker.click();
   const options = await ep.getByRole('listbox').getByRole('option').allInnerTexts();
   assert.ok(options[0] === 'Not linked' && options.some(o => /^Division Head · Division 4/.test(o)) && options.some(o => /^SOA · Division 4 · SOA/.test(o)), 'options: ' + options.join(' | '));

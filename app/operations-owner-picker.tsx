@@ -24,7 +24,7 @@ export default function OwnerPicker({ users, value, disabled, busy, onPick }: { 
     else if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); setQuery(''); }
   };
   return <div className="ops-owner-picker">
-    <div className="ops-owner-picker-box"><input ref={input} role="combobox" aria-label="Owner (Division Head / SOA)" aria-expanded={open} aria-controls={listId} aria-autocomplete="list" aria-activedescendant={open && options[active] ? id + '-opt-' + active : undefined} autoComplete="off" disabled={disabled || busy}
+    <div className="ops-owner-picker-box"><input ref={input} role="combobox" aria-label="Filed by (Division Head / SOA)" aria-expanded={open} aria-controls={listId} aria-autocomplete="list" aria-activedescendant={open && options[active] ? id + '-opt-' + active : undefined} autoComplete="off" disabled={disabled || busy}
       value={open ? query : current ? ownerLabel(current) : value ? 'Division Head / SOA' : 'Not linked'} placeholder="Search Division Heads and SOAs…"
       onFocus={() => { setOpen(true); setActive(0); }} onBlur={() => setTimeout(() => setOpen(false), 120)} onChange={e => { setQuery(e.target.value); setOpen(true); setActive(0); }} onKeyDown={onKey} />
       <ChevronDown size={16} aria-hidden="true" /></div>

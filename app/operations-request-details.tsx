@@ -43,11 +43,11 @@ export function RequestDetailsModal({ record, fields, state, users, editable, on
   }
   return <Modal title="Request missing details" wide onClose={() => { if (!busy) onClose(); }}>
     {!owner ? <div className="ops-pad ops-reqd-none">
-      <p className="ops-message amber" role="note"><TriangleAlert size={18} aria-hidden="true" /><span><b>Link this inquiry to a Division Head or SOA first.</b> Details are asked for in the app, so the inquiry needs an owner.</span></p>
-      <div className="ops-actions"><button className="ops-btn" onClick={onClose}>Close</button><button className="ops-btn primary" onClick={onLinkOwner}>Link an owner</button></div>
+      <p className="ops-message amber" role="note"><TriangleAlert size={18} aria-hidden="true" /><span><b>Link this inquiry to a Division Head or SOA first.</b> Details are asked for in the app, so it needs the Division Head or SOA who filed it.</span></p>
+      <div className="ops-actions"><button className="ops-btn" onClick={onClose}>Close</button><button className="ops-btn primary" onClick={onLinkOwner}>Link the Division Head or SOA</button></div>
     </div> : <form onSubmit={submit}>
       <div className="ops-pad ops-reqd-body">
-        <p className="ops-reqd-owner">Asking: <b>{owner.name}</b> · {ROLE[owner.role] || owner.role}{owner.division ? ' · ' + owner.division : ''}</p>
+        <p className="ops-reqd-owner">Goes to <b>{owner.name}</b>{owner.division ? ' · ' + owner.division : ' · ' + (ROLE[owner.role] || owner.role)} in their portal.</p>
         <p>Tick what you need. They see a form in My Clients with only these items. No email is sent.</p>
         {open && <p className="ops-reqd-note" role="note"><Info size={16} aria-hidden="true" />You already asked {ownerName} for {open.items?.length || 0} {(open.items?.length || 0) === 1 ? 'item' : 'items'} on {manilaTime(open.updatedAt || open.at)}. Sending again replaces that request. The earlier one stays in the history.</p>}
         {missing.length > 0 && <button type="button" className="ops-link ops-reqd-all" onClick={() => setPicked(previous => [...new Set([...previous, ...missing])])}>Tick all missing</button>}

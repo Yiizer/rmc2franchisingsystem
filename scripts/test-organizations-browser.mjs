@@ -156,7 +156,7 @@ try {
     t.pass('Unit banner: exact copy, disabled before handling, enabled after, steps 2 and 3 disabled');
     await page.getByRole('button', { name: 'Request missing details' }).first().click();
     const dialog = page.getByRole('dialog', { name: 'Request missing details' });
-    await dialog.getByText('Asking: Division Head').waitFor();
+    await dialog.getByText('Goes to Division Head').waitFor();
     const unitBox = dialog.getByRole('checkbox', { name: /Account name with unit or office/ });
     assert.equal(await unitBox.isChecked(), true); assert.equal(await unitBox.isDisabled(), true);
     await dialog.getByText('Needed to clear Unit not specified.').waitFor();

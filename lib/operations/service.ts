@@ -426,6 +426,8 @@ export async function intake(user:Staff,file:File,sender:string,options:{ownerId
   try{const created=await transaction(async()=>{
     if(options.idempotencyKey){await db.lock('intake-key:'+options.idempotencyKey);reused=await replayedIntake(options.idempotencyKey);if(reused)return reused;} // a double click that raced past the first check
     if(scoped){await db.lock('intake-cap:'+user.id);await checkCap();}
+    // Every owner path (typed form, file upload, large-file upload): the parsed form must name the agent. Inside the try, so the stored original is removed.
+    if(scoped&&!(source.fields.agentName||'').trim())throw new AppError(AGENT_NAME_MESSAGE,400);
     const at=new Date().toISOString();const record:InquiryRecord={id:'INQ-'+manilaYear()+'-'+'00000',revision:1,status:'New inquiry',createdAt:at,updatedAt:at,fields:{...source.fields},source,email:defaultEmail(source.fields),emailOverrides:[],templateId:'',submissions:[],handledBy:[],history:[{id:randomUUID(),at,actorId:user.id,actor:user.name,action:scoped?'Submitted by '+user.name+' (own client). All active staff notified.':'Imported agent email form. All active staff notified.'+(owner?' Linked to '+owner.name+'.':'')}],chat:[],notes:'',returnNote:'',returnFlags:[],detailRequests:[]};
     if(owner)applyOwner(record,owner);
     // Owner-only extras from Submit inquiry. The reference stays OUT of `fields` (staff-only: never on the proposal, in a details request or in client matching).
@@ -477,6 +479,8 @@ const manualFieldsSchema=z.object({
   referencePhone:z.string().max(2000).optional(),
 }).strict();
 const REFERENCE_PHONE_MESSAGE="Enter the reference's Philippine mobile number.";
+/** Owner Submit inquiry: the agent who found the client is required (PO 2026-12-11); their mobile stays optional. */
+export const AGENT_NAME_MESSAGE='Enter the name of the agent who found this client.';
 /**
  * Manual entry (item 7): typed fields become a real franchise-form workbook (sampleForm) that goes through the UNCHANGED intake(), so parsing,
  * duplicate checks, division fill, the owner daily cap and notifications are identical to an imported form. The reply address is fields.agentEmail
@@ -490,6 +494,7 @@ export async function intakeFields(user:Staff,input:unknown,fromEmail?:{fromAddr
   if(!scoped&&!canImportInquiry(user))throw new AppError('Use an employee account to import an inquiry.',403);
   const extras={referenceName:body.referenceName,referencePhone:body.referencePhone,preferredTemplateId:body.preferredTemplateId};
   if(!scoped&&!isSafeEmail((agentEmail||'').trim()))throw new AppError('Enter a valid agent email: replies go to this address.',400);
+  if(scoped&&!(cells.agentName||'').trim())throw new AppError(AGENT_NAME_MESSAGE,400); // cheap refusal before the workbook is built; intake() checks the parsed form again
   const company=cells.company.trim().replace(/[\\/:*?"<>|\r\n]+/g,' ').slice(0,80).replace(/[\s.]+$/,'').trim()||'Account';
   const bytes=await sampleForm({...cells,sector:cells.sector||'Private'});
   const file=new File([new Uint8Array(bytes)],'Manual entry – '+company+'.xlsx',{type:MIME.xlsx});

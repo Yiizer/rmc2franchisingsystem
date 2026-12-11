@@ -46,8 +46,8 @@ export default function InquiryEntry({ variant, upload, onCreated, ownerId, extr
   const [key] = useState(uuid); // once per time the form is opened: a double click or a retry replays the same inquiry
   const base = useId(), form = useRef<HTMLFormElement>(null), owner = variant === 'owner';
   const locked = branch?.locked, picks = branch?.options?.length ? branch.options : undefined;
-  const groups = useMemo(() => GROUPS.map(g => ({ ...g, fields: g.fields.filter(f => !(owner && f.key === 'agentEmail')).map(f => f.key === 'branch' && picks ? { ...f, kind: 'select' as const, options: picks } : f) })), [owner, picks]);
-  const required = (spec: Spec) => spec.key === 'company' || (spec.key === 'branch' && !!picks) || (!owner && (spec.key === 'agentName' || spec.key === 'agentEmail'));
+  const groups = useMemo(() => GROUPS.map(g => ({ ...g, fields: g.fields.filter(f => !(owner && f.key === 'agentEmail')).map(f => f.key === 'branch' && picks ? { ...f, kind: 'select' as const, options: picks } : owner && f.key === 'agentName' ? { ...f, hint: 'The agent who found this client.' } : f) })), [owner, picks]);
+  const required = (spec: Spec) => spec.key === 'company' || spec.key === 'agentName' || (spec.key === 'branch' && !!picks) || (!owner && spec.key === 'agentEmail'); // agent name: required for owners too (PO 2026-12-11); their mobile stays optional
   const problem = (spec: Spec): string => {
     const value = (values[spec.key] || '').trim();
     if (!value) return required(spec) ? (spec.kind === 'select' ? 'Choose a value.' : 'Required.') : '';
