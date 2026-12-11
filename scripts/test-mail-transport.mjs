@@ -12,11 +12,12 @@ await mkdir(outDir, { recursive: true });
 const load = async name => {
   const source = await readFile(`lib/operations/${name}.ts`, 'utf8');
   let js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-  js = js.replace(/from '\.\/(mail-config|mail-transport)'/g, "from './$1.mjs'");
+  js = js.replace(/from '\.\/(delivery-mode|mail-config|mail-transport)'/g, "from './$1.mjs'");
   const file = path.join(outDir, name + '.mjs');
   await writeFile(file, js);
   return import(pathToFileURL(file).href + '?t=' + Date.now());
 };
+await load('delivery-mode');
 const config = await load('mail-config');
 const transport = await load('mail-transport');
 const { parseMailConfig, mailStatusFor, isSafeEmail, maskEmail, LIVE_CONFIRM } = config;
