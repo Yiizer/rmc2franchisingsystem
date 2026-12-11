@@ -40,6 +40,7 @@ import { isStorageError } from '@/lib/operations/file-store';
 import { customDocument, customEditsSchema } from '@/lib/operations/custom-documents';
 import { confirmNotSent, confirmSent, customize, decide, generate, intake, intakeFields, recoverStuckMail, releaseStuck, requestDetails, retry, saveDraft, submit } from '@/lib/operations/service';
 import { inboxImportOn, mailStatus } from '@/lib/operations/mail-config';
+import { proposalEmailOn } from '@/lib/operations/delivery-mode';
 import { sampleForm } from '@/lib/operations/forms';
 import { previewWorkbook } from '@/lib/operations/form-preview';
 import { fillDocx } from '@/lib/operations/documents';
@@ -128,7 +129,7 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
     if(await claimHealthSample())after(runHealthSample);
     return response(data);
   }
-  if(route[0]==='bootstrap'){await recoverStuckMail();const snap=await db.snapshot(async()=>{const notices=(await db.all('SELECT data FROM notifications') as {data:string}[]).map(r=>JSON.parse(r.data) as Notice).filter(n=>n.recipientIds.includes(user.id)).sort((a,b)=>b.at.localeCompare(a.at));return {notices,records:await inquiries(),users:await allUsers(),activity:await activeInquiryActivity(),templates:await catalog(),orgs:await getOrganizationList()};});const records=snap.records;return response({user,users:snap.users,inquiries:records,clientStates:clientStates(records,undefined,snap.orgs),packageRenderers:await packageRenderers(records),activity:snap.activity,templates:snap.templates.map(({file,text,...t})=>({...t,text,file:''})),notifications:snap.notices,integrations:{database:databaseLabel(),gmail:'Local test mailbox · no real Gmail sends',documents:conversionName()},mail:mailStatus()});}
+  if(route[0]==='bootstrap'){await recoverStuckMail();const snap=await db.snapshot(async()=>{const notices=(await db.all('SELECT data FROM notifications') as {data:string}[]).map(r=>JSON.parse(r.data) as Notice).filter(n=>n.recipientIds.includes(user.id)).sort((a,b)=>b.at.localeCompare(a.at));return {notices,records:await inquiries(),users:await allUsers(),activity:await activeInquiryActivity(),templates:await catalog(),orgs:await getOrganizationList()};});const records=snap.records;return response({user,users:snap.users,inquiries:records,clientStates:clientStates(records,undefined,snap.orgs),packageRenderers:await packageRenderers(records),activity:snap.activity,templates:snap.templates.map(({file,text,...t})=>({...t,text,file:''})),notifications:snap.notices,integrations:{database:databaseLabel(),gmail:proposalEmailOn()?'Local test mailbox · no real Gmail sends':'Local testing · password resets stay on this computer',documents:conversionName()},mail:mailStatus()});}
   if(route[0]==='divisions')return response(await readDivisionTable(user));
   if(route[0]==='organizations'&&route.length===1)return response(await readOrganizations(user));
   if(route[0]==='organization-suggestions'&&route.length===1)return response(await organizationSuggestions(user));

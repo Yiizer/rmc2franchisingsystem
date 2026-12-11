@@ -69,10 +69,10 @@ export async function answerDetails(user: Staff, input: unknown) {
     if (record.status === 'Waiting for agent details') record.status = 'Preparing proposal';
     const onBehalf = record.ownerId !== user.id ? ' on behalf of ' + (record.ownerAgent?.name || 'the SOA') : '';
     await updateClientReview(record, user);
-    audit(record, user, 'The agent answered the details request in the app' + onBehalf, changes);
+    audit(record, user, `${user.name} answered the details request in the app${onBehalf}`, changes);
     record.handledBy = handled; // an owner never becomes one of the staff who handled the client
     await persist(record, revision);
-    await notify(record, 'Details received', `${record.fields.company || record.id} · the agent answered the details request.`, [open.actorId]);
+    await notify(record, 'Details received', `${record.fields.company || record.id} · ${user.name} answered the details request.`, [open.actorId]);
     return record;
   });
 }

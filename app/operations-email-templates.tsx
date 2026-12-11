@@ -30,16 +30,16 @@ export async function saveMyTemplate(kind: 'details' | 'decline', body: string) 
 export const PLACEHOLDER_HINT = 'Placeholders: ' + EMAIL_PLACEHOLDERS.join(' ') + ' are filled in for you.';
 
 const SAMPLE = { agentName: 'Maria Santos', company: 'Sample Corporation', proposalName: 'Sample proposal' };
-const CARDS: { kind: EmailTemplateKind; title: string; blurb: string }[] = [
-  { kind: 'proposal', title: 'Proposal email', blurb: 'Sent to the agent when a proposal is approved.' },
+const cardsFor = (emailOn: boolean): { kind: EmailTemplateKind; title: string; blurb: string }[] => [
+  { kind: 'proposal', title: emailOn ? 'Proposal email' : 'Proposal message', blurb: emailOn ? 'Sent to the agent when a proposal is approved.' : 'Unused while approved proposals are released in the Division Head or SOA portal.' },
   // No "Request missing details" card: details are asked for in the app now (PO 2026-12-10), so there is no details email to word.
-  { kind: 'decline', title: 'Decline', blurb: 'Tells the agent a request was declined.' },
+  { kind: 'decline', title: 'Decline', blurb: emailOn ? 'Tells the agent a request was declined.' : 'Unused while the Division Head or SOA is told in the app.' },
 ];
 type Draft = { subject: string; body: string };
 const draftOf = (data: EmailTemplatesResponse, kind: EmailTemplateKind): Draft => kind === 'proposal' ? { subject: (data.mine.proposal ?? data.defaults.proposal).subject, body: (data.mine.proposal ?? data.defaults.proposal).body } : { subject: '', body: (data.mine[kind] ?? data.defaults[kind]).body };
 
-/** Settings → "My email templates". */
-export function EmailTemplatesSettings({ user }: { user: Staff }) {
+/** Settings → "My email templates" (when proposal email is on) / "My message templates" (when off). */
+export function EmailTemplatesSettings({ user, emailOn = false }: { user: Staff; emailOn?: boolean }) {
   const [data, setData] = useState<EmailTemplatesResponse | null>(null), [drafts, setDrafts] = useState<Record<EmailTemplateKind, Draft> | null>(null), [error, setError] = useState(''), [denied, setDenied] = useState(false), [loading, setLoading] = useState(true), [busy, setBusy] = useState('');
   const apply = useCallback((next: EmailTemplatesResponse) => { setData(next); setDrafts({ proposal: draftOf(next, 'proposal'), details: draftOf(next, 'details'), decline: draftOf(next, 'decline') }); }, []);
   const [attempt, setAttempt] = useState(0);
@@ -64,12 +64,13 @@ export function EmailTemplatesSettings({ user }: { user: Staff }) {
     finally { setBusy(''); }
   }
   const values: TemplateValues = { ...SAMPLE, myName: user.name };
+  const cards = cardsFor(emailOn);
   return <section className="ops-et" aria-labelledby="ops-et-title">
-    <div className="ops-heading"><div><h2 id="ops-et-title"><Mail size={22} aria-hidden="true" />My email templates</h2><p>Write the greeting, wording and sign-off once. Your emails start from this text, and you can still edit each one.</p></div></div>
-    {loading && !data ? <div className="ops-et-skeleton" role="status" aria-busy="true"><span className="sr-only">Loading your email templates…</span>{[0, 1, 2].map(i => <div key={i} className="ops-skeleton" />)}</div>
-      : denied ? <div className="ops-card ops-pad ops-et-state" role="alert"><ShieldAlert size={22} aria-hidden="true" /><div><b>Email templates are not available for your account.</b><p>Ask the Head if you think this is a mistake.</p></div></div>
-      : error || !data || !drafts ? <div className="ops-card ops-pad ops-et-state" role="alert"><div><b>We couldn’t load your email templates.</b><p>{error || 'Please try again.'}</p></div><button className="ops-btn" onClick={() => void load()}><RefreshCw size={15} aria-hidden="true" />Try again</button></div>
-      : <div className="ops-et-grid">{CARDS.map(({ kind, title, blurb }) => {
+    <div className="ops-heading"><div><h2 id="ops-et-title"><Mail size={22} aria-hidden="true" />{emailOn ? 'My email templates' : 'My message templates'}</h2><p>{emailOn ? 'Write the greeting, wording and sign-off once. Your emails start from this text, and you can still edit each one.' : 'Saved wording from the old delivery flow. Approved proposals are released in the portal and declines are shown in the app.'}</p></div></div>
+    {loading && !data ? <div className="ops-et-skeleton" role="status" aria-busy="true"><span className="sr-only">{emailOn ? 'Loading your email templates…' : 'Loading your templates…'}</span>{[0, 1, 2].map(i => <div key={i} className="ops-skeleton" />)}</div>
+      : denied ? <div className="ops-card ops-pad ops-et-state" role="alert"><ShieldAlert size={22} aria-hidden="true" /><div><b>{emailOn ? 'Email templates are not available for your account.' : 'Message templates are not available for your account.'}</b><p>Ask the Head if you think this is a mistake.</p></div></div>
+      : error || !data || !drafts ? <div className="ops-card ops-pad ops-et-state" role="alert"><div><b>{emailOn ? 'We couldn’t load your email templates.' : 'We couldn’t load your templates.'}</b><p>{error || 'Please try again.'}</p></div><button className="ops-btn" onClick={() => void load()}><RefreshCw size={15} aria-hidden="true" />Try again</button></div>
+      : <div className="ops-et-grid">{cards.map(({ kind, title, blurb }) => {
         const draft = drafts[kind], saved = draftOf(data, kind), own = !!data.mine[kind], dirty = draft.body !== saved.body || draft.subject !== saved.subject, working = busy.startsWith(kind);
         const set = (patch: Partial<Draft>) => setDrafts(prev => prev ? { ...prev, [kind]: { ...prev[kind], ...patch } } : prev);
         const idBase = 'ops-et-' + kind;

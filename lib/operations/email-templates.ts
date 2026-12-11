@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AppError, db, jsonParam, transaction } from './database';
 import { canPrepareProposal } from './permissions';
+import { proposalEmailOn } from './delivery-mode';
 import type { EmailTemplatesResponse, MyEmailTemplates, Staff } from './types';
 
 // Each staff member's own wording for the three agent emails (feedback round 2026-11-07, item 10).
@@ -38,7 +39,7 @@ const saveSchema = z.object({
 }).strict();
 
 function allowed(user: Pick<Staff, 'role'>) {
-  if (!canPrepareProposal(user)) throw new AppError('Email templates are for the Head, Supervisors and Employees.', 403);
+  if (!canPrepareProposal(user)) throw new AppError(proposalEmailOn() ? 'Email templates are for the Head, Supervisors and Employees.' : 'Message templates are for the Head, Supervisors and Employees.', 403);
 }
 /** The saved templates of one user ({} when none). Unreadable data counts as none. */
 export async function loadMyEmailTemplates(userId: string): Promise<MyEmailTemplates> {

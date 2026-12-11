@@ -44,7 +44,7 @@ const mailsBefore = await mails();
   assert.equal(asked.protection.activityKind, 'details'); assert.equal(asked.protection.ownerId, soa.id);
   const entry = asked.detailRequests.at(-1);
   assert.deepEqual([entry.channel, entry.items, entry.note, entry.ownerId, entry.actorId, entry.to, entry.file], ['app', ['employees', 'address'], 'Please confirm the headcount.', soa.id, 'cryssa', '', '']);
-  assert.ok(asked.history.at(-1).action.startsWith('Requested missing details from the agent in the app'));
+  assert.ok(asked.history.at(-1).action.startsWith(`Requested missing details from ${soa.name} (SOA) in the app`));
   const toOwner = await notices(owned.id, 'Details needed');
   assert.equal(toOwner.length, 1); assert.deepEqual(toOwner[0].recipientIds, [soa.id]);
   assert.equal(await mails(), mailsBefore, 'no email, no outbox row, no send counted');

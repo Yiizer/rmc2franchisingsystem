@@ -118,7 +118,7 @@ try{
   await page.getByRole('button',{name:'Continue to preview',exact:true}).click();
   const prepare=page.getByRole('region',{name:'Next action'});
   assert.equal(await prepare.getByRole('button',{name:'Send to supervisor',exact:true}).count(),0);
-  assert.equal(await prepare.getByRole('button',{name:'Prepare PDF & email',exact:true}).isEnabled(),true);
+  assert.equal(await prepare.getByRole('button',{name:'Prepare PDF',exact:true}).isEnabled(),true);
   assert.equal(await page.locator('.ops-proposal-checks').count(),0);
   const check=page.getByRole('button',{name:'Check proposal details',exact:true});
   await check.click();
@@ -129,7 +129,7 @@ try{
   await page.getByRole('button',{name:'Check again',exact:true}).click();
   await page.locator('.ops-check-values').getByText('Corrected client QA',{exact:true}).waitFor();
   await page.getByLabel('Client / addressee',{exact:true}).fill('');
-  assert.equal(await prepare.getByRole('button',{name:'Prepare PDF & email',exact:true}).isDisabled(),true);
+  assert.equal(await prepare.getByRole('button',{name:'Prepare PDF',exact:true}).isDisabled(),true);
   await page.getByRole('button',{name:'Check again',exact:true}).click();
   await page.locator('.ops-check-item.error').getByText('Complete before preparing',{exact:true}).waitFor();
   await page.getByLabel('Client / addressee',{exact:true}).fill(original.fields.addressee);

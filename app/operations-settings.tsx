@@ -15,18 +15,18 @@ type TabId = 'profile' | 'security' | 'notifications' | 'email';
 type Tab = { id: TabId; label: string; hint: string; Icon: LucideIcon };
 const TAB_KEY = 'rmc2.settings.tab';
 
-function tabsFor(user: Staff): Tab[] {
+function tabsFor(user: Staff, emailOn: boolean): Tab[] {
   if (user.mustChangePassword) return [{ id: 'security', label: 'Security', hint: 'Set your password', Icon: ShieldCheck }];
   return [
     { id: 'profile', label: 'Profile', hint: 'Name and username', Icon: UserRound },
     { id: 'security', label: 'Security', hint: 'Password and sessions', Icon: ShieldCheck },
     { id: 'notifications', label: 'Notifications', hint: 'Alerts on your phone', Icon: BellRing },
-    ...(canUseEmailTemplates(user) ? [{ id: 'email' as const, label: 'Email templates', hint: 'Your default wording', Icon: Mail }] : []),
+    ...(canUseEmailTemplates(user) ? [{ id: 'email' as const, label: emailOn ? 'Email templates' : 'Message templates', hint: 'Your default wording', Icon: Mail }] : []),
   ];
 }
 
-export function AccountSettings({ user, onSignedOut }: { user: Staff; onSignedOut: () => void }) {
-  const tabs = tabsFor(user);
+export function AccountSettings({ user, emailOn = false, onSignedOut }: { user: Staff; emailOn?: boolean; onSignedOut: () => void }) {
+  const tabs = tabsFor(user, emailOn);
   const [active, setActive] = useState<TabId>(() => {
     try { const saved = sessionStorage.getItem(TAB_KEY); if (tabs.some(t => t.id === saved)) return saved as TabId; } catch { /* storage blocked */ }
     return tabs[0].id;
@@ -58,7 +58,7 @@ export function AccountSettings({ user, onSignedOut }: { user: Staff; onSignedOu
         {current.id === 'profile' && <ProfilePanel user={user} onSignedOut={onSignedOut} />}
         {current.id === 'security' && <SecurityPanel user={user} onSignedOut={onSignedOut} />}
         {current.id === 'notifications' && <Panel title="Notifications" lead="Choose which events reach this phone or browser. Each device is set up on its own."><PhoneNotifications /></Panel>}
-        {current.id === 'email' && <Panel title="Email templates" lead="Write the greeting, wording and sign-off once. Each email starts from this text and stays editable."><EmailTemplatesSettings user={user} /></Panel>}
+        {current.id === 'email' && <Panel title={emailOn ? 'Email templates' : 'Message templates'} lead={emailOn ? 'Write the greeting, wording and sign-off once. Each email starts from this text and stays editable.' : 'Saved wording from the old delivery flow. Approved proposals are released in the portal and declines are shown in the app.'}><EmailTemplatesSettings user={user} emailOn={emailOn} /></Panel>}
       </section>
     </div>
   </div>;

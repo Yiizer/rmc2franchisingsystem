@@ -8,6 +8,7 @@ import type { Staff } from './types';
 import { pushHostAllowed } from './push-hosts';
 import { isAlertTitle } from './app-alerts';
 import { logHealth } from './health-log';
+import { inboxImportOn } from './mail-config';
 
 // Phone notifications (Web Push, iPhone first: the app must be added to the Home Screen on iOS 16.4+).
 // Keys are our own VAPID pair from env (no third-party service). The lock screen shows the event and the client name only,
@@ -15,7 +16,7 @@ import { logHealth } from './health-log';
 export const PUSH_TYPES = ['inquiry', 'approval', 'decision', 'protection', 'handover', 'alerts'] as const;
 export type PushType = typeof PUSH_TYPES[number];
 export const PUSH_TYPE_LABELS: Record<PushType, string> = {
-  inquiry: 'New inquiries and emails', approval: 'Waiting for approval', decision: 'Decisions on your work',
+  inquiry: 'New inquiries', approval: 'Waiting for approval', decision: 'Decisions on your work',
   protection: 'Protection reminders', handover: 'Handover requests and take-overs', alerts: 'App errors and problem reports (IT Admin)',
 };
 
@@ -48,7 +49,7 @@ const prefsKey = (user: Pick<Staff, 'id'>) => 'push:' + user.id;
 
 export async function pushSettings(user: Staff) {
   const devices = await db.all<{ id: string; label: string; created_at: string; last_used_at: string }>('SELECT id,label,created_at,last_used_at FROM push_subscriptions WHERE user_id=? ORDER BY created_at', user.id);
-  return { configured: pushConfigured(), publicKey: keys()?.publicKey || '', muted: await mutedFor(user.id), types: PUSH_TYPES.filter(type => isOwnerScoped(user) ? ['decision', 'protection'].includes(type) : type === 'alerts' ? canSeeProblemReports(user) : type !== 'protection'), labels: PUSH_TYPE_LABELS, devices: devices.map(d => ({ id: d.id, label: d.label, createdAt: d.created_at, lastUsedAt: d.last_used_at })) };
+  return { configured: pushConfigured(), publicKey: keys()?.publicKey || '', muted: await mutedFor(user.id), types: PUSH_TYPES.filter(type => isOwnerScoped(user) ? ['decision', 'protection'].includes(type) : type === 'alerts' ? canSeeProblemReports(user) : type !== 'protection'), labels: { ...PUSH_TYPE_LABELS, ...(inboxImportOn() ? { inquiry: 'New inquiries and emails' } : {}) }, devices: devices.map(d => ({ id: d.id, label: d.label, createdAt: d.created_at, lastUsedAt: d.last_used_at })) };
 }
 export async function savePushSubscription(user: Staff, input: unknown) {
   if (!pushConfigured()) throw new AppError('Phone notifications are not set up on this server.', 503);

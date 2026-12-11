@@ -12,6 +12,7 @@ import { CLIENT_PROTECTION_MS, MAX_REJECTED_REPORTS, clientIdentity, isRegistere
 import { reportStatus } from './types';
 import type { AgentProgressReport, FormFields, InquiryRecord, Staff } from './types';
 import { canApproveProposal, canDecideProgressReport, canFileProgressReport } from './permissions';
+import { proposalEmailOn } from './delivery-mode';
 
 /** `allowIdentify` lifts only the "client details needed" state. `allowUnit` lifts the "unit not specified" block: only the paths that edit the
  *  details or ask the agent for them (save, start handling, request details; returning a proposal; opening a supervisor edit) pass it; preparing, submitting,
@@ -178,7 +179,7 @@ export async function addProgressReport(id:string,user:Staff,input:unknown,file?
     if(record.progressReports?.some(report=>reportStatus(report)==='pending'))throw new AppError('A progress report for this client is already waiting for approval.',409);
     tooManyRejections(record);
     await assertClientReady(record,false,false,true);
-    const protection=protectionFor(record);if(!protection)throw new AppError('The 30-day countdown starts when a reply or proposal is successfully sent to the agent.',409);
+    const protection=protectionFor(record);if(!protection)throw new AppError(proposalEmailOn()?'The 30-day countdown starts when a reply or proposal is successfully sent to the agent.':'The 30-day countdown starts once details are requested or the proposal is released in the portal.',409);
     const now=Date.now(),sentAt=body.sentAt?Date.parse(body.sentAt):now;
     if(sentAt>now+60000)throw new AppError('A progress report cannot have a future sent date.');
     if(sentAt<Date.parse(protection.startedAt))throw new AppError('Use a report sent after the protection started.');

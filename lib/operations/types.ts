@@ -74,7 +74,7 @@ export type WorkspaceUpdate = Omit<WorkspaceView,'users'|'templates'|'integratio
 
 export const FORM_GROUPS = [
   { title: 'Account', fields: [['company','Account name'],['sector','Sector'],['industry','Nature of business'],['address','Address'],['division','Division'],['branch','Branch'],['requestDate','Request date']] },
-  { title: 'Agent and contact', fields: [['agentName','Agent name'],['agentEmail','Agent reply email'],['agentPhone','Agent phone'],['contactName','Client contact'],['contactEmail','Client contact email'],['contactPhone','Client phone'],['contactPosition','Client position'],['addressee','Proposal addressee'],['addresseePosition','Addressee position']] },
+  { title: 'Agent and contact', fields: [['agentName','Agent name'],['agentEmail','Agent email'],['agentPhone','Agent phone'],['contactName','Client contact'],['contactEmail','Client contact email'],['contactPhone','Client phone'],['contactPosition','Client position'],['addressee','Proposal addressee'],['addresseePosition','Addressee position']] },
   { title: 'Requested coverage', fields: [['requestedPlan','Requested plan'],['existingProvider','Existing provider'],['payment','Payment schedule'],['employees','Regular employees'],['dependents','Dependents'],['employeeAges','Employee age range'],['dependentAges','Dependent age range'],['hospitals','Preferred hospitals / clinics'],['dental','Preferred dental clinics']] },
 ] as const;
 export const LABELS: Record<string,string> = {...Object.fromEntries(FORM_GROUPS.flatMap(g=>g.fields.map(([key,label])=>[key,label]))),proposalDate:'Proposal date',addresseeTitle:'Addressee title'};
@@ -101,7 +101,7 @@ export function missingFields(fields: FormFields): string[] {
 export function documentIssues(fields: FormFields, template?: CatalogTemplate, customized=false): string[] {
   const problems=missingFields(fields);
   if(!template) problems.push('Choose a proposal template');
-  if(fields.agentEmail && !isStrictEmail(fields.agentEmail)) problems.push('Valid agent reply email');
+  if(fields.agentEmail && !isStrictEmail(fields.agentEmail)) problems.push('Valid agent email');
   if(fields.employees && (!/^\d+$/.test(fields.employees)||Number(fields.employees)<1)) problems.push('Employee count must be a whole number greater than zero');
   if(fields.dependents && !/^\d+$/.test(fields.dependents)) problems.push('Dependent count must be a whole number, including zero');
   if(fields.requestDate && !/^\d{4}-\d{2}-\d{2}$/.test(fields.requestDate)) problems.push('Valid request date');

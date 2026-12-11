@@ -166,7 +166,7 @@ async function workspaceSnapshot(user: Staff, query: z.infer<typeof querySchema>
     }
   }
   return {
-    mail, user, ...(query.metadataVersion===metadataVersion?{}:{users,templates:templates.map(template=>({...template,file:''})),integrations:{database:databaseLabel(),gmail:mail.mode==='local'?'Local test mailbox · no real Gmail sends':mail.label,documents:conversionName()}}),
+    mail, user, ...(query.metadataVersion===metadataVersion?{}:{users,templates:templates.map(template=>({...template,file:''})),integrations:{database:databaseLabel(),gmail:mail.mode==='local'?(mail.proposalEmail?'Local test mailbox · no real Gmail sends':'Local testing · password resets stay on this computer'):mail.label,documents:conversionName()}}),
     cursor, metadataVersion, inquiries:listing.items, pagination:listing.pagination,
     ...(current?{current}:{}), packageRenderers:{},
     clientStates:Object.fromEntries([...visibleIds].filter(id=>data.states[id]).map(id=>[id,data.states[id]])),
