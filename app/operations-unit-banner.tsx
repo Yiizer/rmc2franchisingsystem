@@ -11,7 +11,8 @@ import './operations-client-protection.css';
  * "Unit not specified": the account name is only an organization ("DOST"). The proposal waits until the unit or office is in the name.
  * Staff can correct the name themselves, ask the Division Head or SOA in the app, or (approvers) say the account is not part of the organization.
  */
-export function UnitNotSpecified({ record, state, user, users, editable, busy, onCorrect, onRequest, onChange, onRefresh }: {
+export function UnitNotSpecified({ record, state, user, users, editable, busy, onCorrect, onRequest, onChange, onRefresh, organizationsPage = false }: {
+  organizationsPage?: boolean;
   record: InquiryRecord; state: ClientState; user: Staff; users: Staff[]; editable: boolean; busy: boolean;
   onCorrect: () => void; onRequest: () => void; onChange: (record: InquiryRecord) => void; onRefresh: () => Promise<void>;
 }) {
@@ -30,7 +31,7 @@ export function UnitNotSpecified({ record, state, user, users, editable, busy, o
       <div className="ops-unit-actions">
         <button className={'ops-btn' + (waiting ? '' : ' secondary')} aria-disabled={off} title={reason} onClick={() => { if (!off) onCorrect(); }}>Correct the account name</button>
         {!waiting && <button className="ops-btn primary" aria-disabled={off} title={reason} onClick={() => { if (!off) onRequest(); }}>Request missing details</button>}
-        {!waiting && <ExcludeFromOrganization record={record} organization={org} organizationId={unit.organizationId} user={user} locked={busy} onChange={onChange} onRefresh={onRefresh} />}
+        {!waiting && <ExcludeFromOrganization canUndo={organizationsPage} record={record} organization={org} organizationId={unit.organizationId} user={user} locked={busy} onChange={onChange} onRefresh={onRefresh} />}
       </div>
       {!editable && <p className="ops-unit-hint">Start handling to change this.</p>}
     </div>

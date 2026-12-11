@@ -79,7 +79,9 @@ export default function RelatedDecision({ record, match, existing, user, users, 
 }
 
 /** Approvers only: "this account is not part of the organization" (for example DOLE Philippines is not the department). */
-export function ExcludeFromOrganization({ record, organization, organizationId, user, locked, disabledReason, onChange, onRefresh }: {
+export function ExcludeFromOrganization({ record, organization, organizationId, user, locked, disabledReason, onChange, onRefresh, canUndo = false }: {
+  /** The Organizations page is on (RMC2_ORGANIZATIONS_PAGE=on): only then is there a place to undo this. */
+  canUndo?: boolean;
   record: InquiryRecord; organization: string; organizationId?: string; user: Staff; locked: boolean; disabledReason?: string;
   onChange: (record: InquiryRecord) => void; onRefresh: () => Promise<void>;
 }) {
@@ -97,7 +99,7 @@ export function ExcludeFromOrganization({ record, organization, organizationId, 
           onChange(result.inquiry); await onRefresh(); setOpen(false);
         } catch (e) { throw plainError(e); }
       }}>
-      <p>{company} is marked as not part of {organization}. It is no longer grouped with {organization} or blocked for a missing unit. You can undo this on the Organizations page.</p>
+      <p>{company} is marked as not part of {organization}. It is no longer grouped with {organization} or blocked for a missing unit.{canUndo ? ' You can undo this on the Organizations page.' : ''}</p>
     </ReasonDialog>}
   </>;
 }
