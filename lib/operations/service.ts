@@ -308,8 +308,9 @@ async function uncertainRow(id:string,record:InquiryRecord){
 }
 /** Head-only: records that a message whose outcome was unknown did arrive. Not verified by SMTP. */
 export async function confirmSent(id:string,user:Staff,input:unknown) {
+  needDeliveryConfirmer(user);
   needProposalEmail();
-  needDeliveryConfirmer(user);const body=confirmInput.parse(input);
+  const body=confirmInput.parse(input);
   await recoverStuckMail();
   return await transaction(async()=>{
     const record=await lockedInquiry(id);checkRevision(record,body.revision);
@@ -328,8 +329,9 @@ export async function confirmSent(id:string,user:Staff,input:unknown) {
 }
 /** Head-only: the unknown outcome turned out to be a non-delivery. Re-opens Retry; the duplicate risk is acknowledged in the audit. */
 export async function confirmNotSent(id:string,user:Staff,input:unknown) {
+  needDeliveryConfirmer(user);
   needProposalEmail();
-  needDeliveryConfirmer(user);const body=confirmInput.parse(input);
+  const body=confirmInput.parse(input);
   await recoverStuckMail();
   return await transaction(async()=>{
     const record=await inquiry(id);checkRevision(record,body.revision);
