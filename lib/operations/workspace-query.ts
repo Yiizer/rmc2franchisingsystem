@@ -108,18 +108,19 @@ async function workspaceSnapshot(user: Staff, query: z.infer<typeof querySchema>
   const active = data.summaries.filter(record=>data.states[record.id].state!=='archived');
   const pending = active.filter(record=>reviewing.includes(record.status)&&data.states[record.id].state==='clear');
   // Released = a delivered proposal whose client is still protected (stored status 'Sent'); once protection ends it is archived and reads Expired.
-  const released = active.filter(record=>record.status==='Sent');
   // Disjoint sets: a Sent record whose protection date has passed (even if a pending report keeps it open) is Expired, not Released.
   const pastEnd = (state:{protection?:{expiresAt:string}|null}) => !!state.protection&&Date.parse(state.protection.expiresAt)<=now;
   const releasedNow = (record:InquirySummary,state:Parameters<typeof pastEnd>[0]&{state:string}) => record.status==='Sent'&&state.state!=='archived'&&!pastEnd(state);
-  let records = query.view==='Archives' ? data.summaries.filter(record=>data.states[record.id].state==='archived'||record.status==='Sent')
+  const isExpired = (record:InquirySummary,state:Parameters<typeof pastEnd>[0]&{state:string}) => !['Declined','Transferred'].includes(record.status)&&(state.state==='archived'||record.status==='Sent'&&pastEnd(state));
+  const archives = data.summaries.filter(record=>data.states[record.id].state==='archived'||record.status==='Sent');
+  let records = query.view==='Archives' ? archives
     : query.view==='Returned Proposals' ? active.filter(record=>record.status==='Needs correction')
     : query.view==='Approval Queue' ? (canApproveProposal(user)?pending.slice().sort((a,b)=>(a.submittedAt||a.createdAt).localeCompare(b.submittedAt||b.createdAt)||a.id.localeCompare(b.id)):[])
     : query.view==='My Inquiries' ? active.filter(record=>record.handledBy.includes(user.id)||activity.some(a=>a.inquiryId===record.id&&a.userId===user.id)) : active;
   const search = query.search.trim().toLowerCase();
   records = records.filter(record=>{
     const state = data.states[record.id];
-    return (query.filter==='All statuses'||query.view==='Archives'&&(query.filter==='Released'&&releasedNow(record,state)||query.filter==='Expired'&&!['Declined','Transferred'].includes(record.status)&&(state.state==='archived'||record.status==='Sent'&&pastEnd(state)))||query.filter==='To prepare'&&preparing.includes(record.status)&&state.state==='clear'||query.filter==='Sent today'&&record.status==='Sent'&&day(record.deliveredAt||record.updatedAt)===data.today||query.filter==='Duplicate client'&&state.state==='duplicate'||query.filter==='Expiring protection'&&!!state.protection&&protectionDaysLeft(state.protection,now)<=7||record.status===query.filter)
+    return (query.filter==='All statuses'||query.view==='Archives'&&(query.filter==='Released'&&releasedNow(record,state)||query.filter==='Expired'&&isExpired(record,state))||query.filter==='To prepare'&&preparing.includes(record.status)&&state.state==='clear'||query.filter==='Sent today'&&record.status==='Sent'&&day(record.deliveredAt||record.updatedAt)===data.today||query.filter==='Duplicate client'&&state.state==='duplicate'||query.filter==='Expiring protection'&&!!state.protection&&protectionDaysLeft(state.protection,now)<=7||record.status===query.filter)
       && (query.division==='All divisions'||(record.fields.division||'Unconfirmed')===query.division)
       && (!search || [record.id,record.fields.company,record.fields.contactName,record.fields.addressee,record.fields.agentName,...record.handledBy.map(id=>names.get(id)||id)].join(' ').toLowerCase().includes(search));
   });
@@ -136,7 +137,11 @@ async function workspaceSnapshot(user: Staff, query: z.infer<typeof querySchema>
     toPrepare:active.filter(record=>preparing.includes(record.status)&&data.states[record.id].state==='clear').length,
     awaiting:active.filter(record=>record.status==='Awaiting approval').length,
     onHold:active.filter(record=>data.states[record.id].state==='duplicate').length,
-    archived:data.summaries.length-active.length+released.length, // the one Archives tab: archived plus released
+    archived:archives.length,
+    released:archives.filter(record=>releasedNow(record,data.states[record.id])).length,
+    declined:archives.filter(record=>record.status==='Declined').length,
+    expired:archives.filter(record=>isExpired(record,data.states[record.id])).length,
+    transferred:archives.filter(record=>record.status==='Transferred').length,
     waiting:canApproveProposal(user)?pending.length:0,
     returned:active.filter(record=>record.status==='Needs correction').length,
   } : undefined;

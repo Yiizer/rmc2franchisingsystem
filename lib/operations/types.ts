@@ -68,7 +68,7 @@ export type WorkspaceView = Omit<WorkspaceData,'inquiries'> & {pendingProgressRe
   inquiries:InquirySummary[]; current?:InquiryRecord; cursor:string; metadataVersion:string;
   pagination:PageInfo; noticePagination:PageInfo; unreadCount:number; pendingCount:number;
   divisions:string[]; stats:Record<string,number>; attention:InquirySummary[]; attentionCount:number; resume:InquirySummary[];
-  tabCounts?:{mine:number;all:number;toPrepare:number;awaiting:number;onHold:number;archived:number;waiting:number;returned:number};
+  tabCounts?:{mine:number;all:number;toPrepare:number;awaiting:number;onHold:number;archived:number;released:number;declined:number;expired:number;transferred:number;waiting:number;returned:number};
 };
 export type WorkspaceUpdate = Omit<WorkspaceView,'users'|'templates'|'integrations'> & Partial<Pick<WorkspaceView,'users'|'templates'|'integrations'>>;
 

@@ -21,6 +21,7 @@ const columnSets:Record<string,{all:Column[];defaults:string[]}>={
 };
 export const listGroup=(view:string)=>view==='Archives'?'closed':['Approval Queue','Returned Proposals'].includes(view)?'queue':'inquiries';
 const tabStatus=new Set(['To prepare','Awaiting approval','Duplicate client','Needs correction']);
+const archiveTabStatus=new Set(['Released','Declined','Expired','Transferred']);
 /** Saved column choices; a list saved before "Filed by" existed gets it once, after Agent (removing it later sticks). */
 function readColumns(group:string){try{const store=window.localStorage,v=JSON.parse(store.getItem('rmc2.columns.'+group)||'null');if(Array.isArray(v)){const cols=v as string[],seen='rmc2.columns.'+group+'.filedBy';if(!cols.includes('filedBy')&&!store.getItem(seen)){const at=cols.indexOf('agent');cols.splice(at<0?cols.length:at+1,0,'filedBy');store.setItem('rmc2.columns.'+group,JSON.stringify(cols));}store.setItem(seen,'1');return cols;}}catch{/* storage blocked */}return columnSets[group].defaults;}
 
@@ -36,21 +37,22 @@ export default function InquiryList({view,filter,data,user,search,searching,load
  const [preview,setPreview]=useState<{scope:string;id:string}|null>(null),scope=view+'|'+filter,detail=preview?.scope===scope?preview.id:'';
  const setDetail=(id:string)=>setPreview(id?{scope,id}:null);
  const saveColumns=(next:string[])=>{setColumnMap(m=>({...m,[group]:next}));try{window.localStorage.setItem('rmc2.columns.'+group,JSON.stringify(next));}catch{/* not persisted */}};
- const tabs:Tab[]=group==='closed'?[{label:'Archives',view:'Archives',filter:'All statuses',count:counts?.archived??0}]
+ const tabs:Tab[]=group==='closed'?[{label:'All',view:'Archives',filter:'All statuses',count:counts?.archived??0},{label:'Released',view:'Archives',filter:'Released',count:counts?.released??0},{label:'Declined',view:'Archives',filter:'Declined',count:counts?.declined??0},{label:'Expired',view:'Archives',filter:'Expired',count:counts?.expired??0},{label:'Transferred',view:'Archives',filter:'Transferred',count:counts?.transferred??0}]
   :group==='queue'?[{label:'Waiting',view:'Approval Queue',filter:'All statuses',count:counts?.waiting??0},{label:'Returned for correction',view:'Returned Proposals',filter:'All statuses',count:counts?.returned??0},...(canDecideProgressReport(user)?[{label:'Progress reports',view:'Progress Reports',filter:'All statuses',count:data.pendingProgressReports?.length??0}]:[])]
   :[{label:'Mine',view:'My Inquiries',filter:'All statuses',count:counts?.mine??0},{label:'All',view:'Inquiries',filter:'All statuses',count:counts?.all??0},{label:'To prepare',view:'Inquiries',filter:'To prepare',count:counts?.toPrepare??0},{label:'Awaiting approval',view:'Inquiries',filter:'Awaiting approval',count:counts?.awaiting??0},{label:'On hold',view:'Inquiries',filter:'Duplicate client',count:counts?.onHold??0}];
- const tabFilter=view==='Inquiries'&&tabStatus.has(filter);
+ const tabFilter=view==='Inquiries'&&tabStatus.has(filter)||view==='Archives'&&archiveTabStatus.has(filter);
  const activeTab=(t:Tab)=>t.view===view&&(t.filter===filter||(!tabFilter&&t.filter==='All statuses'));
- const statusChoices=group==='closed'?(view==='Archives'?['Released','Declined','Expired','Transferred']:[]):group==='queue'?[]:['New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Revision requested','Supervisor editing','Approved — email failed','Sent','Sent today','Expiring protection'];
+ const statusChoices=group==='closed'||group==='queue'?[]:['New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Revision requested','Supervisor editing','Approved — email failed','Sent','Sent today','Expiring protection'];
  const statusFilter=!tabFilter&&filter!=='All statuses'?filter:'';
  const filterCount=(statusFilter?1:0)+(division!=='All divisions'?1:0);
  const all=columnSets[group].all,visible=all.filter(c=>columns.includes(c.key));
  const index=records.findIndex(r=>r.id===detail),selected=index>=0?records[index]:undefined;
  const busy=loading||searching;
- const title=group==='closed'?'Closed':group==='queue'?'Approval Queue':'Inquiries';
+ const title=group==='closed'?'Archives':group==='queue'?'Approval Queue':'Inquiries';
  const emailOn=data.mail?.proposalEmail===true;
  const subtitle=group==='closed'?(view==='Archives'?'Released, declined, expired and transferred registrations, with their original files and history.':emailOn?'Approved replies and their retained proposal versions.':'Released proposals and their retained versions.'):group==='queue'?'Submitted proposals waiting for a decision, oldest first.':view==='My Inquiries'?'Inquiries you have started, edited or are handling.':'Every inquiry and its current handler.';
  const empty:Record<string,string>={'My Inquiries':'Inquiries you start or edit will show here.',Inquiries:'No inquiries match this view.','Approval Queue':'Nothing waiting for approval.','Returned Proposals':'No proposals are waiting for corrections.',Archives:'Released, declined, expired and transferred requests will show here.'};
+ const archiveEmpty:Record<string,string>={Released:'No released proposals yet.',Declined:'No declined requests yet.',Expired:'No expired registrations yet.',Transferred:'No transferred registrations yet.'};
  return <div className="dir-page dir-full-page ops-inquiry-list">
   <header className="dir-page-heading"><div><h1>{title}</h1><p>{subtitle}</p></div>{group==='inquiries'&&canImportInquiry(user)&&<button className="ops-btn primary" onClick={onImport}><Upload size={16}/>Import agent form</button>}</header>
   <section className="dir-register" aria-label={title} aria-busy={busy}>
@@ -73,7 +75,7 @@ export default function InquiryList({view,filter,data,user,search,searching,load
       <th scope="row"><b className="dir-client-name" title={record.fields.company}>{record.fields.company||'Account name missing'}</b><small>{record.id}{record.customized?' · Customized':''}{record.historicalMatchCount?' · Historical match':''}</small>{record.sharedMobile&&<span className="ops-shared-chip" title="The client’s mobile number is the same as the agent’s">Shared mobile</span>}</th>
       {visible.map(c=><td key={c.key} data-label={c.label} className={'dir-cell-'+c.key}><Cell column={c.key} record={record} data={data} user={user} now={now}/></td>)}
       <td className="dir-open-column"><button className="ops-preview-btn" aria-label={'Preview '+(record.fields.company||record.id)} data-tip="Preview" onClick={e=>{e.stopPropagation();setDetail(record.id);}}><PanelRight size={16}/></button></td></tr>;})}</tbody></table>
-     :<div className="dir-empty"><h3>No inquiries in this view</h3><p>{empty[view]||'Try changing your search or filters.'}</p>{view==='My Inquiries'&&!search&&(counts?.all??0)>0&&<button className="ops-btn primary" onClick={()=>onGo('Inquiries','All statuses')}>View all {counts?.all} inquiries</button>}{(statusFilter||division!=='All divisions'||search)&&<button className="ops-btn" onClick={()=>{onSearch('');onDivision('All divisions');if(statusFilter)onFilter('All statuses');}}>Clear filters</button>}</div>}
+     :<div className="dir-empty"><h3>No inquiries in this view</h3><p>{view==='Archives'&&archiveEmpty[filter]?archiveEmpty[filter]:empty[view]||'Try changing your search or filters.'}</p>{view==='My Inquiries'&&!search&&(counts?.all??0)>0&&<button className="ops-btn primary" onClick={()=>onGo('Inquiries','All statuses')}>View all {counts?.all} inquiries</button>}{(statusFilter||division!=='All divisions'||search)&&<button className="ops-btn" onClick={()=>{onSearch('');onDivision('All divisions');if(statusFilter)onFilter('All statuses');}}>Clear filters</button>}</div>}
    </div>
    <footer className="dir-bottom"><span><span>{info.total?((info.page-1)*info.pageSize+1).toLocaleString()+'–'+Math.min(info.page*info.pageSize,info.total).toLocaleString():'0'} of {info.total.toLocaleString()}</span> inquiries</span><div><button className="ops-btn" disabled={busy||info.page<=1} onClick={()=>onPage(info.page-1)}><ChevronLeft size={16}/>Previous</button><span>Page {info.page} of {info.pages}</span><button className="ops-btn" disabled={busy||info.page>=info.pages} onClick={()=>onPage(info.page+1)}>Next<ChevronRight size={16}/></button></div></footer>
   </section>
