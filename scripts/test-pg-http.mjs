@@ -6,7 +6,7 @@
 //   T8  snapshot endpoints are not torn by concurrent writers
 //   T10 cross-instance cache invalidation (workspace cursor / unchanged:true) and jsonb quirks (key order, NUL)
 // Launch with the scratchpad runner so the servers exist: node run-pgn.mjs scripts/test-pg-http.mjs <runId> --n 2
-// Needs RMC2_TEST_URL and RMC2_TEST_URL2 (both localhost 5190-5199) and the TEST database URL (env or .env.supabase.test).
+// Needs RMC2_TEST_URL and RMC2_TEST_URL2 (both localhost 5190-5199, started with RMC2_STAFF_IMPORT=on) and the TEST database URL (env or .env.supabase.test).
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';

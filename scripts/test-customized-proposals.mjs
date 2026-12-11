@@ -1,6 +1,6 @@
 // Customized proposals after Attach proposal replaced Customize (PO 2026-12-10). Server rules over HTTP; the old browser walk-through
 // (Windows Edge, inline document editing) is gone with the editor. Run against the isolated QA server on 5190, e.g. started with
-// RMC2_DATA_DIR=test-results/custom-proposals/qa-data RMC2_SEED_DEMO=1 and RMC2_PROPOSAL_EMAIL unset (off); pass the same RMC2_DATA_DIR
+// RMC2_DATA_DIR=test-results/custom-proposals/qa-data RMC2_SEED_DEMO=1 RMC2_STAFF_IMPORT=on and RMC2_PROPOSAL_EMAIL unset (off); pass the same RMC2_DATA_DIR
 // here. An open customized draft can no longer be created through the app, so the fixture writes one into the QA database ([TEST] only).
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';

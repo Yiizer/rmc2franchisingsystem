@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { register } from 'tsx/esm/api';
 
 const root = path.resolve(import.meta.dirname, '..', '..', '..');
+process.env.RMC2_STAFF_IMPORT ||= 'on'; // legacy staff-intake fixtures (PO 2026-12-11)
 register();
 const imp = file => import(pathToFileURL(path.join(root, 'lib', 'operations', file)).href);
 const database = await imp('database.ts'), svc = await imp('service.ts'), forms = await imp('forms.ts');

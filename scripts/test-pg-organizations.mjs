@@ -11,6 +11,7 @@ import { createChecks, databaseUrl, root, uniq } from './db-parity/lib.mjs';
 const url = databaseUrl();
 assert.match(new URL(url).hostname, /^(127\.0\.0\.1|localhost)$/, 'Only the throwaway local database (scripts/pg-local.mjs).');
 Object.assign(process.env, { RMC2_DB: 'postgres', RMC2_DATABASE_URL: url, RMC2_SEED_DEMO: '1', RMC2_STORAGE: 'local', RMC2_DATA_DIR: path.join(root, 'test-results', 'pg-organizations', 'data') });
+process.env.RMC2_STAFF_IMPORT ||= 'on'; // legacy staff-intake fixtures (PO 2026-12-11)
 for (const key of Object.keys(process.env)) if (/^RMC2_(MAIL_|SMTP_)/.test(key) || key === 'VERCEL') delete process.env[key];
 register();
 const imp = file => import(pathToFileURL(path.join(root, 'lib', 'operations', file)).href);

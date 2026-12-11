@@ -1,3 +1,4 @@
+// Start the isolated QA server with RMC2_STAFF_IMPORT=on (creates inquiries as staff).
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';

@@ -1,3 +1,4 @@
+// Start the isolated QA server with RMC2_STAFF_IMPORT=on (creates inquiries as staff).
 import assert from 'node:assert/strict';
 import { mkdir,readFile,writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -15,7 +16,7 @@ const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 await call('none','bootstrap',undefined,401);ok('Server rejects unauthenticated access');
 await call('bad','login',{email:'cryssa@rmc2.local',password:'wrong'},401);ok('Password is checked');
 await Promise.all(['cryssa','jefferson','judy','emerson','zeo','admin'].map(login));
-const expectedTemplates=JSON.parse(await readFile('resources/private/catalog.json','utf8')).filter(template=>template.active);
+const expectedTemplates=JSON.parse(await readFile((process.env.RMC2_RESOURCES_DIR||'resources/private')+'/catalog.json','utf8')).filter(template=>template.active);
 const original=await state('cryssa');ok('All '+expectedTemplates.length+' source templates loaded, including retained retired versions',original.templates.length===expectedTemplates.length);ok('Both supervisors can approve',original.users.filter(u=>u.canApprove&&u.active).length===2);
 const sampleBytes=await call('cryssa','sample-form');const fixture=new ExcelJS.Workbook();await fixture.xlsx.load(sampleBytes);const identity='[TEST] Workflow '+randomUUID();for(const cell of ['B10','D14','B21'])fixture.worksheets[0].getCell(cell).value=identity;const bytes=await fixture.xlsx.writeBuffer();const form=new FormData();form.append('file',new File([bytes],'filled-franchise-form.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));form.append('sender','agent.workflow@example.com');form.append('ownerId','soa'); // an in-app details request needs the client's SOA (2026-12-10)
 let record=(await call('cryssa','intake',form,201)).inquiry;

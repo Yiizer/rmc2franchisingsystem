@@ -1,3 +1,4 @@
+// Start the isolated QA server with RMC2_STAFF_IMPORT=on (creates inquiries as staff).
 import assert from 'node:assert/strict';
 import {mkdir,writeFile,readFile} from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';

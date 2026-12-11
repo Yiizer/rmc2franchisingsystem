@@ -10,6 +10,7 @@ import ts from 'typescript';
 const out=path.resolve('test-results/roles-scoping/'+Date.now());
 await mkdir(out,{recursive:true});
 process.env.RMC2_DATA_DIR=path.join(out,'qa-data');
+process.env.RMC2_STAFF_IMPORT ||= 'on'; // legacy staff-intake fixtures (PO 2026-12-11)
 assert.ok(process.env.RMC2_DATA_DIR.startsWith(path.resolve('test-results')+path.sep));
 for(const name of await readdir('lib/operations'))if(name.endsWith('.ts')){
   const code=ts.transpileModule(await readFile('lib/operations/'+name,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText.replace(/(from\s+['"]\.\/[^'"]+)(['"])/g,'$1.mjs$2');

@@ -1,5 +1,5 @@
 // Approval releases the proposal in the owner portal instead of emailing it (PO 2026-12-10). Run against the isolated QA server on 5190
-// started with RMC2_DATA_DIR=test-results/release-in-app/qa-data and RMC2_PROPOSAL_EMAIL unset (off). Fixtures are [TEST] records only.
+// started with RMC2_DATA_DIR=test-results/release-in-app/qa-data RMC2_STAFF_IMPORT=on and RMC2_PROPOSAL_EMAIL unset (off). Fixtures are [TEST] records only.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';

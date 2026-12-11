@@ -1,5 +1,5 @@
 // Self-contained check for proposal generation, field freezing on submit, and supervisor approval/release.
-// Run against an isolated localhost QA server on port 5190, 5194 or 5195 (e.g. RMC2_DATA_DIR=test-results/document-approval/qa-data RMC2_SEED_DEMO=1).
+// Run against an isolated localhost QA server on port 5190, 5194 or 5195 (e.g. RMC2_DATA_DIR=test-results/document-approval/qa-data RMC2_SEED_DEMO=1 RMC2_STAFF_IMPORT=on).
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import ExcelJS from 'exceljs';
