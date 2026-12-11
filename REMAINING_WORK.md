@@ -89,7 +89,8 @@ production must be fully working by Tuesday 24 Nov.
 - Customize was already replaced by "Attach proposal" in Task 6; the screenshot showing Customize came from a browser tab opened before the 13:54 deploy.
 - No migration needed. Local: typecheck, lint (0 errors), build (0 warnings), 16 in-process suites, 10 HTTP/browser suites pass. Smoke (read-only): home 200, workspace and bootstrap 401 without a session.
 - TEST data cleared (PO go-ahead, no copy kept): all 27 fictional inquiries (10 demo clients, 16 QA-PG leftovers, "RMC2" INQ-2026-00303) with their 72 notifications, and the 3 test emails on Requests. Accounts, templates, settings and the historical client directory are untouched. Their stored files go with the Admin's "Unused stored files" sweep after its 24-hour wait.
-- Task 10 (no staff imports) is being built.
+- Task 10 live on deployment `rmc2-preview-b0r0xv2dz` (aliased to rmc2-test): inquiries are filed only by Division Heads and SOAs. Staff intake, manual entry and email import answer 403 "Inquiries are filed by Division Heads and SOAs in their portal." unless `RMC2_STAFF_IMPORT=on`; staff see no import button; the Filed by picker shows only on old unlinked inquiries. Older QA scripts that create inquiries as staff start their server with `RMC2_STAFF_IMPORT=on`.
+- All ten portal-round tasks are built. Next per the plan: whole-branch review (code-reviewer, plus security-engineer for password reset and attached-PDF uploads) and a qa-engineer walk-through of the owner portal on TEST before production approval.
 
 ## Portal round, group 3 (part): Tasks 5–9 (2026-12-11; up to commit `92a6b7c` on branch `portal-round`, live on deployment `rmc2-preview-7xloh8htn`, aliased to rmc2-test)
 
