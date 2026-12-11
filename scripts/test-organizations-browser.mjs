@@ -1,5 +1,8 @@
-// Browser check for the organizations, related-unit and in-app details screens (2026-12-10). Throwaway SQLite data dir under test-results/,
-// made-up companies only, a local `next start` on 127.0.0.1:5195 (run `npm run build` first). Nothing touches Postgres, a mailbox or the network.
+// Browser check for the organizations, related-unit and in-app details screens (2026-12-10; updated 2026-12-11 for RMC2_ORGANIZATIONS_PAGE).
+// Throwaway SQLite data dir under test-results/, made-up companies only, a local `next start` on 127.0.0.1:5194 (override via RMC2_TEST_PORT;
+// run `npm run build` first). The Organizations page requires RMC2_ORGANIZATIONS_PAGE=on: this script starts its QA server with
+// RMC2_ORGANIZATIONS_PAGE=on for the page flows, then restarts with the switch off to verify the nav item is absent and the page API returns 404.
+// Nothing touches Postgres, a mailbox or the network.
 // Needs a Chromium-based browser: set RMC2_BROWSER_EXECUTABLE, or Brave/Chrome/Edge in their usual place is tried.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -9,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright-core';
 import { setup } from './feedback-harness.mjs';
 
-const PORT = 5195, base = 'http://127.0.0.1:' + PORT;
+const PORT = Number(process.env.RMC2_TEST_PORT) || 5194, base = 'http://127.0.0.1:' + PORT;
 const executablePath = process.env.RMC2_BROWSER_EXECUTABLE || ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(existsSync);
 assert.ok(executablePath, 'No Chromium-based browser found. Set RMC2_BROWSER_EXECUTABLE.');
 
@@ -41,14 +44,34 @@ t.pass('Seeded: two DOST units from two agents, two bare organization names, two
 await ownerView.listOwnerClients(soa); // loads
 
 // ---------- Server ----------
-const env = { ...process.env, PORT: String(PORT), RMC2_SEED_DEMO: '1', NODE_ENV: 'production' };
-for (const key of Object.keys(env)) if (/^RMC2_(MAIL|SMTP|DB|INBOX)/.test(key) || key === 'VERCEL') delete env[key];
-const server = spawn('npx', ['next', 'start', '--hostname', '127.0.0.1', '--port', String(PORT)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-let serverLog = '';
-server.stdout.on('data', d => { serverLog += d; }); server.stderr.on('data', d => { serverLog += d; });
-const stop = () => { try { server.kill('SIGTERM'); } catch { /* already gone */ } };
-process.on('exit', stop);
-for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/api/operations/session')).status < 500) break; } catch { /* not up yet */ } await new Promise(r => setTimeout(r, 1000)); if (i === 59) throw new Error('Server did not start:\n' + serverLog); }
+let server = null;
+const stop = async () => {
+  const proc = server; server = null;
+  if (!proc || proc.exitCode !== null) return;
+  await new Promise(resolve => {
+    const done = () => resolve();
+    proc.once('exit', done);
+    try { proc.kill('SIGTERM'); } catch { resolve(); }
+    setTimeout(() => { try { proc.kill('SIGKILL'); } catch { /* gone */ } resolve(); }, 5000);
+  });
+};
+process.on('exit', () => { if (server && server.exitCode === null) { try { server.kill('SIGTERM'); } catch { /* gone */ } } });
+async function startServer(organizationsPage) {
+  await stop();
+  const env = { ...process.env, PORT: String(PORT), RMC2_SEED_DEMO: '1', NODE_ENV: 'production' };
+  for (const key of Object.keys(env)) if (/^RMC2_(MAIL|SMTP|DB|INBOX|ORGANIZATIONS_PAGE)/.test(key) || key === 'VERCEL') delete env[key];
+  if (organizationsPage) env.RMC2_ORGANIZATIONS_PAGE = 'on';
+  const proc = spawn('node', ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(PORT)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  server = proc;
+  let serverLog = '';
+  proc.stdout.on('data', d => { serverLog += d; }); proc.stderr.on('data', d => { serverLog += d; });
+  for (let i = 0; i < 60; i++) {
+    try { if ((await fetch(base + '/api/operations/session')).status < 500) return; } catch { /* not up yet */ }
+    await new Promise(r => setTimeout(r, 1000));
+    if (i === 59) throw new Error('Server did not start:\n' + serverLog);
+  }
+}
+await startServer(true);
 
 const browser = await chromium.launch({ executablePath, headless: true });
 const errors = [];
@@ -71,8 +94,15 @@ try {
   // ---------- Head: Organizations ----------
   {
     const { context, page } = await login(t.user('emerson'));
+    const ws = await (await context.request.get(base + '/api/operations/workspace?view=Dashboard')).json();
+    assert.equal(ws.organizationsPage, true, 'Organizations page is missing — start the QA server with RMC2_ORGANIZATIONS_PAGE=on.');
     await hash(page, 'organizations');
-    await page.getByRole('heading', { name: 'Organizations', exact: true }).waitFor();
+    try {
+      await page.getByRole('heading', { name: 'Organizations', exact: true }).waitFor({ timeout: 8000 });
+    } catch {
+      throw new Error('Organizations page did not render — start the QA server with RMC2_ORGANIZATIONS_PAGE=on.');
+    }
+    assert.equal(await page.locator('.ops-shell-sidebar').getByRole('button', { name: 'Organizations', exact: true }).count(), 1, 'Organizations sidebar item is visible when RMC2_ORGANIZATIONS_PAGE=on');
     await page.getByRole('button', { name: 'Add organization' }).waitFor();
     await page.getByRole('button', { name: /Suggested from your clients/ }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Requests', exact: true }).count(), 0, 'Requests is hidden while the inbox import is off');
@@ -261,10 +291,38 @@ try {
     await context.close();
   }
 
+  // ---------- Switch OFF: nav item absent, #organizations falls back to Inquiries, page API answers 404, in-inquiry exclude still works ----------
+  await startServer(false);
+  {
+    const { context, page } = await login(t.user('emerson'));
+    const ws = await (await context.request.get(base + '/api/operations/workspace?view=Dashboard')).json();
+    assert.equal(ws.organizationsPage, false, 'workspace reports organizationsPage=false while switch is off');
+    const boot = await (await context.request.get(base + '/api/operations/bootstrap')).json();
+    assert.equal(boot.organizationsPage, false, 'bootstrap reports organizationsPage=false while switch is off');
+    assert.equal((await context.request.get(base + '/api/operations/organizations')).status(), 404, 'GET organizations -> 404 while off');
+    assert.equal((await context.request.post(base + '/api/operations/organizations', { data: { organizations: [] } })).status(), 404, 'POST organizations -> 404 while off');
+    assert.equal((await context.request.put(base + '/api/operations/organizations', { data: { organizations: [] } })).status(), 404, 'PUT organizations -> 404 while off');
+    assert.equal((await context.request.get(base + '/api/operations/organization-suggestions')).status(), 404, 'GET organization-suggestions -> 404 while off');
+    assert.equal((await context.request.post(base + '/api/operations/organization-unlink', { data: { organizationId: 'org-dole', member: 'dole', note: 'Testing unlink while page is off.' } })).status(), 404, 'POST organization-unlink -> 404 while off');
+    await page.goto(base + '/#dashboard');
+    await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor();
+    assert.equal(await page.locator('.ops-shell-sidebar').getByRole('button', { name: 'Organizations', exact: true }).count(), 0, 'Organizations nav item is absent while off');
+    await hash(page, 'organizations');
+    await page.getByRole('heading', { name: 'Inquiries', exact: true }).waitFor();
+    assert.equal(await page.getByRole('heading', { name: 'Organizations', exact: true }).count(), 0, 'Organizations page is not rendered while off');
+    await page.waitForFunction(() => location.hash === '#inquiries/all');
+    // In-inquiry exclude action still works when the Organizations page is off (including name-based resolution without GET organizations).
+    const doleRec = await t.get(dole.id);
+    const excludeRes = await context.request.post(base + '/api/operations/organization-exclude', { data: { inquiryId: dole.id, revision: doleRec.revision, organizationName: 'DOLE', note: 'Still works inside an inquiry while Organizations page is off.' } });
+    assert.equal(excludeRes.status(), 200, 'POST organization-exclude stays on while Organizations page is off');
+    t.pass('Switch off: Organizations nav absent, #organizations falls back to Inquiries, page API answers 404, in-inquiry exclude still works');
+    await context.close();
+  }
+
   assert.deepEqual(errors, [], 'no client JavaScript errors');
   t.pass('No client JavaScript errors');
 } finally {
   await browser.close();
-  stop();
+  await stop();
 }
 console.log('Screenshots: ' + shots);

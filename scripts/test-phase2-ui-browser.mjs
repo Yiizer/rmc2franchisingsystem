@@ -171,7 +171,7 @@ try {
 
   // --- Employee: no Record button, report list read-only with chips, owner shown
   let ep = await open(cryssa);
-  await ep.locator('.ops-shell-sidebar').getByRole('button', { name: 'Closed', exact: true }).click();
+  await ep.locator('.ops-shell-sidebar').getByRole('button', { name: 'Archives', exact: true }).click();
   await ep.getByRole('link', { name: 'Open ' + company }).first().click();
   await ep.getByRole('button', { name: 'View client protection and progress reports' }).first().click();
   await ep.getByRole('heading', { name: 'Client protection & progress reports' }).waitFor();

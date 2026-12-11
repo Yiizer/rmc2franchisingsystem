@@ -2,7 +2,7 @@
 // "Give to new agent", a Division Head answering for their SOA's client (and another division's Head getting 404), a non-approving
 // Supervisor seeing the related card read-only, a stale Organizations save (409), a stale owner form (409 keeps the typed answers), the
 // "Related · on hold" list pill and a dark-mode contrast spot check. Throwaway SQLite dir under test-results/, made-up companies only,
-// a local `next start` on 127.0.0.1:5196 (run `npm run build` first). No Postgres, mailbox or network.
+// a local `next start` on 127.0.0.1:5196 (run `npm run build` first; starts with RMC2_ORGANIZATIONS_PAGE=on for the Organizations checks). No Postgres, mailbox or network.
 // Each flow runs on its own and reports PASS/FAIL; the exit code is 1 when any flow failed.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -59,7 +59,7 @@ assert.ok((await t.get(giveOld.id)).protection, 'the existing DPWH registration 
 t.pass('Seeded three related pairs (one with a protected existing registration) and two details requests');
 
 // ---------- Server ----------
-const env = { ...process.env, PORT: String(PORT), RMC2_SEED_DEMO: '1', NODE_ENV: 'production' };
+const env = { ...process.env, PORT: String(PORT), RMC2_SEED_DEMO: '1', RMC2_ORGANIZATIONS_PAGE: 'on', NODE_ENV: 'production' };
 for (const key of Object.keys(env)) if (/^RMC2_(MAIL|SMTP|DB|INBOX)/.test(key) || key === 'VERCEL' || key === 'CLOUDCONVERT_API_KEY') delete env[key];
 const server = spawn('node', ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(PORT)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 let serverLog = '';
