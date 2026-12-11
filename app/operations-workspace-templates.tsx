@@ -1,6 +1,6 @@
 'use client';
-import { useState } from 'react';
-import { Check, CheckCircle2, Eye, Pencil, CircleAlert, ArrowLeft, LayoutGrid } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Check, CheckCircle2, Eye, Paperclip, CircleAlert, ArrowLeft, LayoutGrid } from 'lucide-react';
 import type { CatalogTemplate, CustomizedProposal } from '@/lib/operations/types';
 import type { suggestTemplates, reviewTemplateChoice } from '@/lib/operations/suggestions';
 
@@ -19,32 +19,44 @@ type Props = {
   busy: boolean;
   onChoose: (id: string) => void;
   onPreview: (template: CatalogTemplate) => void;
-  onCustomize: (id: string) => void;
+  /** Attach a finished PDF for this template instead of filling it (PO 2026-12-10; replaces Customize). */
+  onAttach: (id: string, file: File) => void;
+  /** The template the attached PDF is prepared for, if one is attached. */
+  attachedTemplateId?: string;
   /** The template the Division Head / SOA preferred on Submit inquiry, until staff settle it. */
   ownerPreferredId?: string;
 };
 
-function TemplateCard({ template, recommended, selected, customized, ownerPrefers, editable, busy, onChoose, onPreview, onCustomize }: {
-  template: CatalogTemplate; recommended: boolean; selected: boolean; customized: boolean; ownerPrefers: boolean;
-} & Pick<Props, 'editable' | 'busy' | 'onChoose' | 'onPreview' | 'onCustomize'>) {
+/** A button that opens the file picker for one PDF (the hidden input keeps keyboard focus on the button). */
+export function AttachPdfButton({ label, ariaLabel, disabled, className = '', onFile }: { label: string; ariaLabel?: string; disabled: boolean; className?: string; onFile: (file: File) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  return <>
+    <button type="button" className={'ops-btn ' + className} disabled={disabled} aria-label={ariaLabel} onClick={() => input.current?.click()}><Paperclip size={15}/>{label}</button>
+    <input ref={input} type="file" accept="application/pdf,.pdf" hidden tabIndex={-1} aria-hidden="true" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) onFile(file); }}/>
+  </>;
+}
+
+function TemplateCard({ template, recommended, selected, customized, attached, ownerPrefers, editable, busy, onChoose, onPreview, onAttach }: {
+  template: CatalogTemplate; recommended: boolean; selected: boolean; customized: boolean; attached: boolean; ownerPrefers: boolean;
+} & Pick<Props, 'editable' | 'busy' | 'onChoose' | 'onPreview' | 'onAttach'>) {
   return <article className={'ops-template-card' + (selected ? ' selected' : '')} aria-label={template.name}>
     <div className="ops-template-card-heading">
       <h3>{template.name}</h3>
       {selected && <span className="ops-template-selection"><CheckCircle2 size={16}/>Selected</span>}
     </div>
-    <div className="ops-template-card-meta"><span>{template.variant}</span><small>{template.sourceId}</small>{customized && <span>Customized copy</span>}</div>
+    <div className="ops-template-card-meta"><span>{template.variant}</span><small>{template.sourceId}</small>{customized && <span>Customized copy</span>}{attached && <span>Attached PDF</span>}</div>
     <p className="ops-template-description">{templateDescription(template)}</p>
     {recommended && <span className="ops-template-match">Suggested match</span>}
     {ownerPrefers && <span className="ops-template-match">Owner prefers: {template.name}</span>}
     <div className="ops-template-card-actions">
       <button className="ops-btn" onClick={() => onPreview(template)} aria-label={'Preview ' + template.name}><Eye size={15}/>Preview</button>
       <button className={'ops-btn ops-select-template' + (selected ? ' is-selected' : '')} aria-label={selected ? 'Selected ' + template.name : 'Select ' + template.name} aria-pressed={selected} disabled={!editable || busy} onClick={() => { if (!selected) onChoose(template.id); }}>{selected ? <><Check size={15}/>Selected</> : 'Select template'}</button>
-      <button className="ops-btn ops-customize-template" disabled={!editable || busy} onClick={() => onCustomize(template.id)} aria-label={(customized ? 'Continue customizing ' : 'Customize ') + template.name}><Pencil size={15}/>{customized ? 'Continue customizing' : 'Customize'}</button>
+      <AttachPdfButton className="ops-customize-template ops-attach-template" disabled={!editable || busy} label={attached ? 'Replace attached PDF' : 'Attach proposal'} ariaLabel={(attached ? 'Replace the attached PDF for ' : 'Attach a finished PDF for ') + template.name} onFile={file => onAttach(template.id, file)}/>
     </div>
   </article>;
 }
 
-export default function WorkspaceTemplates({ templates, suggestions, review, reviewStale, onReview, selectedId, customization, editable, busy, onChoose, onPreview, onCustomize, ownerPreferredId }: Props) {
+export default function WorkspaceTemplates({ templates, suggestions, review, reviewStale, onReview, selectedId, customization, editable, busy, onChoose, onPreview, onAttach, attachedTemplateId, ownerPreferredId }: Props) {
   const active = templates.filter(template => template.active);
   const families = [...new Set(active.map(template => template.family))];
   const initialFamily = active.find(template => template.id === selectedId)?.family || families[0] || '';
@@ -53,10 +65,10 @@ export default function WorkspaceTemplates({ templates, suggestions, review, rev
   const [advisorOpen,setAdvisorOpen]=useState(true);
   const visibleFamily = families.includes(family) ? family : initialFamily;
   const others = active.filter(template => template.family === visibleFamily);
-  const card = (template: CatalogTemplate, recommended = false) => <TemplateCard key={template.id} template={template} recommended={recommended} selected={selectedId === template.id} customized={customization?.templateId === template.id} ownerPrefers={!!ownerPreferredId && ownerPreferredId === template.id} editable={editable && active.some(current => current.id === template.id)} busy={busy} onChoose={onChoose} onPreview={onPreview} onCustomize={onCustomize}/>;
+  const card = (template: CatalogTemplate, recommended = false) => <TemplateCard key={template.id} template={template} recommended={recommended} selected={selectedId === template.id} customized={customization?.templateId === template.id} attached={attachedTemplateId === template.id} ownerPrefers={!!ownerPreferredId && ownerPreferredId === template.id} editable={editable && active.some(current => current.id === template.id)} busy={busy} onChoose={onChoose} onPreview={onPreview} onAttach={onAttach}/>;
   return <section className="ops-workspace-templates" aria-label="Proposal templates">
-    <p className="ops-section-intro">Preview a plan, then select it or make a customized copy.</p>
-    {!editable && <p className="ops-locked-reason">View only. Selection and customization are available when you can edit this inquiry.</p>}
+    <p className="ops-section-intro">Preview a plan, then select it to use the template as is, or attach the finished proposal as a PDF (up to 15 MB).</p>
+    {!editable && <p className="ops-locked-reason">View only. Selecting a template or attaching a PDF is available when you can edit this inquiry.</p>}
     <div className="ops-template-view-heading"><div><h3>{libraryOpen ? 'Template library' : 'Suggested templates'}</h3><small>{libraryOpen ? 'Browse by plan family.' : 'Matched to the submitted form'}</small></div><button className="ops-btn" onClick={() => { if (!libraryOpen) setFamily(initialFamily); setLibraryOpen(!libraryOpen); }}>{libraryOpen ? <><ArrowLeft size={16}/>Back to suggestions</> : <><LayoutGrid size={16}/>View all templates</>}</button></div>
     {libraryOpen ? <section id="workspace-template-library" aria-label="Template library"><div className="ops-template-family-filter" role="group" aria-label="Filter by plan family">{families.map(value => <button key={value} className="ops-btn" aria-pressed={visibleFamily === value} onClick={() => setFamily(value)}>{value}</button>)}</div><div className="ops-template-grid">{others.map(template => card(template))}</div>{!others.length && <p className="ops-section-intro">No active templates are available.</p>}</section> : <section aria-label="Suggested templates"><div className="ops-template-grid">{suggestions.map(item => card(item.template, true))}</div>{!suggestions.length && <p className="ops-suggestions-stale">{active.length ? 'No matching templates for the known details. Confirm the requested plan or use View all templates to choose manually.' : 'No active templates are available. Ask an administrator to add a template.'}</p>}</section>}
 

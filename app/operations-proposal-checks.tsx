@@ -1,12 +1,12 @@
 "use client";
 import { useId, useState } from 'react';
-import { ArrowRight, CheckCircle2, CircleAlert, Pencil, ListChecks } from 'lucide-react';
+import { ArrowRight, CheckCircle2, CircleAlert, Pencil, ListChecks, Paperclip } from 'lucide-react';
 import { LABELS, documentIssues } from '@/lib/operations/types';
 import type { CatalogTemplate, FormFields, CustomizedProposal } from '@/lib/operations/types';
 import { proposalChecks } from '@/lib/operations/proposal-fields';
 import './operations-proposal-checks.css';
 
-export type ProposalCheckInputs = {fields:FormFields; originalFields:FormFields; template?:CatalogTemplate; customization?:CustomizedProposal; versionLabel?:string; savedVersion?:boolean; /** Client mobile equals the agent mobile: a warning line, never a blocker. */ sharedMobile?:boolean};
+export type ProposalCheckInputs = {fields:FormFields; originalFields:FormFields; template?:CatalogTemplate; customization?:CustomizedProposal; /** An attached PDF (PO 2026-12-10): template rules do not apply; the inquiry fields are still checked. */ attached?:boolean; versionLabel?:string; savedVersion?:boolean; /** Client mobile equals the agent mobile: a warning line, never a blocker. */ sharedMobile?:boolean};
 const sorted = (value: Record<string, unknown>) => Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
 
 /** Optional comparison: calculated only by the user's Check action. Required validation is separate. */
@@ -14,14 +14,15 @@ export function useProposalDetailCheck(input?: ProposalCheckInputs) {
   const id = useId();
   const signature = input ? JSON.stringify({fields:sorted(input.fields), source:sorted(input.originalFields),
     template:input.template && [input.template.id,input.template.sourceId,input.template.sourceHash,input.template.sector,input.template.annualOnly,input.template.active],
-    customization:input.customization && [input.customization.id,sorted(input.customization.edits)], version:input.versionLabel,savedVersion:input.savedVersion,sharedMobile:input.sharedMobile}) : '';
-  const [snapshot, setSnapshot] = useState<{signature:string; checks:ReturnType<typeof proposalChecks>; missing:string[]; edits:number; customized:boolean; versionLabel:string; sourceUnavailable:boolean; sharedMobile:boolean} | null>(null);
+    customization:input.customization && [input.customization.id,sorted(input.customization.edits)], version:input.versionLabel,savedVersion:input.savedVersion,sharedMobile:input.sharedMobile,attached:input.attached}) : '';
+  const [snapshot, setSnapshot] = useState<{signature:string; checks:ReturnType<typeof proposalChecks>; missing:string[]; edits:number; customized:boolean; attached:boolean; versionLabel:string; sourceUnavailable:boolean; sharedMobile:boolean} | null>(null);
   const stale = !!snapshot && snapshot.signature !== signature;
   function run() {
     if (!input) return;
-    setSnapshot({signature, checks:proposalChecks(input.fields,input.originalFields,input.customization ? undefined : input.template),
-      missing:documentIssues(input.fields,input.template,!!input.customization).filter(issue=>!input.savedVersion||issue!=='Choose a proposal template'), edits:Object.keys(input.customization?.edits || {}).length,
-      sourceUnavailable:!!input.savedVersion&&!input.template, customized:!!input.customization, sharedMobile:!!input.sharedMobile, versionLabel:input.versionLabel || 'Working details'});
+    const loose = !!input.customization || !!input.attached;
+    setSnapshot({signature, checks:proposalChecks(input.fields,input.originalFields,loose ? undefined : input.template),
+      missing:documentIssues(input.fields,input.template,loose).filter(issue=>!input.savedVersion||issue!=='Choose a proposal template'), edits:Object.keys(input.customization?.edits || {}).length,
+      sourceUnavailable:!!input.savedVersion&&!input.template&&!input.attached, customized:!!input.customization, attached:!!input.attached, sharedMobile:!!input.sharedMobile, versionLabel:input.versionLabel || 'Working details'});
   }
   return {id,snapshot,stale,run};
 }
@@ -33,7 +34,7 @@ export function ProposalCheckButton({check,disabled=false,title}:{check:CheckSta
 export function ProposalCheckResults({check}:{check:CheckState}) {
   const {snapshot,stale,id} = check;
   if (!snapshot) return null;
-  const {checks,missing,edits,customized,versionLabel} = snapshot;
+  const {checks,missing,edits,customized,attached,versionLabel} = snapshot;
   const count = checks.length + missing.length + (snapshot.sharedMobile ? 1 : 0);
   return <section id={id} className="ops-proposal-checks" aria-label="Proposal detail checks" tabIndex={0}>
     <p className="ops-checks-context">{versionLabel} · compared with the submitted form</p>
@@ -49,6 +50,7 @@ export function ProposalCheckResults({check}:{check:CheckState}) {
         {snapshot.sourceUnavailable && <p className="ops-checks-note">Form details checked. This saved master differs from the current catalog; refer to its original proposal for template rules.</p>}
         {!count && <p className="ops-checks-note">Titles and Philippine phone formatting checked.</p>}
       </div>
+      {attached && <div className="ops-checks-custom"><Paperclip size={16}/><div><b>Attached proposal</b><p>A finished PDF was attached instead of the template. Template checks do not apply; review the PDF itself. The inquiry details above are still checked.</p></div></div>}
       {customized && <div className="ops-checks-custom"><Pencil size={16}/><div><b>Customized content · {edits} edited {edits === 1 ? 'section' : 'sections'}</b><p>Separate supervisor review required. Autofill checks do not approve benefits or rates.</p></div></div>}
     </>}
   </section>;

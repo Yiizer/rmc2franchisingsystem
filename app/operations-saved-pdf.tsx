@@ -16,15 +16,17 @@ export function usePhoneWidth(){
 }
 
 /** Phones: a sent proposal is final, so show a short file card instead of drawing every page with pdf.js. */
-export function SentProposalCard({src,wordHref,filename,pageCount}:{src:string;wordHref:string;filename:string;pageCount?:number}){
+/** `wordHref` is left out for an attached proposal (a finished PDF has no Word file). */
+export function SentProposalCard({src,wordHref,filename,pageCount}:{src:string;wordHref?:string;filename:string;pageCount?:number}){
   return <div className="ops-sent-file-card" role="region" aria-label="Sent proposal file">
     <div className="ops-sent-file-name"><FileText size={22} aria-hidden="true"/><span><b>{filename}.pdf</b><small>{pageCount?pageCount+' pages · ':''}Sent to the agent</small></span></div>
     <a className="ops-btn primary" href={src} target="_blank" rel="noreferrer">Open PDF</a>
-    <a className="ops-btn secondary" href={wordHref}><Download size={15}/>Word</a>
+    {wordHref&&<a className="ops-btn secondary" href={wordHref}><Download size={15}/>Word</a>}
   </div>;
 }
 
-export default function SavedProposalPdf({src,title,legacy=false,onCurrentLayout,checkInput,check,hideChecker=false,hideDownload=false}:{checkInput?:ProposalCheckInputs;check?:ProposalCheckState;hideChecker?:boolean;hideDownload?:boolean;src:string;title:string;legacy?:boolean;onCurrentLayout?:()=>void}){
+/** `label` names the file in the toolbar (an attached PDF that is not submitted yet is not a "Submitted PDF"). */
+export default function SavedProposalPdf({src,title,legacy=false,onCurrentLayout,checkInput,check,hideChecker=false,hideDownload=false,label}:{label?:string;checkInput?:ProposalCheckInputs;check?:ProposalCheckState;hideChecker?:boolean;hideDownload?:boolean;src:string;title:string;legacy?:boolean;onCurrentLayout?:()=>void}){
   const [pdf,setPdf]=useState<PDFDocumentProxy|null>(null),[ready,setReady]=useState(false),[error,setError]=useState(''),[retry,setRetry]=useState(0),[zoom,setZoom]=useState('fit'),[width,setWidth]=useState(760);
   const ownCheck=useProposalDetailCheck(check?undefined:checkInput),detailCheck=check||ownCheck,hasCheck=!!check||!!checkInput;
   const viewport=useRef<HTMLDivElement>(null);
@@ -41,11 +43,11 @@ export default function SavedProposalPdf({src,title,legacy=false,onCurrentLayout
     return()=>{active=false;controller.abort();void task?.destroy();};
   },[src,retry]);
   return <div className="ops-saved-pdf" role="region" aria-label={title}>
-    <div className="ops-saved-pdf-toolbar"><span><FileText size={17}/>{legacy?'Earlier saved PDF':'Submitted PDF'}</span><div>{hasCheck&&!hideChecker&&<div className="ops-saved-check-control"><div className="ops-checker-label"><b>Proposal checks</b></div><ProposalCheckButton check={detailCheck}/></div>}<label>Zoom<select aria-label="Proposal zoom" value={zoom} onChange={event=>setZoom(event.target.value)}><option value="fit">Fit width</option><option value="0.75">75%</option><option value="1">100%</option><option value="1.25">125%</option></select></label>{!hideDownload&&<a className="ops-link" href={src} download><Download size={15}/>{legacy?'Download saved PDF':'Download PDF'}</a>}</div></div>
+    <div className="ops-saved-pdf-toolbar"><span><FileText size={17}/>{legacy?'Earlier saved PDF':label||'Submitted PDF'}</span><div>{hasCheck&&!hideChecker&&<div className="ops-saved-check-control"><div className="ops-checker-label"><b>Proposal checks</b></div><ProposalCheckButton check={detailCheck}/></div>}<label>Zoom<select aria-label="Proposal zoom" value={zoom} onChange={event=>setZoom(event.target.value)}><option value="fit">Fit width</option><option value="0.75">75%</option><option value="1">100%</option><option value="1.25">125%</option></select></label>{!hideDownload&&<a className="ops-link" href={src} download><Download size={15}/>{legacy?'Download saved PDF':'Download PDF'}</a>}</div></div>
     {hasCheck&&<ProposalCheckResults check={detailCheck}/>}
     {legacy&&<div className="ops-saved-pdf-legacy" role="note"><span><b>Earlier PDF layout</b>Saved before the latest layout updates.</span>{onCurrentLayout&&<button className="ops-btn" onClick={onCurrentLayout}>Preview current layout</button>}</div>}
     <div className="ops-doc-preview ops-saved-pdf-pages" ref={viewport} role="region" aria-label="Scrollable proposal document" tabIndex={0} aria-busy={!ready&&!error}>
-      <div className="ops-doc-preview-status" role="status">{error?<span role="alert">{error}<a className="ops-btn secondary" href={src} target="_blank" rel="noreferrer">Open PDF</a><button className="ops-btn secondary" onClick={()=>setRetry(value=>value+1)}>Retry preview</button></span>:ready?<><Check size={14}/>{legacy?'Earlier saved version':'Submitted version'} · {pdf?.numPages} pages</>:<><RefreshCw size={14} className="ops-spin"/>Opening saved PDF…</>}</div>
+      <div className="ops-doc-preview-status" role="status">{error?<span role="alert">{error}<a className="ops-btn secondary" href={src} target="_blank" rel="noreferrer">Open PDF</a><button className="ops-btn secondary" onClick={()=>setRetry(value=>value+1)}>Retry preview</button></span>:ready?<><Check size={14}/>{legacy?'Earlier saved version':label||'Submitted version'} · {pdf?.numPages} pages</>:<><RefreshCw size={14} className="ops-spin"/>Opening saved PDF…</>}</div>
       {!pdf&&!error&&<SkeletonDocument/>}
       {pdf&&Array.from({length:pdf.numPages},(_,index)=><DocumentPage key={index} pdf={pdf} number={index+1} width={width} zoom={zoom} onRendered={()=>{if(index===0)setReady(true);}} onError={()=>setError("The preview couldn't load. Open the PDF, or try again.")}/>)}
     </div>

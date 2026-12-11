@@ -1,64 +1,94 @@
-import {navigate} from './revamp-navigation.mjs';
+// Customized proposals after Attach proposal replaced Customize (PO 2026-12-10). Server rules over HTTP; the old browser walk-through
+// (Windows Edge, inline document editing) is gone with the editor. Run against the isolated QA server on 5190, e.g. started with
+// RMC2_DATA_DIR=test-results/custom-proposals/qa-data RMC2_SEED_DEMO=1 and RMC2_PROPOSAL_EMAIL unset (off); pass the same RMC2_DATA_DIR
+// here. An open customized draft can no longer be created through the app, so the fixture writes one into the QA database ([TEST] only).
 import assert from 'node:assert/strict';
-import {mkdir,writeFile,readFile} from 'node:fs/promises';
-import {createHash,randomUUID} from 'node:crypto';
-import {chromium} from 'playwright-core';
-import PizZip from 'pizzip';
+import { createHash, randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import ExcelJS from 'exceljs';
-const base='http://127.0.0.1:5190',out='test-results/custom-proposals';
-await mkdir(out,{recursive:true});
-const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
-const errors=[],checks=[];let page;
-const pass=name=>{checks.push(name);console.log('PASS '+name);};
-async function login(who){const ctx=await browser.newContext({viewport:{width:1540,height:1000}});ctx.setDefaultTimeout(120000);const res=await ctx.request.post(base+'/api/operations/login',{data:{email:who+'@rmc2.local',password:'Rmc2Local!2026'}});assert.ok(res.ok());return ctx;}
-async function record(ctx,id){return (await(await ctx.request.get(base+'/api/operations/bootstrap')).json()).inquiries.find(r=>r.id===id);}
-async function open(ctx,r){const p=await ctx.newPage();p.on('pageerror',e=>errors.push(e.message));await p.goto(base);await navigate(p,'Inquiries');await p.getByRole('link',{name:'Open '+r.fields.company,exact:true}).filter({hasText:r.id}).click();if(['New inquiry','Preparing proposal','Needs correction','Waiting for agent details'].includes(r.status)){await p.getByRole('button',{name:'Start handling',exact:true}).click();await p.getByText('Handling: you',{exact:true}).waitFor();}return p;}
-const payload=r=>({revision:r.revision,fields:r.fields,templateId:r.templateId,customization:r.customization?{id:r.customization.id,edits:r.customization.edits}:null,notes:r.notes,email:r.email,emailOverrides:r.emailOverrides});
-try{
-  const employee=await login('cryssa'),supervisor=await login('zeo'),admin=await login('admin');
-  const sample=await(await employee.request.get(base+'/api/operations/sample-form')).body();
-  const book=new ExcelJS.Workbook();await book.xlsx.load(sample);const sheet=book.worksheets[0],identity='Customized verification '+Date.now();sheet.getCell('B10').value=identity;sheet.getCell('D14').value=identity;sheet.getCell('B21').value=identity;const source=await book.xlsx.writeBuffer();
-  const intake=await employee.request.post(base+'/api/operations/intake',{multipart:{sender:'custom.agent@example.com',file:{name:'custom-form.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:source}}});assert.equal(intake.status(),201);let r=(await intake.json()).inquiry;
-  const denied=await admin.request.post(base+'/api/operations/inquiries/'+r.id+'/customize',{data:{revision:r.revision,templateId:'d023'}});assert.equal(denied.status(),403);
-  const standardPreview=await employee.request.post(base+'/api/operations/custom-document',{data:{inquiryId:r.id,templateId:'d023',fields:r.fields,edits:{}}});assert.equal(standardPreview.status(),409);pass('Only preparers can create customized copies; standard inquiries cannot use custom editing');
-  page=await open(employee,r);await page.getByRole('button',{name:/Choose template/}).click();await page.screenshot({path:out+'/colored-templates.png'});
-  await page.locator('.ops-proposal-choice').first().getByRole('button',{name:'Customize',exact:true}).click();await page.locator('[data-custom-block]').first().waitFor();
-  r=await record(employee,r.id);assert.ok(r.customization);assert.equal(r.templateId,'d023');
-  const modelResponse=await employee.request.post(base+'/api/operations/custom-document',{data:{inquiryId:r.id,templateId:r.templateId,fields:r.fields,edits:{}}});assert.ok(modelResponse.ok());const model=await modelResponse.json();
-  const rate=model.blocks.find(b=>b.original.includes('ANNUAL PREMIUM FOR PRINCIPAL'));
-  const benefit=model.blocks.find(b=>b.label.startsWith('Table cell')&&/120,\s*000/.test(b.original));assert.ok(rate);assert.ok(benefit);
-  assert.ok(await page.locator('[data-custom-block][contenteditable="true"]').count()>100);
-  const rateText='ANNUAL PREMIUM FOR PRINCIPAL: PHP 4,500.00';
-  const benefitText='Php 125,000.00';
-  await page.locator('[data-custom-block="'+rate.id+'"]').first().fill(rateText);
-  await page.getByRole('button',{name:'Bold paragraph',exact:true}).click();
-  await page.locator('[data-custom-block="'+benefit.id+'"]').first().fill(benefitText);
-  await page.getByRole('button',{name:'Save details',exact:true}).click();await page.getByRole('button',{name:'Save details',exact:true}).waitFor();
-  r=await record(employee,r.id);assert.equal(r.customization.edits[rate.id].text,rateText);assert.equal(r.customization.edits[rate.id].bold,true);assert.equal(r.customization.edits[benefit.id].text,benefitText);
-  await page.locator('[data-custom-block="'+benefit.id+'"]').first().scrollIntoViewIfNeeded();await page.screenshot({path:out+'/inline-rate-and-benefit.png'});pass('Rates and benefit-table cells edit directly in the document, with formatting and durable save');
-  const bad=await employee.request.post(base+'/api/operations/inquiries/'+r.id+'/save',{data:{...payload(r),customization:{id:r.customization.id,edits:{...r.customization.edits,'not-a-section':{text:'invalid'}}}}});assert.equal(bad.status(),409);
-  assert.equal((await record(employee,r.id)).revision,r.revision);pass('Invalid document section edits are rejected without changing the inquiry');
-  await page.reload();await navigate(page,'Inquiries');await page.getByRole('link',{name:'Open '+r.fields.company,exact:true}).filter({hasText:r.id}).click();await page.getByRole('button',{name:/Start handling|Continue in this tab/}).click();await page.getByText('Handling: you',{exact:true}).waitFor();await page.getByRole('button',{name:'Edit document',exact:true}).click();await page.locator('[data-custom-block="'+rate.id+'"]').first().waitFor();assert.equal(await page.locator('[data-custom-block="'+rate.id+'"]').first().innerText(),rateText);
-  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(400);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:out+'/custom-mobile.png'});await page.setViewportSize({width:1540,height:1000});pass('Customized content survives reload and remains contained on phones');
-  await page.getByRole('button',{name:'PDF preview',exact:true}).click();await page.locator('.ops-doc-preview[aria-busy="false"]').waitFor();assert.equal(await page.locator('.ops-doc-preview [role="alert"]').count(),0);await page.locator('.ops-doc-page').first().scrollIntoViewIfNeeded();await page.screenshot({path:out+'/custom-pdf.png'});
-  await page.getByRole('button',{name:'Prepare PDF & email',exact:true}).click();await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Send to supervisor for approval'&&!b.disabled));
-  r=await record(employee,r.id);assert.ok(r.generated.customization);assert.equal(r.generated.customization.changes.length,2);assert.ok(r.generated.filename.includes('CUSTOMIZED'));
-  const master=await(await employee.request.get(base+'/api/operations/file/'+r.id+'/master')).body(),word=await(await employee.request.get(base+'/api/operations/file/'+r.id+'/docx')).body();await writeFile(out+'/customized.docx',word);const pdf=await(await employee.request.get(base+'/api/operations/file/'+r.id+'/pdf')).body();await writeFile(out+'/customized.pdf',pdf);
-  const originalZip=new PizZip(master),customZip=new PizZip(word),sha=b=>createHash('sha256').update(b).digest('hex');
-  for(const [name,entry] of Object.entries(originalZip.files))if(!entry.dir&&!/^word\/(document|header\d+|footer\d+|footnotes|endnotes)\.xml$/.test(name))assert.equal(sha(customZip.file(name).asNodeBuffer()),sha(entry.asNodeBuffer()),name);
-  const generatedText=customZip.file('word/document.xml').asText().replace(/<[^>]+>/g,'');assert.ok(generatedText.includes(rateText));assert.ok(generatedText.includes(benefitText));assert.ok(!generatedText.includes('rmc2_document'));pass('Export contains the customized rates and benefits while original artwork, styles and assets remain intact');
-  await page.getByRole('button',{name:'Send to supervisor for approval',exact:true}).click();await page.getByRole('region',{name:'Proposal approval status'}).getByRole('heading',{name:'Waiting for approval',exact:true}).waitFor();r=await record(employee,r.id);const frozen=JSON.stringify(r.submissions[0]);
-  const locked=await employee.request.post(base+'/api/operations/inquiries/'+r.id+'/save',{data:payload(r)});assert.equal(locked.status(),409);
-  const noAck=await supervisor.request.post(base+'/api/operations/inquiries/'+r.id+'/decision',{data:{revision:r.revision,version:1,action:'approve',note:'',flags:[]}});assert.equal(noAck.status(),400);pass('Submitted content is locked, and the server requires explicit customized-content review');
-  const review=await open(supervisor,r);await review.getByRole('button',{name:/Preview & approval/}).click();await review.getByRole('region',{name:'Customized proposal review'}).waitFor();const approve=review.getByRole('button',{name:'Approve & email agent',exact:true});assert.ok(await approve.isDisabled());
-  await review.getByLabel('Flag for correction',{exact:false}).first().check();await review.getByLabel('I reviewed the customized content, including rates, benefits and conditions.').check();assert.ok(await approve.isDisabled());await review.screenshot({path:out+'/supervisor-changes.png',fullPage:true});
-  await review.getByRole('button',{name:'Return for correction',exact:true}).click();await review.getByLabel('Supervisor notes',{exact:true}).fill('Please correct the customized premium.');await review.getByRole('button',{name:'Send correction request',exact:true}).click();
-  r=await record(employee,r.id);assert.equal(r.status,'Needs correction');assert.ok(r.returnFlags.some(flag=>flag.startsWith('Custom edit ')));pass('Supervisor sees before/after content, flags a specific edit, and returns it for correction');
-  assert.ok((await employee.request.post(base+'/api/operations/inquiries/'+r.id+'/activity',{data:{tab:randomUUID(),action:'start'}})).ok());
-  const returned=structuredClone(r.submissions[0]);r.customization.edits[rate.id]={text:'ANNUAL PREMIUM FOR PRINCIPAL: PHP 4,350.00',bold:true};
-  let res=await employee.request.post(base+'/api/operations/inquiries/'+r.id+'/save',{data:payload(r)});assert.ok(res.ok());r=(await res.json()).inquiry;
-  res=await employee.request.post(base+'/api/operations/inquiries/'+r.id+'/generate',{data:{revision:r.revision}});assert.ok(res.ok());r=(await res.json()).inquiry;
-  res=await employee.request.post(base+'/api/operations/inquiries/'+r.id+'/submit',{data:{revision:r.revision}});assert.ok(res.ok());r=(await res.json()).inquiry;assert.deepEqual(r.submissions[0],returned);assert.equal(r.submissions.length,2);
-  res=await supervisor.request.post(base+'/api/operations/inquiries/'+r.id+'/decision',{data:{revision:r.revision,version:2,action:'approve',note:'Reviewed customized benefit and premium edits.',flags:[],customizationReviewed:true}});assert.ok(res.ok());r=(await res.json()).inquiry;assert.equal(r.status,'Sent');assert.equal(r.submissions[1].decision.customizationReviewed,true);assert.ok(r.submissions[1].generated.customization.changes.some(c=>c.after.includes('4,350')));assert.deepEqual(r.submissions[0],returned);pass('A corrected customized version can be approved and emailed locally while the first version stays frozen');
-  assert.deepEqual(errors,[]);pass('No client JavaScript errors');await writeFile(out+'/checks.json',JSON.stringify({checks,errors,recordId:r.id},null,2));
-}catch(error){if(page)await page.screenshot({path:out+'/failure.png'});throw error;}finally{await browser.close();}
+import PizZip from 'pizzip';
+const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190';
+if(!/^http:\/\/(127\.0\.0\.1|localhost):(5190|5194|5195)$/.test(base))throw new Error('Use an isolated localhost QA instance on port 5190, 5194 or 5195.');
+const data=path.resolve(process.env.RMC2_DATA_DIR||'test-results/custom-proposals/qa-data');
+if(data===path.resolve('.data'))throw new Error('Never run this against the working .data directory.');
+const sessions={},checks=[],tabs={};
+const pass=(name,test=true)=>{assert.ok(test,name);checks.push(name);process.stdout.write('PASS '+name+'\n');};
+async function call(user,route,body,expected=200){const response=await fetch(base+'/api/operations/'+route,{method:body===undefined?'GET':'POST',headers:{...(sessions[user]?{Cookie:sessions[user]}:{}),...(body instanceof FormData||body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});if(route==='login'&&response.ok)sessions[user]=response.headers.get('set-cookie').split(';')[0];const value=(response.headers.get('content-type')||'').includes('json')?await response.json():Buffer.from(await response.arrayBuffer());assert.equal(response.status,expected,route+': '+(Buffer.isBuffer(value)?'(bytes)':JSON.stringify(value).slice(0,300)));return value;}
+const act=async(user,record,name,extra={},expected=200)=>{const value=await call(user,'inquiries/'+record.id+'/'+name,{revision:record.revision,...extra},expected);return expected===200?value.inquiry:value;};
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+const NO_CUSTOMIZE='Customizing is no longer available. Use the template as is or attach a PDF.';
+const payload=(r,edits=r.customization?.edits)=>({revision:r.revision,fields:r.fields,templateId:r.templateId,customization:r.customization?{id:r.customization.id,edits}:null,notes:r.notes,email:r.email,emailOverrides:r.emailOverrides});
+
+for(const id of ['cryssa','zeo','admin','soa'])await call(id,'login',{email:id+'@rmc2.local',password:'Rmc2Local!2026'});
+const db=new DatabaseSync(path.join(data,'rmc2.sqlite'));db.exec('PRAGMA busy_timeout=5000');
+const row=id=>JSON.parse(db.prepare('SELECT data FROM inquiries WHERE id=?').get(id).data);
+const edit=(id,change)=>{const rec=row(id);change(rec);rec.revision++;db.prepare('UPDATE inquiries SET revision=?,data=? WHERE id=?').run(rec.revision,JSON.stringify(rec),id);return rec;};
+
+const book=new ExcelJS.Workbook();await book.xlsx.load(await call('cryssa','sample-form'));const identity='[TEST] Customized verification '+randomUUID();
+for(const cell of ['B10','D14','B21'])book.worksheets[0].getCell(cell).value=identity;
+const form=new FormData();form.append('file',new File([await book.xlsx.writeBuffer()],'custom-form.xlsx'));form.append('sender','custom.agent@example.com');form.append('ownerId','soa');
+let r=(await call('cryssa','intake',form,201)).inquiry;
+await call('cryssa','inquiries/'+r.id+'/activity',{tab:tabs.cryssa??=randomUUID(),action:'start'});
+r=(await call('cryssa','inquiries/'+r.id+'/save',{...payload(r),fields:{...r.fields,employeeAges:'25–58',dependents:'0',payment:'Annual'},templateId:'d023'})).inquiry;
+
+// Creating a customized copy is gone.
+await act('admin',r,'customize',{templateId:'d023'},403);
+const gone=await act('cryssa',r,'customize',{templateId:'d023'},410);
+await call('cryssa','custom-document',{inquiryId:r.id,templateId:'d023',fields:r.fields,edits:{}},409);
+pass('Only preparers reach Customize, which now answers 410; standard inquiries cannot use custom editing',gone.error===NO_CUSTOMIZE&&!row(r.id).customization);
+
+// Fixture: an open customized draft saved before the change, with a rate and a benefit-cell edit.
+const template=(await call('cryssa','bootstrap')).templates.find(item=>item.id==='d023'),at=new Date().toISOString();
+r=edit(r.id,rec=>{rec.customization={id:randomUUID(),templateId:'d023',sourceHash:template.sourceHash,edits:{},createdAt:at,createdBy:'cryssa',updatedAt:at,updatedBy:'cryssa'};});
+const model=await call('cryssa','custom-document',{inquiryId:r.id,templateId:'d023',fields:r.fields,edits:{}});
+const rate=model.blocks.find(b=>b.original.includes('ANNUAL PREMIUM FOR PRINCIPAL')),benefit=model.blocks.find(b=>b.label.startsWith('Table cell')&&/120,\s*000/.test(b.original));
+assert.ok(rate&&benefit,'the d023 rate paragraph and benefit cell');
+const rateText='ANNUAL PREMIUM FOR PRINCIPAL: PHP 4,500.00',benefitText='Php 125,000.00';
+r=edit(r.id,rec=>{rec.customization.edits={[rate.id]:{text:rateText,bold:true},[benefit.id]:{text:benefitText}};});
+const saved=structuredClone(r.customization.edits);
+
+// Its sections are locked; everything else still saves.
+for(const [label,edits] of [['changed rate',{...saved,[rate.id]:{text:'ANNUAL PREMIUM FOR PRINCIPAL: PHP 4,350.00',bold:true}}],['added section',{...saved,'not-a-section':{text:'invalid'}}],['restored section',{[rate.id]:saved[rate.id]}],['formatting only',{...saved,[benefit.id]:{text:benefitText,italic:true}}]]){
+  const refused=await call('cryssa','inquiries/'+r.id+'/save',payload(r,edits),410);
+  assert.equal(refused.error,NO_CUSTOMIZE,label);
+}
+pass('Customized sections can no longer be edited, restored or extended, and nothing changes',row(r.id).revision===r.revision&&JSON.stringify(row(r.id).customization.edits)===JSON.stringify(saved));
+await call('cryssa','custom-document',{inquiryId:r.id,templateId:'d023',fields:r.fields,edits:{[rate.id]:{text:'[TEST] other'}}},410);
+await call('cryssa','proposal-preview',{templateId:'d023',fields:r.fields,inquiryId:r.id,customEdits:{[rate.id]:{text:'[TEST] other'}}},410);
+const view=await call('cryssa','custom-document',{inquiryId:r.id,templateId:'d023',fields:r.fields,edits:saved});
+const preview=await call('cryssa','proposal-preview',{templateId:'d023',fields:r.fields,inquiryId:r.id,customEdits:saved});
+pass('The saved copy still opens and previews; different content is refused with 410',view.changes.length===2&&preview.subarray(0,5).toString()==='%PDF-');
+r=(await call('cryssa','inquiries/'+r.id+'/save',{...payload(r),notes:'[TEST] internal note'})).inquiry;
+pass('Other details of the customized draft still save',r.notes==='[TEST] internal note'&&JSON.stringify(r.customization.edits)===JSON.stringify(saved));
+
+// It generates and submits unchanged.
+r=await act('cryssa',r,'generate');
+assert.ok(r.generated.customization);assert.equal(r.generated.customization.changes.length,2);assert.ok(r.generated.filename.includes('CUSTOMIZED'));
+const master=await call('cryssa','file/'+r.id+'/master'),word=await call('cryssa','file/'+r.id+'/docx');
+const originalZip=new PizZip(master),customZip=new PizZip(word);
+for(const [name,entry] of Object.entries(originalZip.files))if(!entry.dir&&!/^word\/(document|header\d+|footer\d+|footnotes|endnotes)\.xml$/.test(name))assert.equal(sha(customZip.file(name).asNodeBuffer()),sha(entry.asNodeBuffer()),name);
+const generatedText=customZip.file('word/document.xml').asText().replace(/<[^>]+>/g,'');
+pass('Export contains the saved customized rates and benefits while the original artwork, styles and assets stay intact',generatedText.includes(rateText)&&generatedText.includes(benefitText)&&!generatedText.includes('rmc2_document'));
+r=await act('cryssa',r,'submit');
+await call('cryssa','inquiries/'+r.id+'/save',payload(r),409);
+const noAck=await act('zeo',r,'decision',{version:1,action:'approve',note:'',flags:[]},400);
+pass('Submitted content is locked, and the server requires explicit customized-content review',r.status==='Awaiting approval'&&/acknowledge the customized content/.test(noAck.error));
+
+// The supervisor still reviews it: a flagged edit cannot be approved, only returned.
+const flag='Custom edit '+rate.id+': premium';
+await act('zeo',r,'decision',{version:1,action:'approve',note:'',flags:[flag],customizationReviewed:true},400);
+r=await act('zeo',r,'decision',{version:1,action:'return',note:'[TEST] Please check the customized premium.',flags:[flag]});
+pass('A supervisor flags a specific customized edit and returns it for correction',r.status==='Needs correction'&&r.returnFlags.includes(flag));
+const frozen=JSON.stringify(r.submissions[0]); // the returned version, decision included, must never change again
+
+// After the return the sections still cannot change; the same version is resubmitted and approved.
+await call('cryssa','inquiries/'+r.id+'/activity',{tab:tabs.cryssa,action:'start'});
+await call('cryssa','inquiries/'+r.id+'/save',payload(r,{...saved,[rate.id]:{text:'ANNUAL PREMIUM FOR PRINCIPAL: PHP 4,350.00',bold:true}}),410);
+r=await act('cryssa',r,'generate');r=await act('cryssa',r,'submit');
+pass('A returned customized draft keeps its sections and can be submitted again',r.submissions.length===2&&JSON.stringify(r.submissions[0])===frozen&&JSON.stringify(r.submissions[1].generated.customization.edits)===JSON.stringify(saved));
+r=await act('zeo',r,'decision',{version:2,action:'approve',note:'[TEST] Reviewed the customized content.',flags:[],customizationReviewed:true});
+pass('The customized version is approved and released while the first version stays frozen',r.status==='Sent'&&r.submissions[1].decision.customizationReviewed===true&&JSON.stringify(r.submissions[0])===frozen);
+const owner=await fetch(base+'/api/operations/my-clients/'+r.id+'/proposal',{headers:{Cookie:sessions.soa}});
+pass('Released customized proposals still download for the owner',owner.status===200&&sha(Buffer.from(await owner.arrayBuffer()))===sha(await call('cryssa','file/'+r.id+'/pdf?version=2')));
+process.stdout.write(`\n${checks.length} checks passed.\n`);

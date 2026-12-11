@@ -23,6 +23,8 @@ import { claimHealthSample, runHealthSample } from '@/lib/operations/health-log'
 import { itActivity, itBootstrap, itEmails, itInbox, itOverview, itSearch, itSessions, itSignins } from '@/lib/operations/it-console';
 import { checkInbox, claimInboxCheck, runClaimedInboxCheck, cronAllowed, createFromInbound, dismissInbound, importInbound, inboundAttachment, listInbound } from '@/lib/operations/inbound';
 import { chosen } from '@/lib/operations/service';
+import { ATTACH_COPY, ATTACH_MAX_BYTES, NO_CUSTOMIZE, attachProposal, removeAttachment } from '@/lib/operations/attached-proposal';
+import { sameProposalEdits } from '@/lib/operations/proposal-state';
 import { NextRequest, NextResponse, after } from 'next/server';
 import { clientStates } from '@/lib/operations/client-rules';
 import { addProgressReport, decideProgressReport, reviewClientRegistration } from '@/lib/operations/client-service';
@@ -161,6 +163,7 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
     if(kind==='details'){const index=Number(request.nextUrl.searchParams.get('index'));const item=record.detailRequests[index];if(!item)throw new AppError('Details request not found',404);if(!item.file)throw new AppError('No email file for this delivery.',404);return await storedFile(user,record.id,'details-email',item.file,'message/rfc822',record.id+'-details.eml');}
     if(kind==='master'){if(!generated?.sourceDocx)throw new AppError('An archived master is not available for this earlier package.',404);return await storedFile(user,record.id,'master',generated.sourceDocx,'application/vnd.openxmlformats-officedocument.wordprocessingml.document',generated.sourceName||'original-proposal-master.docx');}
     if(!generated||!['pdf','docx'].includes(kind))throw new AppError('Generate a proposal first.',404);
+    if(kind==='docx'&&!generated.docx)throw new AppError('An attached proposal has no Word file. Open the PDF.',404);
     const packageId=request.nextUrl.searchParams.get('package');if(packageId&&packageId!==generated.id)throw new AppError('The prepared file changed. Reload the latest proposal.',409);
     return await storedFile(user,record.id,kind,kind==='pdf'?generated.pdf:generated.docx,kind==='pdf'?'application/pdf':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',generated.filename+'.'+kind,kind!=='pdf');}
   throw new AppError('Route not found',404);
@@ -227,7 +230,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     const bytes=body.original?await templateBytes(template):await fillDocx(template,body.fields,true);
     if(body.original&&createHash('sha256').update(bytes).digest('hex')!==template.sourceHash)throw new AppError('The proposal source changed. Review the new master before previewing.',409);
     let previewBytes=bytes;
-    if(body.customEdits&&!body.original){const record=body.inquiryId?await inquiry(body.inquiryId):null;if(!record?.customization||record.templateId!==template.id||record.customization.sourceHash!==template.sourceHash)throw new AppError('Open a customized inquiry to preview content edits.',409);previewBytes=customDocument(bytes,body.customEdits).bytes;}
+    if(body.customEdits&&!body.original){const record=body.inquiryId?await inquiry(body.inquiryId):null;if(!record?.customization||record.templateId!==template.id||record.customization.sourceHash!==template.sourceHash)throw new AppError('Open a customized inquiry to preview content edits.',409);if(!sameProposalEdits(record.customization.edits,body.customEdits))throw new AppError(NO_CUSTOMIZE,410); /* customizing was removed: only the saved sections preview */previewBytes=customDocument(bytes,body.customEdits).bytes;}
     const pdf=await pdfFromDocx(previewBytes,true);
     // Transient preview: no inquiry, handler, approval or audit mutation.
     return fileResponse(pdf.bytes,'application/pdf',template.sourceId+'-preview.pdf',false);
@@ -236,6 +239,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     const body=z.object({inquiryId:z.string().max(100),templateId:z.string().max(100),fields:z.record(z.string().max(3000)).refine(values=>Object.keys(values).every(key=>key in LABELS),'Use supported proposal fields only'),edits:customEditsSchema}).strict().parse(await json(request));
     const record=await inquiry(body.inquiryId),template=record.supervisorEdit&&record.templateId===body.templateId?await chosen(record):(await catalog()).find(t=>t.id===body.templateId&&t.active);
     if(!template||!record.customization||record.customization.templateId!==template.id||record.customization.sourceHash!==template.sourceHash)throw new AppError('Create a customized copy before editing this document.',409);
+    if(!sameProposalEdits(record.customization.edits,body.edits))throw new AppError(NO_CUSTOMIZE,410); // customizing was removed: the saved copy opens for viewing only
     const result=customDocument(await fillDocx(template,body.fields,true),body.edits,true);
     return response({docx:result.bytes.toString('base64'),blocks:result.blocks,changes:result.changes});
   }
@@ -254,9 +258,16 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
   if(route[0]==='inquiries'&&route[1]&&route[2]==='progress-report'&&route[3]&&route[4]==='decision'&&route.length===5)return response({inquiry:await withHistoricalHold(await decideProgressReport(route[1],route[3],user,await json(request)))});
   // Filing is for the owning Division Head / SOA only (through my-clients/:id/progress-report); staff, and owner-scoped users here, are refused.
   if(route[0]==='inquiries'&&route[1]&&route[2]==='progress-report'&&route.length===3)throw new AppError('Only the Division Head or SOA who owns this client can file a progress report.',403);
+  // Attach proposal (multipart): the finished PDF, or "file__upload" when it went through uploads/start. The body length is checked before it is read.
+  if(route[0]==='inquiries'&&route[1]&&route[2]==='attach-proposal'&&route.length===3){
+    if(Number(request.headers.get('content-length')||0)>ATTACH_MAX_BYTES+256*1024)throw new AppError(ATTACH_COPY.tooLarge,400);
+    const form=await resolveUploads(user,await request.formData().catch(()=>{throw new AppError('The request could not be read.',400);})),file=form.get('file'),revision=form.get('revision');
+    if(!(file instanceof File))throw new AppError(ATTACH_COPY.choose,400);
+    return response({inquiry:await withHistoricalHold(await attachProposal(route[1],user,{revision:typeof revision==='string'&&/^\d{1,12}$/.test(revision)?Number(revision):NaN,file}))});
+  }
   if(route[0]==='inquiries'&&route[1]){const id=route[1],action=route[2],body=await json(request);
     if(action==='activity')return response(await updateInquiryActivity(id,user,tokenHash(request.cookies.get('rmc2_session')!.value),body));
-    const result=action==='request-expired-transfer'?await requestExpiredTransfer(id,user,body):action==='review-historical'?await reviewHistorical(id,user,body):action==='agent-transfer-decision'?await decideAgentTransfer(id,user,body):action==='decline'?await declineInquiry(id,user,body):action==='begin-review-edit'?await beginSupervisorEdit(id,user,body):action==='cancel-review-edit'?await cancelSupervisorEdit(id,user,body):action==='review-client'?await reviewClientRegistration(id,user,body):action==='customize'?await customize(id,user,body):action==='save'?await saveDraft(id,user,body):action==='generate'?await generate(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='submit'?await submit(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='decision'?await decide(id,user,body):action==='release'?await releaseStuck(id,user,body):action==='retry'?await retry(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='owner'?await setInquiryOwner(id,user,body):action==='request-details'?await requestDetails(id,user,body):action==='confirm-sent'?await confirmSent(id,user,body):action==='confirm-not-sent'?await confirmNotSent(id,user,body):null;
+    const result=action==='request-expired-transfer'?await requestExpiredTransfer(id,user,body):action==='review-historical'?await reviewHistorical(id,user,body):action==='agent-transfer-decision'?await decideAgentTransfer(id,user,body):action==='decline'?await declineInquiry(id,user,body):action==='begin-review-edit'?await beginSupervisorEdit(id,user,body):action==='cancel-review-edit'?await cancelSupervisorEdit(id,user,body):action==='review-client'?await reviewClientRegistration(id,user,body):action==='customize'?await customize(id,user,body):action==='remove-attachment'?await removeAttachment(id,user,body):action==='save'?await saveDraft(id,user,body):action==='generate'?await generate(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='submit'?await submit(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='decision'?await decide(id,user,body):action==='release'?await releaseStuck(id,user,body):action==='retry'?await retry(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='owner'?await setInquiryOwner(id,user,body):action==='request-details'?await requestDetails(id,user,body):action==='confirm-sent'?await confirmSent(id,user,body):action==='confirm-not-sent'?await confirmNotSent(id,user,body):null;
     if(!result)throw new AppError('Action not found',404);return response({inquiry:await withHistoricalHold(result)});}
   throw new AppError('Route not found',404);
 }catch(error){return errorResponse(error,ctx);}}

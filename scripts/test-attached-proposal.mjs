@@ -1,0 +1,200 @@
+// Attach proposal replaces Customize (PO 2026-12-10). Staff use the template as is or attach a finished PDF; customizing is gone.
+// Run against the isolated QA server on 5190 started with RMC2_DATA_DIR=test-results/attached-proposal/qa-data RMC2_SEED_DEMO=1 and
+// RMC2_PROPOSAL_EMAIL unset (off). Fixtures are [TEST] records only; every PDF is generated here with pdf-lib (never a real proposal).
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { DatabaseSync } from 'node:sqlite';
+import ExcelJS from 'exceljs';
+import PizZip from 'pizzip';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190';
+if(!/^http:\/\/(127\.0\.0\.1|localhost):(5190|5194|5195)$/.test(base))throw new Error('Use an isolated localhost QA instance on port 5190, 5194 or 5195.');
+const data=path.resolve(process.env.RMC2_DATA_DIR||'test-results/attached-proposal/qa-data');
+if(data===path.resolve('.data'))throw new Error('Never run this against the working .data directory.');
+const sessions={},checks=[],tabs={};
+const ok=(name,test=true)=>{assert.ok(test,name);checks.push(name);process.stdout.write('PASS '+name+'\n');};
+async function call(user,route,body,expected=200){const response=await fetch(base+'/api/operations/'+route,{method:body===undefined?'GET':'POST',headers:{...(sessions[user]?{Cookie:sessions[user]}:{}),...(body instanceof FormData||body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});if(route==='login'&&response.ok)sessions[user]=response.headers.get('set-cookie').split(';')[0];const value=(response.headers.get('content-type')||'').includes('json')?await response.json():Buffer.from(await response.arrayBuffer());assert.equal(response.status,expected,route+': '+(Buffer.isBuffer(value)?'(bytes)':JSON.stringify(value).slice(0,400)));return value;}
+const act=async(user,record,name,extra={},expected=200)=>(await call(user,'inquiries/'+record.id+'/'+name,{revision:record.revision,...extra},expected)).inquiry;
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+let db;
+const row=id=>JSON.parse(db.prepare('SELECT data FROM inquiries WHERE id=?').get(id).data);
+const edit=(id,change)=>{const rec=row(id);change(rec);rec.revision++;db.prepare('UPDATE inquiries SET revision=?,data=? WHERE id=?').run(rec.revision,JSON.stringify(rec),id);return rec;};
+const stored=key=>existsSync(path.join(data,...key.split('/')));
+const CANNOT_OPEN="This PDF can't be opened. Save it again as a normal PDF.";
+const NO_CUSTOMIZE='Customizing is no longer available. Use the template as is or attach a PDF.';
+const MAX=15*1024*1024;
+
+// ---- Generated PDF fixtures (pdf-lib) ----
+async function textPdf(label,pages=2){const doc=await PDFDocument.create(),font=await doc.embedFont(StandardFonts.Helvetica);for(let i=0;i<pages;i++)doc.addPage().drawText('[TEST] Attached proposal '+label+' page '+(i+1),{x:50,y:700,size:14,font});return Buffer.from(await doc.save());}
+async function encryptedPdf(){const doc=await PDFDocument.create();doc.addPage().drawText('[TEST] locked');doc.context.trailerInfo.Encrypt=doc.context.register(doc.context.obj({Filter:'Standard',V:1,R:2,P:-4}));return Buffer.from(await doc.save({useObjectStreams:false}));}
+function png(){const chunk=(type,body)=>{const length=Buffer.alloc(4);length.writeUInt32BE(body.length);const typed=Buffer.concat([Buffer.from(type),body]),crc=Buffer.alloc(4);crc.writeUInt32BE(zlib.crc32(typed));return Buffer.concat([length,typed,crc]);};
+  const width=16,height=16,raw=Buffer.alloc((width*3+1)*height,0x90);for(let y=0;y<height;y++)raw[y*(width*3+1)]=0;const header=Buffer.alloc(13);header.writeUInt32BE(width,0);header.writeUInt32BE(height,4);header[8]=8;header[9]=2;
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',header),chunk('IDAT',zlib.deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);}
+async function scannedPdf(){const doc=await PDFDocument.create(),image=await doc.embedPng(png());for(let i=0;i<2;i++)doc.addPage([595,842]).drawImage(image,{x:0,y:0,width:595,height:842});return Buffer.from(await doc.save());}
+function renamedDocx(){const zip=new PizZip();zip.file('[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');zip.file('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>[TEST]</w:t></w:r></w:p></w:body></w:document>');return zip.generate({type:'nodebuffer'});}
+const oversized=()=>{const bytes=Buffer.alloc(MAX+1,0x20);bytes.write('%PDF-1.7\n',0,'latin1');return bytes;};
+
+for(const id of ['cryssa','emerson','zeo','soa','admin'])await call(id,'login',{email:id+'@rmc2.local',password:'Rmc2Local!2026'});
+db=new DatabaseSync(path.join(data,'rmc2.sqlite'));db.exec('PRAGMA busy_timeout=5000');
+const sample=await call('cryssa','sample-form');
+const templates=(await call('cryssa','bootstrap')).templates;
+/** A [TEST] inquiry being prepared by cryssa on template d024, linked to the SOA unless ownerId is null. */
+async function prepared(label,ownerId='soa',fields={}){
+  const book=new ExcelJS.Workbook();await book.xlsx.load(sample);const company='[TEST] Attached '+label+' '+randomUUID();
+  for(const cell of ['B10','D14','B21'])book.worksheets[0].getCell(cell).value=company;
+  const form=new FormData();form.append('file',new File([await book.xlsx.writeBuffer()],'attached-form.xlsx'));form.append('sender',label.replace(/\W+/g,'-')+'.agent@example.com');if(ownerId)form.append('ownerId',ownerId);
+  const record=(await call('cryssa','intake',form,201)).inquiry;
+  await call('cryssa','inquiries/'+record.id+'/activity',{tab:tabs.cryssa??=randomUUID(),action:'start'});
+  return (await call('cryssa','inquiries/'+record.id+'/save',{revision:record.revision,fields:{...record.fields,employeeAges:'25–58',dependents:'0',payment:'Annual',...fields},templateId:'d024',notes:'',email:record.email,emailOverrides:[]})).inquiry;
+}
+function attachForm(record,bytes,name='[TEST] proposal.pdf'){const form=new FormData();form.append('revision',String(record.revision));form.append('file',new File([bytes],name,{type:'application/pdf'}));return form;}
+const attach=async(user,record,bytes,name,expected=200)=>{const value=await call(user,'inquiries/'+record.id+'/attach-proposal',attachForm(record,bytes,name),expected);return expected===200?value.inquiry:value;};
+const ownerPdf=async id=>{const response=await fetch(base+'/api/operations/my-clients/'+id+'/proposal?download=1',{headers:{Cookie:sessions.soa}});return {status:response.status,type:response.headers.get('content-type')||'',disposition:response.headers.get('content-disposition')||'',bytes:Buffer.from(await response.arrayBuffer())};};
+const staffPdf=async(id,version)=>call('cryssa','file/'+id+'/pdf'+(version?'?version='+version:''));
+
+// 1. Attach a PDF, submit, approve, release: the owner downloads the exact bytes.
+{
+  let record=await prepared('release');const pdf=await textPdf('release '+randomUUID());
+  record=await attach('cryssa',record,pdf,'[TEST] Final "proposal"/../v2.pdf');
+  const generated=record.generated;
+  ok('Attaching stores the PDF as the prepared proposal',!!generated&&generated.docx===''&&generated.templateId==='d024'&&generated.pageCount===2&&generated.renderer==='attached'&&generated.attached?.sha256===sha(pdf)&&generated.attached.size===pdf.length&&generated.attached.text==='yes');
+  ok('The stored file name is sanitized',/^[A-Za-z0-9 ._-]+\.pdf$/.test(generated.attached.filename)&&!generated.attached.filename.includes('/')&&!generated.filename.includes('/')&&!generated.filename.includes('"'));
+  ok('The stored key is a fresh generated/ key, not the file name',/^generated\/[0-9a-f-]{36}\.pdf$/.test(generated.pdf)&&stored(generated.pdf));
+  ok('Attaching is audited',record.history.some(entry=>/Attached proposal PDF/.test(entry.action)));
+  ok('Staff open the attached PDF unchanged',sha(await staffPdf(record.id))===sha(pdf));
+  await call('cryssa','file/'+record.id+'/docx',undefined,404);ok('An attached proposal has no Word file');
+  record=await act('cryssa',record,'submit');
+  ok('An attached proposal submits for approval',record.status==='Awaiting approval'&&record.submissions[0].generated.attached?.sha256===sha(pdf));
+  ok('The owner cannot download it before release',(await ownerPdf(record.id)).status===404);
+  // 2. Approver sees Attached proposal.
+  const emerson=await call('emerson','bootstrap');
+  ok('Approver sees Attached proposal in the notice',emerson.notifications.some(n=>n.inquiryId===record.id&&n.title==='Attached proposal awaiting approval'));
+  ok('Approver sees Attached proposal in the version warnings',record.submissions[0].warnings.some(w=>w.startsWith('Attached proposal')));
+  record=await act('emerson',record,'decision',{version:1,action:'approve',note:'',flags:[]});
+  ok('Approving releases the attached proposal in the portal',record.status==='Sent'&&record.submissions[0].delivery?.mode==='in-app');
+  const owner=await ownerPdf(record.id);
+  ok('The owner downloads the exact attached bytes (sha256 equal)',owner.status===200&&sha(owner.bytes)===sha(pdf));
+  ok('The download is a PDF attachment with a safe file name',owner.type.includes('application/pdf')&&/^attachment; filename="[A-Za-z0-9_. -]+"$/.test(owner.disposition));
+}
+
+// 3-6. Refused files leave the inquiry unchanged.
+{
+  const record=await prepared('refused');
+  const refusals=[['Renamed .docx → 400',renamedDocx(),'[TEST] proposal.pdf'],['0 bytes → 400',Buffer.alloc(0),'[TEST] empty.pdf'],['15 MB + 1 byte → 400',oversized(),'[TEST] large.pdf'],['Encrypted PDF → 400',await encryptedPdf(),'[TEST] locked.pdf']];
+  for(const [name,bytes,file] of refusals){
+    const refused=await attach('cryssa',record,bytes,file,400);
+    const after=row(record.id);
+    ok(name,!!refused.error&&after.revision===record.revision&&!after.generated);
+    if(name.startsWith('Encrypted'))ok('Encrypted PDFs get the save-again copy',refused.error===CANNOT_OPEN);
+  }
+  const broken=Buffer.concat([Buffer.from('%PDF-1.7\n'),Buffer.from('[TEST] not really a pdf '.repeat(40))]);
+  ok('A broken PDF gets the save-again copy',(await attach('cryssa',record,broken,'[TEST] broken.pdf',400)).error===CANNOT_OPEN);
+  await attach('cryssa',{...record,revision:record.revision-1},await textPdf('stale'),'[TEST] stale.pdf',409);ok('A stale revision cannot attach');
+  await attach('admin',record,await textPdf('admin'),'[TEST] admin.pdf',403);ok('The IT Admin cannot attach');
+  await attach('zeo',record,await textPdf('not handling'),'[TEST] zeo.pdf',423);ok('Only the person handling the inquiry can attach');
+  ok('No refused attach stored a file',!row(record.id).generated);
+}
+
+// 7. Scanned PDF (no text) is accepted with text:'none'.
+{
+  let record=await prepared('scanned');const pdf=await scannedPdf();
+  record=await attach('cryssa',record,pdf,'[TEST] scanned.pdf');
+  ok("Scanned PDF (no text) is accepted with text:'none'",record.generated.attached.text==='none'&&record.generated.pageCount===2);
+  ok('The scanned PDF text is never stored',!JSON.stringify(row(record.id)).includes('"text":"[TEST]'));
+  record=await act('cryssa',record,'submit');
+  ok('The approver is told the AI check did not run',record.submissions[0].warnings.includes('AI check did not run: no readable text'));
+}
+
+// Inquiry fields stay required for attached proposals.
+{
+  let record=await prepared('fields',undefined,{employeeAges:''});
+  record=await attach('cryssa',record,await textPdf('fields'),'[TEST] fields.pdf');
+  const refused=await call('cryssa','inquiries/'+record.id+'/submit',{revision:record.revision},400);
+  ok('Inquiry fields stay required for attached proposals',/^Resolve these before submission: .*Employee age range/.test(refused.error)&&row(record.id).status!=='Awaiting approval');
+}
+
+// 8. New Customize → 410 with the copy.
+{
+  const record=await prepared('customize');
+  const refused=await call('cryssa','inquiries/'+record.id+'/customize',{revision:record.revision,templateId:'d024'},410);
+  ok('New Customize → 410 with the copy',refused.error===NO_CUSTOMIZE&&!row(record.id).customization&&row(record.id).revision===record.revision);
+  await call('cryssa','custom-document',{inquiryId:record.id,templateId:'d024',fields:record.fields,edits:{}},409);
+  ok('A standard inquiry still cannot open the custom editor');
+}
+
+// 9-10. Existing customized drafts: submitted and approved unchanged, sections locked, still downloadable once released.
+{
+  let record=await prepared('customized');
+  const template=templates.find(item=>item.id==='d024');
+  const at=new Date().toISOString();
+  record=edit(record.id,rec=>{rec.customization={id:randomUUID(),templateId:'d024',sourceHash:template.sourceHash,edits:{},createdAt:at,createdBy:'cryssa',updatedAt:at,updatedBy:'cryssa'};});
+  const model=await call('cryssa','custom-document',{inquiryId:record.id,templateId:'d024',fields:record.fields,edits:{}});
+  const block=model.blocks.find(item=>item.original.trim().length>20);assert.ok(block,'a customizable block');
+  const editOf={text:block.original+' [TEST] earlier edit'};
+  record=edit(record.id,rec=>{rec.customization.edits={[block.id]:editOf};});
+  const payload=(r,edits)=>({revision:r.revision,fields:r.fields,templateId:r.templateId,customization:{id:r.customization.id,edits},notes:r.notes,email:r.email,emailOverrides:r.emailOverrides});
+  const changed=await call('cryssa','inquiries/'+record.id+'/save',payload(record,{[block.id]:{text:block.original+' [TEST] new edit'}}),410);
+  ok('Customized sections can no longer be edited (save → 410)',changed.error===NO_CUSTOMIZE&&row(record.id).revision===record.revision);
+  await call('cryssa','inquiries/'+record.id+'/save',payload(record,{}),410);ok('Customized sections cannot be cleared one by one either');
+  await call('cryssa','custom-document',{inquiryId:record.id,templateId:'d024',fields:record.fields,edits:{[block.id]:{text:'[TEST] other'}}},410);
+  await call('cryssa','proposal-preview',{templateId:'d024',fields:record.fields,inquiryId:record.id,customEdits:{[block.id]:{text:'[TEST] other'}}},410);
+  ok('The custom editor and preview refuse edits that differ from the saved copy');
+  ok('The saved copy still opens for viewing',(await call('cryssa','custom-document',{inquiryId:record.id,templateId:'d024',fields:record.fields,edits:{[block.id]:editOf}})).blocks.length>0);
+  record=(await call('cryssa','inquiries/'+record.id+'/save',{...payload(record,{[block.id]:editOf}),notes:'[TEST] notes still save'})).inquiry;
+  ok('Other details of a customized draft still save',record.notes==='[TEST] notes still save'&&record.customization.edits[block.id].text===editOf.text);
+  record=await act('cryssa',record,'generate');
+  ok('An existing customized draft still generates',!!record.generated.customization);
+  record=await act('cryssa',record,'submit');
+  ok('An existing customized draft can be submitted',record.status==='Awaiting approval');
+  await act('emerson',record,'decision',{version:1,action:'approve',note:'',flags:[]},400);
+  record=await act('emerson',record,'decision',{version:1,action:'approve',note:'Reviewed [TEST]',flags:[],customizationReviewed:true});
+  ok('An existing customized draft can be approved',record.status==='Sent');
+  const owner=await ownerPdf(record.id);
+  ok('Released customized proposals still download',owner.status===200&&sha(owner.bytes)===sha(await staffPdf(record.id,1)));
+}
+
+// 11. Remove attachment, then generate from template works.
+{
+  let record=await prepared('remove');const pdf=await textPdf('remove');
+  record=await attach('cryssa',record,pdf,'[TEST] remove.pdf');const key=record.generated.pdf;
+  await act('cryssa',record,'generate',{},409);ok('The template path waits until the attachment is removed');
+  record=await act('cryssa',record,'remove-attachment');
+  ok('Removing the attachment clears the prepared proposal',!record.generated&&record.history.some(entry=>/Removed the attached proposal/.test(entry.action)));
+  ok('An unreferenced attached file is deleted',!stored(key));
+  await act('cryssa',record,'remove-attachment',{},409);ok('Nothing to remove twice');
+  record=await act('cryssa',record,'generate');
+  ok('Remove attachment, then generate from template works',!!record.generated&&!!record.generated.docx&&!record.generated.attached);
+  record=await act('cryssa',record,'submit');ok('...and the template proposal submits',record.status==='Awaiting approval');
+}
+
+// Replacing an attachment before submission removes the earlier unreferenced file.
+{
+  let record=await prepared('replace');
+  record=await attach('cryssa',record,await textPdf('first'),'[TEST] first.pdf');const first=record.generated.pdf;
+  record=await attach('cryssa',record,await textPdf('second'),'[TEST] second.pdf');
+  ok('Replacing an attachment uses a fresh key and drops the unreferenced one',record.generated.pdf!==first&&!stored(first)&&stored(record.generated.pdf));
+}
+
+// 12. Supervisor edit of an attached proposal follows the same rules.
+{
+  let record=await prepared('supervisor');const original=await textPdf('original '+randomUUID()),replacement=await textPdf('replacement '+randomUUID(),3);
+  record=await attach('cryssa',record,original,'[TEST] original.pdf');record=await act('cryssa',record,'submit');const v1=record.submissions[0].generated.pdf;
+  record=await act('zeo',record,'begin-review-edit',{version:1});
+  ok('A supervisor opens an attached proposal for editing',record.status==='Supervisor editing'&&!!record.generated.attached&&!record.customization);
+  await attach('cryssa',record,replacement,'[TEST] replacement.pdf',409);ok('The preparer cannot replace it during supervisor editing');
+  await call('zeo','inquiries/'+record.id+'/activity',{tab:tabs.zeo??=randomUUID(),action:'start'});
+  record=await act('zeo',record,'remove-attachment');
+  ok('The supervisor may remove the attachment; the submitted version keeps its file',!record.generated&&stored(v1)&&sha(await staffPdf(record.id,1))===sha(original));
+  record=await attach('zeo',record,replacement,'[TEST] replacement.pdf');
+  ok('The supervisor may attach a replacement',record.generated.attached.sha256===sha(replacement)&&record.generated.pageCount===3);
+  record=await act('zeo',record,'submit');
+  ok('The reviewed attached version is submitted as v2',record.submissions.length===2&&record.submissions[0].supersededBy===2&&record.submissions[1].supervisorRevision?.by==='zeo'&&record.submissions[1].generated.attached.sha256===sha(replacement));
+  record=await act('emerson',record,'decision',{version:2,action:'approve',note:'',flags:[]});
+  const owner=await ownerPdf(record.id);
+  ok('Supervisor edit of an attached proposal: the owner gets the reviewed PDF',record.status==='Sent'&&owner.status===200&&sha(owner.bytes)===sha(replacement));
+  ok('Version 1 keeps its original bytes',sha(await staffPdf(record.id,1))===sha(original));
+}
+process.stdout.write(`\n${checks.length} checks passed.\n`);
