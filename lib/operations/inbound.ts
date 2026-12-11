@@ -4,6 +4,7 @@ import { simpleParser } from 'mailparser';
 import { AppError, db, jsonParam, transaction } from './database';
 import { deleteQuietly, files } from './file-store';
 import { inboxImportOn, isSafeEmail } from './mail-config';
+import { STAFF_IMPORT_OFF, staffImportOn } from './staff-import';
 import { intake, intakeFields } from './service';
 import { canReviewInbound } from './permissions';
 import { ownerForEmail } from './owners';
@@ -328,6 +329,7 @@ export function automatedEmail(from: string, headers: Map<string, unknown>) {
   return AUTOMATED_SENDER.test(from) || headers.has('list-unsubscribe') || headers.has('list-id') || ['bulk', 'list', 'junk'].includes(precedence);
 }
 export async function importInbound(user: Staff, id: string, index: number, automatic = false, ownerOverride?: string | null): Promise<InquiryRecord> {
+  if (!staffImportOn()) throw new AppError(STAFF_IMPORT_OFF, 403);
   if (!automatic) requireStaff(user);
   const record = await claim(id, 'new', 'importing');
   try {
@@ -357,6 +359,7 @@ export async function importInbound(user: Staff, id: string, index: number, auto
  *  inquiry is marked as having come by email, and the email is marked imported so nobody handles it twice. The agent
  *  email is whatever staff confirm in the form; Requests pre-fills the From address, not a Reply-To the sender chose. */
 export async function createFromInbound(user: Staff, id: string, input: unknown): Promise<InquiryRecord> {
+  if (!staffImportOn()) throw new AppError(STAFF_IMPORT_OFF, 403);
   requireStaff(user);
   const record = await claim(id, 'new', 'importing');
   try {
