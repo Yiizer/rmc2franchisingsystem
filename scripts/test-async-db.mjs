@@ -11,6 +11,7 @@ const dir = path.resolve('test-results', 'async-db', String(Date.now()));
 if (/[\\/]\.data([\\/]|$)/.test(dir)) throw new Error('refusing to run against .data');
 mkdirSync(dir, { recursive: true });
 process.env.RMC2_DATA_DIR = path.join(dir, 'app-data');
+process.env.RMC2_STAFF_IMPORT ||= 'on'; // legacy staff-intake fixtures (PO 2026-12-11)
 for (const key of Object.keys(process.env)) if (/^RMC2_(MAIL_|SMTP_)/.test(key)) delete process.env[key];
 register();
 const imp = file => import(pathToFileURL(path.resolve('lib/operations', file)).href);

@@ -1,6 +1,6 @@
 // Browser QA for the Archives rename, five Archives tabs with server counts, and hidden Organizations page (PO 2026-12-11).
 // Run against an isolated localhost QA server on port 5194 started with:
-//   RMC2_DATA_DIR=$PWD/test-results/archives-tabs/qa-data RMC2_SEED_DEMO=1 (and RMC2_ORGANIZATIONS_PAGE unset = off)
+//   RMC2_DATA_DIR=$PWD/test-results/archives-tabs/qa-data RMC2_SEED_DEMO=1 RMC2_STAFF_IMPORT=on (and RMC2_ORGANIZATIONS_PAGE unset = off)
 // Uses Brave / Chromium via RMC2_BROWSER_EXECUTABLE. Fixtures are [TEST] records only.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';

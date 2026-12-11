@@ -85,6 +85,7 @@ Vercel and Supabase dashboards and in git-ignored env files. Decisions behind th
 | `RMC2_PROPOSAL_EMAIL` | **leave unset (off by default)**. Approved proposals are released in the Division Head / SOA portal and declines/details are delivered in the app; set `on` only to re-enable the old email path |
 | `RMC2_INBOX_IMPORT` | **leave unset (off by default)**. Set `on` only to re-enable reading incoming inquiries from the email inbox |
 | `RMC2_ORGANIZATIONS_PAGE` | **leave unset (off by default)**. Keeps the Organizations management page hidden from the sidebar and its page API at 404 (in-inquiry related-organization review and matching stay on); set `on` only to show the page |
+| `RMC2_STAFF_IMPORT` | **leave unset (off by default)**. Inquiries come only through Division Head / SOA Submit inquiry (staff import routes answer 403 and staff UI hides import entry points); set `on` only to re-enable staff imports |
 | `RMC2_MAIL_ENV` | `production`, **only at go-live** (see 5). Until then `staging`, with `RMC2_MAIL_REDIRECT_TO` set |
 | `RMC2_MAIL_LIVE_CONFIRM` | set only at go-live **[PO]** |
 | `RMC2_SMTP_HOST`, `RMC2_SMTP_PORT`, `RMC2_SMTP_USER`, `RMC2_SMTP_APP_PASSWORD` | the company franchising mailbox. The password is secret |

@@ -42,6 +42,7 @@ import { confirmNotSent, confirmSent, customize, decide, generate, intake, intak
 import { inboxImportOn, mailStatus } from '@/lib/operations/mail-config';
 import { proposalEmailOn } from '@/lib/operations/delivery-mode';
 import { organizationsPageOn } from '@/lib/operations/organizations-page';
+import { STAFF_IMPORT_OFF, staffImportOn } from '@/lib/operations/staff-import';
 import { sampleForm } from '@/lib/operations/forms';
 import { previewWorkbook } from '@/lib/operations/form-preview';
 import { fillDocx } from '@/lib/operations/documents';
@@ -196,8 +197,8 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
   if(route[0]==='my-clients'&&route[2]==='revision-request'&&route.length===3)throw new AppError('Only the Division Head or SOA who owns this client can request a revision.',403);
   if(route[0]==='uploads'&&route[1]==='start'&&route.length===2)return response(await startUpload(user,await json(request)));
   if(route[0]==='inbound'&&route[1]==='check'){if(!canRunInboxCheck(user))throw new AppError('Your role cannot review incoming email.',403);return response(await checkInbox());}
-  if(route[0]==='inbound'&&route[1]&&route[2]==='import'){const body=z.object({index:z.number().int().min(0).max(50)}).parse(await json(request));return response({inquiry:await importInbound(user,route[1],body.index)},201);}
-  if(route[0]==='inbound'&&route[1]&&route[2]==='create'&&route.length===3)return response({inquiry:await createFromInbound(user,route[1],await json(request))},201);
+  if(route[0]==='inbound'&&route[1]&&route[2]==='import'){if(!staffImportOn())throw new AppError(STAFF_IMPORT_OFF,403);const body=z.object({index:z.number().int().min(0).max(50)}).parse(await json(request));return response({inquiry:await importInbound(user,route[1],body.index)},201);}
+  if(route[0]==='inbound'&&route[1]&&route[2]==='create'&&route.length===3){if(!staffImportOn())throw new AppError(STAFF_IMPORT_OFF,403);return response({inquiry:await createFromInbound(user,route[1],await json(request))},201);}
   if(route[0]==='inbound'&&route[1]&&route[2]==='dismiss'){await dismissInbound(user,route[1]);return response({ok:true});}
   if(route[0]==='account-settings'){const updated=await updateOwnAccount(user,await json(request));const result=response({user:updated});result.cookies.delete('rmc2_session');return result;}
   if(route[0]==='directory'&&route[1]&&route[2]==='edit')return response({record:await editDirectoryRecord(route[1],user,await json(request))});
@@ -246,8 +247,8 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     return response({docx:result.bytes.toString('base64'),blocks:result.blocks,changes:result.changes});
   }
   if(route[0]==='logout'){const token=request.cookies.get('rmc2_session')?.value;if(token)await db.run('DELETE FROM sessions WHERE token=?',tokenHash(token));const result=response({ok:true});result.cookies.delete('rmc2_session');return result;}
-  if(route[0]==='intake'){const form=await resolveUploads(user,await request.formData()),file=form.get('file');if(!(file instanceof File))throw new AppError('Choose the agent’s submitted PDF or Excel form.');const ownerField=form.get('ownerId'),options=!isOwnerScoped(user)&&typeof ownerField==='string'&&ownerField?{ownerId:ownerField}:{};const extra=(name:string)=>{const value=form.get(name);return typeof value==='string'?value:undefined;};const record=await intake(user,file,String(form.get('sender')||''),{...options,extras:{referenceName:extra('referenceName'),referencePhone:extra('referencePhone'),preferredTemplateId:extra('preferredTemplateId')}});return isOwnerScoped(user)?response(await ownerIntakeResult(record),201):response({inquiry:record},201);}
-  if(route[0]==='intake-fields'&&route.length===1){const record=await intakeFields(user,await json(request));return isOwnerScoped(user)?response(await ownerIntakeResult(record),201):response({inquiry:record},201);}
+  if(route[0]==='intake'){if(!isOwnerScoped(user)&&!staffImportOn())throw new AppError(STAFF_IMPORT_OFF,403);const form=await resolveUploads(user,await request.formData()),file=form.get('file');if(!(file instanceof File))throw new AppError('Choose the agent’s submitted PDF or Excel form.');const ownerField=form.get('ownerId'),options=!isOwnerScoped(user)&&typeof ownerField==='string'&&ownerField?{ownerId:ownerField}:{};const extra=(name:string)=>{const value=form.get(name);return typeof value==='string'?value:undefined;};const record=await intake(user,file,String(form.get('sender')||''),{...options,extras:{referenceName:extra('referenceName'),referencePhone:extra('referencePhone'),preferredTemplateId:extra('preferredTemplateId')}});return isOwnerScoped(user)?response(await ownerIntakeResult(record),201):response({inquiry:record},201);}
+  if(route[0]==='intake-fields'&&route.length===1){if(!isOwnerScoped(user)&&!staffImportOn())throw new AppError(STAFF_IMPORT_OFF,403);const record=await intakeFields(user,await json(request));return isOwnerScoped(user)?response(await ownerIntakeResult(record),201):response({inquiry:record},201);}
   if(route[0]==='my-team'){ // Division Head only (division-team.ts answers 403 for anyone else, with one message for every failure)
     if(route.length===2&&route[1]==='create')return response(await createSoa(user,await json(request)),201);
     if(route.length===3&&route[2]==='deactivate')return response(await deactivateSoa(user,route[1],await json(request)));

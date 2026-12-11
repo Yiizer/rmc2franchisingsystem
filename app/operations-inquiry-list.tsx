@@ -49,12 +49,12 @@ export default function InquiryList({view,filter,data,user,search,searching,load
  const index=records.findIndex(r=>r.id===detail),selected=index>=0?records[index]:undefined;
  const busy=loading||searching;
  const title=group==='closed'?'Archives':group==='queue'?'Approval Queue':'Inquiries';
- const emailOn=data.mail?.proposalEmail===true;
+ const emailOn=data.mail?.proposalEmail===true,staffImport=data.mail?.staffImport===true;
  const subtitle=group==='closed'?(view==='Archives'?'Released, declined, expired and transferred registrations, with their original files and history.':emailOn?'Approved replies and their retained proposal versions.':'Released proposals and their retained versions.'):group==='queue'?'Submitted proposals waiting for a decision, oldest first.':view==='My Inquiries'?'Inquiries you have started, edited or are handling.':'Every inquiry and its current handler.';
  const empty:Record<string,string>={'My Inquiries':'Inquiries you start or edit will show here.',Inquiries:'No inquiries match this view.','Approval Queue':'Nothing waiting for approval.','Returned Proposals':'No proposals are waiting for corrections.',Archives:'Released, declined, expired and transferred requests will show here.'};
  const archiveEmpty:Record<string,string>={Released:'No released proposals yet.',Declined:'No declined requests yet.',Expired:'No expired registrations yet.',Transferred:'No transferred registrations yet.'};
  return <div className="dir-page dir-full-page ops-inquiry-list">
-  <header className="dir-page-heading"><div><h1>{title}</h1><p>{subtitle}</p></div>{group==='inquiries'&&canImportInquiry(user)&&<button className="ops-btn primary" onClick={onImport}><Upload size={16}/>Import agent form</button>}</header>
+  <header className="dir-page-heading"><div><h1>{title}</h1><p>{subtitle}</p></div>{group==='inquiries'&&staffImport&&canImportInquiry(user)&&<button className="ops-btn primary" onClick={onImport}><Upload size={16}/>Import agent form</button>}</header>
   <section className="dir-register" aria-label={title} aria-busy={busy}>
    <div className="dir-toolbar">
     <label className="dir-search"><Search size={17}/><input aria-label="Search inquiries" placeholder="Search account, agent, handler or inquiry…" value={search} onChange={e=>onSearch(e.target.value)}/></label>

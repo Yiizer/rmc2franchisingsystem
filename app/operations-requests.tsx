@@ -10,7 +10,7 @@ import InquiryEntry from './operations-inquiry-entry';
 import { SkeletonList } from './operations-skeleton';
 
 // Requests: emails read from the test inbox. Staff decide; nothing becomes an inquiry on its own.
-export default function RequestsPage({ now, onOpen, canCreate = false }: { now: number; onOpen: (record: InquiryRecord) => void; canCreate?: boolean }) {
+export default function RequestsPage({ now, onOpen, canCreate = false, canImport = false }: { now: number; onOpen: (record: InquiryRecord) => void; canCreate?: boolean; canImport?: boolean }) {
   const [typing, setTyping] = useState<InboundMessage | null>(null); // "Create inquiry from this email"
   const [data, setData] = useState<{ messages: InboundMessage[]; checkedAt: string; connected: boolean; health?: InboxHealth } | null>(null);
   const [busy, setBusy] = useState(''), [show, setShow] = useState<'new' | 'all'>('new'), [error, setError] = useState('');
@@ -58,13 +58,13 @@ export default function RequestsPage({ now, onOpen, canCreate = false }: { now: 
         {m.state === 'new' && m.importError && <p className="ops-message amber" role="note">Not imported automatically: {m.importError}</p>}
         <div className="ops-request-files">{m.attachments.length ? m.attachments.map((a, i) => <div key={a.key} className="ops-request-file">{a.type === 'xlsx' ? <FileSpreadsheet size={16} /> : <FileText size={16} />}<span>{a.name}</span><small>{Math.max(1, Math.round(a.size / 1024))} KB</small>
           <a className="ops-btn" href={endpoint + '/inbound/' + m.id + '/attachment/' + i}><Download size={14} />Open</a>
-          {m.state === 'new' && <button className="ops-btn primary" disabled={!!busy} onClick={() => void importForm(m, i)}>{busy === m.id ? 'Creating…' : 'Create inquiry'}</button>}</div>)
+          {m.state === 'new' && canImport && <button className="ops-btn primary" disabled={!!busy} onClick={() => void importForm(m, i)}>{busy === m.id ? 'Creating…' : 'Create inquiry'}</button>}</div>)
           : <small>No Excel or PDF form attached.</small>}</div>
         {m.state === 'new' && canCreate && <div className="ops-request-type"><button className="ops-btn" disabled={!!busy} onClick={() => setTyping(m)}><FilePlus2 size={15} />Create inquiry from this email</button><small>{m.attachments.length ? 'If the form will not import, type the details instead.' : 'For details written in the email itself.'}</small></div>}
         <div className="ops-request-foot">{m.state === 'new' ? <button className="ops-btn" disabled={!!busy} onClick={() => void dismiss(m)}><X size={14} />Dismiss</button>
           : m.state === 'imported' ? <span className="ops-badge green">{m.handledBy === 'email-intake' ? 'Imported automatically as ' : 'Imported as '}{m.inquiryId}</span> : <span className="ops-badge">{m.handledBy === 'email-filter' ? 'Skipped automatically · newsletter or notification' : 'Dismissed'}</span>}</div>
       </article>)}</div>}</section>
-    {typing && <Modal title="Create inquiry from this email" wide onClose={() => { if (!busy) setTyping(null); }}>
+    {typing && canCreate && <Modal title="Create inquiry from this email" wide onClose={() => { if (!busy) setTyping(null); }}>
       <div className="ops-pad ops-request-compose">
         <aside className="ops-request-source" aria-label="The agent's email">
           <p className="ops-request-source-label">From the email</p>

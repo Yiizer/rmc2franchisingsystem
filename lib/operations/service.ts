@@ -6,6 +6,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { assertClientReady, startClientProtection, updateClientReview } from './client-service';
 import { protectionFor } from './client-rules';
 import { NO_OWNER_MESSAGE, proposalEmailOn } from './delivery-mode';
+import { STAFF_IMPORT_OFF, staffImportOn } from './staff-import';
 import { isSafeEmail, mailConfig, maskEmail } from './mail-config';
 import type { MailConfig } from './mail-config';
 import { MAIL_REASONS, MailSendError, mailTransport } from './mail-transport';
@@ -401,6 +402,7 @@ const OWNER_DAILY_INTAKE=20;
 export async function intake(user:Staff,file:File,sender:string,options:{ownerId?:string|null;origin?:'email'|'upload'|'manual';idempotencyKey?:string;fromAddress?:string;extras?:OwnerExtrasInput}={}) {
   // A Division Head / SOA submits their own client: it goes through the same intake and duplicate checks and is owned by them.
   const scoped=isOwnerScoped(user);
+  if(!scoped&&!staffImportOn())throw new AppError(STAFF_IMPORT_OFF,403);
   if(!scoped&&!canImportInquiry(user))throw new AppError('Use an employee account to import an inquiry.',403);
   if(scoped)sender=user.email;
   // Every owner path (typed form, file upload, large-file upload) needs the character reference; staff cannot attach one.
@@ -492,7 +494,9 @@ export const AGENT_NAME_MESSAGE='Enter the name of the agent who found this clie
 /** `fromEmail`: the details were typed from an agent email on Requests (inbound.createFromInbound); the inquiry records
  *  it came by email and from which address. */
 export async function intakeFields(user:Staff,input:unknown,fromEmail?:{fromAddress:string}){
-  const body=manualFieldsSchema.parse(input),scoped=isOwnerScoped(user);
+  const scoped=isOwnerScoped(user);
+  if(!scoped&&!staffImportOn())throw new AppError(STAFF_IMPORT_OFF,403);
+  const body=manualFieldsSchema.parse(input);
   const {agentEmail,...cells}=body.fields;
   if(!scoped&&!canImportInquiry(user))throw new AppError('Use an employee account to import an inquiry.',403);
   const extras={referenceName:body.referenceName,referencePhone:body.referencePhone,preferredTemplateId:body.preferredTemplateId};

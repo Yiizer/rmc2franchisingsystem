@@ -1,3 +1,4 @@
+// Start the isolated QA server with RMC2_STAFF_IMPORT=on (creates inquiries as staff).
 import {navigate} from './revamp-navigation.mjs';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';

@@ -1,5 +1,5 @@
 // Attach proposal replaces Customize (PO 2026-12-10). Staff use the template as is or attach a finished PDF; customizing is gone.
-// Run against the isolated QA server on 5190 started with RMC2_DATA_DIR=test-results/attached-proposal/qa-data RMC2_SEED_DEMO=1 and
+// Run against the isolated QA server on 5190 started with RMC2_DATA_DIR=test-results/attached-proposal/qa-data RMC2_SEED_DEMO=1 RMC2_STAFF_IMPORT=on and
 // RMC2_PROPOSAL_EMAIL unset (off), its output written to a file named by RMC2_SERVER_LOG. Fixtures are [TEST] records only; every PDF is generated here with pdf-lib (never a real proposal).
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';

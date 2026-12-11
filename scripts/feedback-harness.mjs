@@ -7,8 +7,11 @@ import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import ts from 'typescript';
 
-export async function setup(name) {
+export async function setup(name, options = {}) {
   for (const key of Object.keys(process.env)) if (/^RMC2_(MAIL|SMTP|DB)/.test(key) || key === 'VERCEL') delete process.env[key]; // local SQLite, local mail
+  // Existing in-process tests create inquiries as staff; pass { staffImport: false } to test the default-off behavior.
+  if (options.staffImport === false) delete process.env.RMC2_STAFF_IMPORT;
+  else if (process.env.RMC2_STAFF_IMPORT === undefined) process.env.RMC2_STAFF_IMPORT = 'on';
   const out = path.resolve('test-results/' + name + '/' + Date.now());
   await mkdir(out, { recursive: true });
   process.env.RMC2_DATA_DIR = path.join(out, 'qa-data');

@@ -13,6 +13,7 @@ const args = JSON.parse(jsonText);
 const startAt = Number(startAtText) || 0;
 Object.assign(process.env, {
   RMC2_DB: 'postgres', RMC2_DATABASE_URL: databaseUrl(), RMC2_SEED_DEMO: '1',
+  RMC2_STAFF_IMPORT: process.env.RMC2_STAFF_IMPORT || 'on', // legacy staff-intake fixtures (PO 2026-12-11)
   RMC2_DATA_DIR: path.join(root, 'test-results', 'qa-phase4', 'worker-data', String(process.pid)),
   RMC2_STORAGE: 'local',
 });
