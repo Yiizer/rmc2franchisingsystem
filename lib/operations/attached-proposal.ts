@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { totalmem } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import { z } from 'zod';
 import { requireInquiryHandler } from './activity';
@@ -87,51 +88,79 @@ async function withWorkerSlot<T>(work: () => Promise<T>, signal?: AbortSignal): 
 }
 
 // Memory watchdog (layer 3 of the text check, see attached-pdf-worker.mjs): resourceLimits do not bound ArrayBuffers, so while any
-// inspection runs the main thread (which the worker cannot block) samples this process's memory every 25 ms. If rss rises more
-// than 384 MB above its value when the first running inspection started, or ArrayBuffers pass 384 MB, every running inspection is
-// terminated at once (the baseline is per instance: with 2 slots one bomb can stop the other inspection too, which then answers as
-// its stage says). Outcome by stage, as for a timeout: before ready 503, while loading 400 (can't be opened), text check 'none'.
-const MEMORY_RISE = 384 * 1024 * 1024, MEMORY_BUFFERS = 384 * 1024 * 1024, MEMORY_EVERY_MS = 25;
-const watched = new Set<() => void>();
+// inspection runs the main thread (which the worker cannot block) samples this process's rss every 25 ms. It trips when rss rises
+// more than 384 MB above its value when the first running inspection started, or passes a hard ceiling of 70% of the memory this
+// process may use (process.constrainedMemory(), else 2 GB). Tripping terminates every running inspection (the baseline is per
+// instance: with 2 slots one bomb can stop the other inspection too, which then answers as its stage says). An inspection leaves
+// the watch, and frees its slot, only once its worker has exited, so the next baseline never includes a killed worker's memory.
+// Outcome by stage, as for a timeout: before ready 503, while loading 400 (can't be opened), text check 'none'.
+const MIB = 1024 * 1024, MEMORY_RISE = 384 * MIB, MEMORY_EVERY_MS = 25;
+const constrained = typeof process.constrainedMemory === 'function' ? process.constrainedMemory() : 0;
+const MEMORY_CEILING = (constrained > 0 && constrained < totalmem() ? constrained : 2048 * MIB) * 0.7;
+const watched = new Map<() => void, { stopped: boolean }>();
 let watchdog: ReturnType<typeof setInterval> | undefined, baseline = 0;
 function watchMemory(kill: () => void): () => void {
   if (!watched.size) {
     baseline = process.memoryUsage.rss();
     watchdog = setInterval(() => {
-      const usage = process.memoryUsage();
-      if (usage.rss - baseline <= MEMORY_RISE && usage.arrayBuffers <= MEMORY_BUFFERS) return;
-      log('warn', 'attach-memory-limit', Math.round((usage.rss - baseline) / 1048576) + 'MB');
-      for (const stop of [...watched]) stop();
+      const rss = process.memoryUsage.rss();
+      if (rss - baseline <= MEMORY_RISE && rss <= MEMORY_CEILING) return;
+      const live = [...watched].filter(([, state]) => !state.stopped);
+      if (!live.length) return; // already stopping: waiting for the workers to exit
+      log('warn', 'attach-memory-limit', Math.round((rss - baseline) / MIB) + 'MB-rise-' + Math.round(rss / MIB) + 'MB-rss');
+      for (const [stop, state] of live) { state.stopped = true; stop(); }
     }, MEMORY_EVERY_MS);
     watchdog.unref();
   }
-  watched.add(kill);
-  return () => { watched.delete(kill); if (!watched.size) { clearInterval(watchdog); watchdog = undefined; } };
+  watched.set(kill, { stopped: false });
+  return () => {
+    watched.delete(kill);
+    if (!watched.size) { clearInterval(watchdog); watchdog = undefined; }
+    if (![...watched.values()].some(state => state.stopped)) for (const resume of quietWaiters.splice(0)) resume();
+  };
 }
+const quietWaiters: (() => void)[] = [];
+/** Resolves once no stopped worker is still exiting: after a trip, the next inspection starts only when all of their memory is
+ * released, so it never shares a baseline with, or is blamed for, a killed worker's memory. */
+function memoryQuiet(): Promise<void> {
+  if (![...watched.values()].some(state => state.stopped)) return Promise.resolve();
+  return new Promise(resolve => quietWaiters.push(resolve));
+}
+let testSwitchLogged = false;
 
 /** Page count (pdf-lib, strict) and whether any of the first 50 pages has readable text (pdf.js). A load-stage failure, timeout or
  * crash refuses the file (400); a text-stage one answers 'none'. A worker that cannot start at all is a server problem (503). */
-function inspectInWorker(bytes: Buffer): Promise<{ pageCount: number; text: 'yes' | 'none' }> {
-  return new Promise((resolve, reject) => {
+async function inspectInWorker(bytes: Buffer): Promise<{ pageCount: number; text: 'yes' | 'none' }> {
+  await memoryQuiet();
+  return await new Promise((resolve, reject) => {
     let ready = false, pages = 0, settled = false, timer: ReturnType<typeof setTimeout> | undefined;
+    // The worker also records its stage here synchronously ([0]: 1 ready, 2 loaded; [1]: pages), so a stop decided before its
+    // messages are delivered (the watchdog, a timeout) still answers by the stage the worker really reached.
+    const progress = new Int32Array(new SharedArrayBuffer(8));
     let worker: Worker;
     try {
-      worker = new Worker(WORKER_FILE, { workerData: { bytes }, resourceLimits: WORKER_LIMITS, stdout: true, stderr: true });
+      worker = new Worker(WORKER_FILE, { workerData: { bytes, progress }, resourceLimits: WORKER_LIMITS, stdout: true, stderr: true });
     } catch (error) {
       log('error', 'attach-worker-failed', (error as { code?: string })?.code);
       reject(new AppError(CHECK_UNAVAILABLE, 503)); return;
     }
     worker.stdout.resume(); worker.stderr.resume(); // library chatter is dropped: it can quote the file
+    if (!testSwitchLogged && process.env.RMC2_TEST_NO_DECODE_CAP === '1' && !process.env.VERCEL && !process.env.VERCEL_ENV && !process.env.AWS_LAMBDA_FUNCTION_NAME) { testSwitchLogged = true; log('warn', 'attach-test-no-decode-cap'); }
     const settle = (finish: () => void) => {
       if (settled) return;
-      settled = true; clearTimeout(timer); unwatch(); void worker.terminate().catch(() => {}); finish();
+      // The answer (and the slot) waits for the worker to exit, so its memory is released before the next inspection's baseline.
+      settled = true; clearTimeout(timer); void worker.terminate().catch(() => {}).finally(() => { unwatch(); finish(); });
     };
     const refuse = (code: string, detail?: string) => settle(() => {
       if (!ready) { log('error', 'attach-worker-failed', code); reject(new AppError(CHECK_UNAVAILABLE, 503)); return; }
       log('warn', code, detail); reject(new AppError(ATTACH_COPY.cannotOpen, 400));
     });
     const noText = (code: string, level: 'info' | 'warn' | 'error' = 'warn', detail?: string) => settle(() => { if (code) log(level, code, detail); resolve({ pageCount: pages, text: 'none' }); });
-    const stageFailed = (code: string, detail?: string) => (pages ? noText('attach-text-' + code, 'warn', detail) : refuse('attach-load-' + code, detail));
+    const stageFailed = (code: string, detail?: string) => {
+      if (Atomics.load(progress, 0) >= 1) ready = true;
+      if (!pages && Atomics.load(progress, 0) >= 2) pages = Atomics.load(progress, 1);
+      return pages ? noText('attach-text-' + code, 'warn', detail) : refuse('attach-load-' + code, detail);
+    };
     const arm = (ms: number) => { clearTimeout(timer); timer = setTimeout(() => stageFailed('timeout'), ms); };
     const unwatch = watchMemory(() => stageFailed('memory'));
     arm(LOAD_MS);

@@ -69,14 +69,18 @@ const staffPdf=async(id,version)=>call('cryssa','file/'+id+'/pdf'+(version?'?ver
 // watchdog check and stop. Set RMC2_TEST_NO_DECODE_CAP=1 here too; RMC2_SERVER_LOG and RMC2_SERVER_PID make it check the reason and
 // the server's peak memory.
 if(process.env.RMC2_TEST_NO_DECODE_CAP==='1'){
+  // Four 1000 MB content bombs at once (2 inspect, 2 wait): each is stopped by the watchdog, a waiting one starts only after the
+  // killed workers have exited, and the server's memory stays within about 1 GB of where it started.
   const record=await prepared('watchdog'),pdf=await bombPdf('content',1000),memoryCodes=logCount('attach-text-memory'),before=await serverRss();
   let peak=before,sampling=!!serverPid;const sampler=(async()=>{while(sampling){peak=Math.max(peak,await serverRss());await new Promise(resolve=>setTimeout(resolve,10));}})();
-  const started=Date.now(),attaching=attach('cryssa',record,pdf,'[TEST] watchdog.pdf');
+  const started=Date.now(),attaching=Promise.all(Array.from({length:4},async()=>{const response=await fetch(base+'/api/operations/inquiries/'+record.id+'/attach-proposal',{method:'POST',headers:{Cookie:sessions.cryssa},body:attachForm(record,pdf,'[TEST] watchdog.pdf')});return {status:response.status,body:await response.json()};}));
   await new Promise(resolve=>setTimeout(resolve,20));const meanwhile=await call('emerson','bootstrap'),answeredAt=Date.now();
-  const value=await attaching,took=Date.now()-started;sampling=false;await sampler;
-  ok(`With the decode cap off, the memory watchdog stops a 1000 MB content bomb: text '${value.generated.attached.text}' in ${took} ms${serverPid?`, server RSS ${before} → peak ${peak} MB`:''}${serverLog?', reason attach-text-memory':''}`,
-    value.generated.attached.text==='none'&&took<15000&&(!serverLog||logCount('attach-text-memory')===memoryCodes+1)&&(!serverPid||peak<1100));
+  const results=await attaching,took=Date.now()-started;sampling=false;await sampler;
+  const attached=results.filter(result=>result.status===200),stale=results.filter(result=>result.status===409);
+  ok(`With the decode cap off, the memory watchdog stops 4 concurrent 1000 MB content bombs in ${took} ms${serverPid?`, server RSS ${before} → peak ${peak} MB`:''}${serverLog?`, ${logCount('attach-text-memory')-memoryCodes} × attach-text-memory`:''}`,
+    attached.length===1&&stale.length===3&&attached[0].body.inquiry.generated.attached.text==='none'&&took<30000&&(!serverLog||logCount('attach-text-memory')===memoryCodes+4)&&(!serverPid||peak<before+1024));
   ok('The server kept answering while the watchdog ran ('+(answeredAt-started)+' ms)',Array.isArray(meanwhile.templates)&&answeredAt-started<5000);
+  if(serverLog)ok('The test switch is logged once',logCount('attach-test-no-decode-cap')===1);
   if(!serverLog||!serverPid)process.stdout.write('SKIPPED '+[!serverLog&&'reason codes (set RMC2_SERVER_LOG)',!serverPid&&'server memory (set RMC2_SERVER_PID)'].filter(Boolean).join('; ')+'\n');
   process.stdout.write(`\n${checks.length} checks passed (watchdog mode).\n`);process.exit(0);
 }
@@ -369,21 +373,24 @@ async function directContentPdf(mb){
 }
 /** A measured, unfiltered carrier stream whose bytes look like "7 0 obj … stream <bomb>"; with trigger, the page tree also has a
  * kid that does not resolve (9 5 R), which would send pdf.js into recovery, where it re-indexes the file and finds the fake. */
-async function carrierPdf(mb,trigger){
+async function carrierPdf(mb,trigger,title){
   const {doc}=await startedPdf('carrier'),data=await bomb('',mb,'');
+  if(title)doc.getInfoDict().set(PDFName.of('Title'),PDFString.of(title)); // a literal string, outside any stream
   doc.context.register(PDFRawStream.of(doc.context.obj({}),Buffer.concat([Buffer.from(`7 0 obj\n<< /Length ${data.length} /Filter /FlateDecode >>\nstream\n`,'latin1'),data,Buffer.from('\nendstream\nendobj\n','latin1')])));
   if(trigger)doc.catalog.Pages().Kids().push(PDFRef.of(9,5));
   return Buffer.from(await doc.save({useObjectStreams:false}));
 }
 {
-  for(const [kind,make,reason] of [['direct-content',()=>directContentPdf(400),'attach-text-undecodable'],['carrier-with-trigger',()=>carrierPdf(400,true),'attach-text-undecodable'],['carrier-only',()=>carrierPdf(400,false),'attach-text-ambiguous']]){
-    const record=await prepared('structure '+kind),pdf=await make(),codes=logCount(reason);
+  // carrier-only: the copy writes stream bodies as hex, so the fake object text is gone and pdf.js reads the page ('yes').
+  // obj-in-title: an "N G obj" outside any stream body is still caught by the post-save count ('ambiguous').
+  for(const [kind,make,reason,expect] of [['direct-content',()=>directContentPdf(400),'attach-text-undecodable','none'],['carrier-with-trigger',()=>carrierPdf(400,true),'attach-text-undecodable','none'],['carrier-only',()=>carrierPdf(400,false),'','yes'],['obj-in-title',()=>carrierPdf(1,false,'7 0 obj'),'attach-text-ambiguous','none']]){
+    const record=await prepared('structure '+kind),pdf=await make(),codes=reason?logCount(reason):0,ambiguousCodes=logCount('attach-text-ambiguous');
     const started=Date.now(),attaching=call('cryssa','inquiries/'+record.id+'/attach-proposal',attachForm(record,pdf,'[TEST] structure.pdf'),undefined).catch(error=>({error}));
     await new Promise(resolve=>setTimeout(resolve,20));
     const meanwhile=await call('emerson','bootstrap'),answeredAt=Date.now();
     const value=await attaching,took=Date.now()-started;
     const text=value.inquiry?.generated?.attached?.text;
-    ok(`${kind}: text '${text}'${serverLog?', reason '+reason:''} in ${took} ms`,text==='none'&&took<5000&&(!serverLog||logCount(reason)===codes+1));
+    ok(`${kind}: text '${text}'${serverLog&&reason?', reason '+reason:''} in ${took} ms`,text===expect&&took<5000&&(!serverLog||(reason?logCount(reason)===codes+1:logCount('attach-text-ambiguous')===ambiguousCodes)));
     ok('The server kept answering during the '+kind+' PDF ('+(answeredAt-started)+' ms)',Array.isArray(meanwhile.templates)&&answeredAt-started<5000);
   }
 }
