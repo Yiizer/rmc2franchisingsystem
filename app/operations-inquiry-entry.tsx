@@ -59,7 +59,7 @@ export default function InquiryEntry({ variant, emailOn = false, upload, onCreat
   };
   // Division Head / SOA only: a required character reference (staff-only, never on the proposal) and an optional preferred template.
   const [reference, setReference] = useState({ referenceName: '', referencePhone: '' }), [preferred, setPreferred] = useState('');
-  // Picked from cards with the name and a short description only, like the owner's Templates page (PO 2026-12-11).
+  // Picked by plan family and variant (PO 2026-12-12); no preview or file download.
   const picker = useOwnerTemplates(owner);
   const referenceProblem = (key: 'referenceName' | 'referencePhone'): string => {
     if (!owner) return '';

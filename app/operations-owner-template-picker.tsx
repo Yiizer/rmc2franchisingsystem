@@ -1,10 +1,10 @@
 'use client';
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Check, RefreshCw } from 'lucide-react';
 import { api } from './operations-common';
 
-/** What a Division Head / SOA may see of a template: its name and a short description. No preview, file or customizing (PO, 2026-12-10/11). */
-export type OwnerTemplate = { id: string; name: string; description: string };
+/** What a Division Head / SOA may see of a template: its plan family, variant, name and a short description. No preview, file or customizing (PO, 2026-12-10/12). */
+export type OwnerTemplate = { id: string; name: string; family: string; variant: string; description: string };
 
 /** Loads GET my-templates once when `enabled`; `retry` loads it again after a failure. */
 export function useOwnerTemplates(enabled = true) {
@@ -22,29 +22,83 @@ export function useOwnerTemplates(enabled = true) {
 }
 
 /**
- * Template cards to pick one from: name, short description and a Select button (a radio group, so arrow keys move between cards).
- * `allowNone` adds a "No preference" card first (Submit inquiry); without it a choice is required (revision request).
+ * Plan-family chips + compact variant cards (radio group, so arrow keys and focus work without inner scrolling).
+ * `allowNone` renders a separate "No preference" option above the family chips (Submit inquiry).
+ * `currentTemplateId` starts on that template's family and marks its card "Current" and disabled (Request a revision).
  */
-export function OwnerTemplatePicker({ templates, error, onRetry, value, onChange, legend, hint, allowNone = false, disabled = false, invalid = false }: {
+export function OwnerTemplatePicker({ templates, error, onRetry, value, onChange, legend, hint, allowNone = false, currentTemplateId, disabled = false, invalid = false }: {
   templates: OwnerTemplate[] | null; error?: string; onRetry?: () => void; value: string; onChange: (id: string) => void;
-  legend: string; hint?: string; allowNone?: boolean; disabled?: boolean; invalid?: boolean;
+  legend: string; hint?: string; allowNone?: boolean; currentTemplateId?: string | null; disabled?: boolean; invalid?: boolean;
 }) {
   const name = useId(), hintId = useId();
+  const [chosenFamily, setChosenFamily] = useState('');
+  const groups = useMemo(() => {
+    if (!templates) return [];
+    const byFamily = new Map<string, OwnerTemplate[]>();
+    for (const template of templates) {
+      const family = template.family || 'Other';
+      const bucket = byFamily.get(family);
+      if (bucket) bucket.push(template);
+      else byFamily.set(family, [template]);
+    }
+    return [...byFamily.entries()].map(([family, items]) => ({ family, items }));
+  }, [templates]);
+
   if (error && !templates) return <div className="ops-oc-picker-state" role="alert"><p>{error}</p>{onRetry && <button type="button" className="ops-btn" onClick={onRetry}><RefreshCw size={15} aria-hidden="true" />Try again</button>}</div>;
   if (!templates) return <div className="ops-oc-picker-state" aria-busy="true"><span role="status">Loading templates…</span></div>;
-  const options: OwnerTemplate[] = [...(allowNone ? [{ id: '', name: 'No preference', description: 'Franchising chooses the template.' }] : []), ...templates];
+
+  const defaultFamily =
+    (currentTemplateId ? templates.find(t => t.id === currentTemplateId)?.family : undefined) ||
+    (value ? templates.find(t => t.id === value)?.family : undefined) ||
+    groups[0]?.family || '';
+  const activeFamily = chosenFamily && groups.some(g => g.family === chosenFamily) ? chosenFamily : defaultFamily;
+  const visible = groups.find(g => g.family === activeFamily)?.items || [];
+  const selectedTemplate = value ? templates.find(t => t.id === value) : undefined;
+  const selectionHidden = !!selectedTemplate && (selectedTemplate.family || 'Other') !== activeFamily;
+
   return <fieldset className={'ops-oc-picker' + (invalid ? ' invalid' : '')} aria-describedby={hint ? hintId : undefined} aria-invalid={invalid || undefined}>
     <legend>{legend}</legend>
     {hint && <p id={hintId} className="ops-oc-picker-hint">{hint}</p>}
-    {!templates.length && !allowNone ? <p className="ops-oc-picker-hint">Franchising has not published any templates yet.</p> :
-      <div className="ops-oc-picker-grid">{options.map(t => {
-        const selected = value === t.id;
-        return <label key={t.id || 'none'} className={'ops-oc-picker-card' + (selected ? ' selected' : '') + (t.id ? '' : ' none')}>
-          <input className="sr-only" type="radio" name={name} value={t.id} checked={selected} disabled={disabled} onChange={() => onChange(t.id)} />
-          <b>{t.name}</b>
-          <small>{t.description}</small>
-          <span className="ops-oc-picker-select" aria-hidden="true">{selected ? <><Check size={15} />Selected</> : 'Select'}</span>
-        </label>;
-      })}</div>}
+    {!templates.length && !allowNone ? <p className="ops-oc-picker-hint">Franchising has not published any templates yet.</p> : <>
+      {allowNone && (
+        <label className={'ops-oc-picker-card none' + (value === '' ? ' selected' : '')}>
+          <input className="sr-only" type="radio" name={name} value="" checked={value === ''} disabled={disabled} onChange={() => onChange('')} />
+          <span className="ops-oc-picker-card-head">
+            <b>No preference</b>
+            {value === '' && <span className="ops-oc-picker-check" aria-hidden="true"><Check size={13} /></span>}
+          </span>
+          <small>Franchising chooses the template.</small>
+        </label>
+      )}
+      {groups.length > 0 && <>
+        <div className="ops-oc-picker-chips" role="group" aria-label="Filter by plan family">
+          {groups.map(group => {
+            const active = group.family === activeFamily;
+            return <button key={group.family} type="button" className={'ops-oc-picker-chip' + (active ? ' is-active' : '')} aria-pressed={active} onClick={() => setChosenFamily(group.family)}>
+              <span>{group.family}</span>
+              <span className="ops-oc-picker-chip-count">{group.items.length}</span>
+            </button>;
+          })}
+        </div>
+        {selectionHidden && <p className="ops-oc-picker-chosen" role="status">
+          <Check size={14} aria-hidden="true" />
+          <span>Selected: <b>{selectedTemplate.family} · {selectedTemplate.variant || selectedTemplate.name}</b></span>
+        </p>}
+        <div className="ops-oc-picker-grid">
+          {visible.map(t => {
+            const isCurrent = !!currentTemplateId && t.id === currentTemplateId;
+            const selected = !isCurrent && value === t.id;
+            return <label key={t.id} className={'ops-oc-picker-card' + (selected ? ' selected' : '') + (isCurrent ? ' is-current' : '')} aria-disabled={isCurrent || undefined}>
+              <input className="sr-only" type="radio" name={name} value={t.id} checked={selected} disabled={disabled || isCurrent} onChange={() => { if (!isCurrent) onChange(t.id); }} />
+              <span className="ops-oc-picker-card-head">
+                <b>{t.variant || t.name}</b>
+                {isCurrent ? <span className="ops-oc-picker-current">Current</span> : selected ? <span className="ops-oc-picker-check" aria-hidden="true"><Check size={13} /></span> : null}
+              </span>
+              <small>{t.description}</small>
+            </label>;
+          })}
+        </div>
+      </>}
+    </>}
   </fieldset>;
 }

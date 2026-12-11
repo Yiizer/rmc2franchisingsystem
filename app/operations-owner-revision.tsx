@@ -10,7 +10,7 @@ import { OwnerTemplatePicker, useOwnerTemplates } from './operations-owner-templ
 /** The owner ticks what to change and writes a note; staff then prepare a new version, which goes through approval and is released again. */
 export function RevisionModal({ client, onClose, onRequested }: { client: OwnerClient; onClose: () => void; onRequested: (client: OwnerClient) => void }) {
   const [items, setItems] = useState<RevisionItem[]>([]), [note, setNote] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [templateId, setTemplateId] = useState(''), [tried, setTried] = useState(false);
-  // "Different template / plan": the owner picks one by name and description, as on their Templates page (PO 2026-12-11). Loaded only when ticked.
+  // "Different template / plan": the owner picks one by plan family and variant (PO 2026-12-12). Loaded only when ticked.
   const wantsTemplate = items.includes('template'), picker = useOwnerTemplates(wantsTemplate);
   const hintId = useId(), noteLength = note.trim().length, noteOk = noteLength >= REVISION_NOTE_MIN && note.length <= REVISION_NOTE_MAX;
   const valid = items.length > 0 && noteOk && (!wantsTemplate || !!templateId);
@@ -34,7 +34,7 @@ export function RevisionModal({ client, onClose, onRequested }: { client: OwnerC
       <fieldset className="ops-revision-items"><legend>What should change?</legend>
         {REVISION_ITEMS.map(item => <label key={item.key} className="ops-revision-item"><input type="checkbox" checked={items.includes(item.key)} onChange={() => toggle(item.key)} />{item.label}</label>)}
       </fieldset>
-      {wantsTemplate && <OwnerTemplatePicker templates={picker.templates} error={picker.error} onRetry={picker.retry} value={templateId} onChange={setTemplateId} disabled={busy}
+      {wantsTemplate && <OwnerTemplatePicker templates={picker.templates} error={picker.error} onRetry={picker.retry} value={templateId} onChange={setTemplateId} currentTemplateId={client.currentTemplateId} disabled={busy}
         legend="Which template should the new proposal use?" hint="Pick one. Franchising prepares the new version with it." invalid={tried && !templateId} />}
       {wantsTemplate && tried && !templateId && <p role="alert" className="ops-client-error">Choose the template you want.</p>}
       <label>Note<textarea value={note} onChange={e => setNote(e.target.value)} rows={5} maxLength={REVISION_NOTE_MAX} required aria-describedby={hintId} />
