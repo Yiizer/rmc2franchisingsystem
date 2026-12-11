@@ -9,6 +9,7 @@ import { getOrganizationList } from './organization-list';
 import { packageRenderers } from './package-rendering';
 import { conversionName } from './document-renderer';
 import { mailStatus } from './mail-config';
+import { organizationsPageOn } from './organizations-page';
 import { recoverStuckMail } from './service';
 import { canApproveProposal, canDecideProgressReport } from './permissions';
 import { nextWorkAction, unfinishedWork } from './work-progress';
@@ -82,7 +83,7 @@ export async function workspaceView(user: Staff, params: URLSearchParams): Promi
   const emptyPage = {page:1,pageSize:25,total:0,pages:1};
   const mail = mailStatus();
   if (user.mustChangePassword) return {
-    mail, user, users:[user], templates:[], integrations:{database:'',gmail:'',documents:''},
+    mail, organizationsPage: organizationsPageOn(), user, users:[user], templates:[], integrations:{database:'',gmail:'',documents:''},
     inquiries:[],clientStates:{},packageRenderers:{},activity:[],notifications:[],
     cursor:'activate:'+user.id, metadataVersion:'activate', pagination:emptyPage,noticePagination:emptyPage,
     unreadCount:0,pendingCount:0,divisions:[],stats:{},attention:[],attentionCount:0,resume:[],
@@ -171,7 +172,7 @@ async function workspaceSnapshot(user: Staff, query: z.infer<typeof querySchema>
     }
   }
   return {
-    mail, user, ...(query.metadataVersion===metadataVersion?{}:{users,templates:templates.map(template=>({...template,file:''})),integrations:{database:databaseLabel(),gmail:mail.mode==='local'?(mail.proposalEmail?'Local test mailbox · no real Gmail sends':'Local testing · password resets stay on this computer'):mail.label,documents:conversionName()}}),
+    mail, organizationsPage: organizationsPageOn(), user, ...(query.metadataVersion===metadataVersion?{}:{users,templates:templates.map(template=>({...template,file:''})),integrations:{database:databaseLabel(),gmail:mail.mode==='local'?(mail.proposalEmail?'Local test mailbox · no real Gmail sends':'Local testing · password resets stay on this computer'):mail.label,documents:conversionName()}}),
     cursor, metadataVersion, inquiries:listing.items, pagination:listing.pagination,
     ...(current?{current}:{}), packageRenderers:{},
     clientStates:Object.fromEntries([...visibleIds].filter(id=>data.states[id]).map(id=>[id,data.states[id]])),

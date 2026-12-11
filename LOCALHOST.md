@@ -1,6 +1,6 @@
 # RMC2 localhost web app
 
-This version runs the proposal workflow with real server persistence, authenticated staff sessions, PDF/Excel intake, generated Word/PDF documents, attached finished PDFs, immutable review packages and in-app portal release. By default, approved proposals are released in the Division Head / SOA portal, declines and missing-details requests are delivered in the app, and only Forgot password uses email. The older proposal/decline email path is off by default, behind `RMC2_PROPOSAL_EMAIL=on` (and inbound inbox import is off by default, behind `RMC2_INBOX_IMPORT=on`). There is no live AI call or external email send in local mode.
+This version runs the proposal workflow with real server persistence, authenticated staff sessions, PDF/Excel intake, generated Word/PDF documents, attached finished PDFs, immutable review packages and in-app portal release. By default, approved proposals are released in the Division Head / SOA portal, declines and missing-details requests are delivered in the app, and only Forgot password uses email. The older proposal/decline email path is off by default, behind `RMC2_PROPOSAL_EMAIL=on`, inbound inbox import is off by default, behind `RMC2_INBOX_IMPORT=on`, and the Organizations management page is hidden by default, behind `RMC2_ORGANIZATIONS_PAGE=on` (leave unset to keep it hidden from the sidebar and its page API at 404; organization matching and in-inquiry related-organization actions stay active). There is no live AI call or external email send in local mode.
 
 ## Run
 
