@@ -8,6 +8,8 @@ const [service, forms, ownerView] = await Promise.all(['service', 'forms', 'owne
 const db = t.db, cryssa = t.user('cryssa'), head = t.user('emerson'), admin = t.user('admin'), dh = t.user('division-head'), soa = t.user('soa');
 const count = async () => (await db.get('SELECT COUNT(*) AS n FROM inquiries')).n;
 const values = (company, extra = {}) => ({ company, sector: 'Private', industry: 'Services', address: 'Antipolo City', branch: 'Antipolo', requestDate: '2026-11-05', agentName: 'Agent ' + company, agentPhone: '09175550001', contactName: 'Contact ' + company, contactEmail: 'c@example.com', contactPhone: '09985550001', contactPosition: 'HR', existingProvider: 'None', addressee: 'Contact ' + company, addresseePosition: 'HR', requestedPlan: 'Group', payment: 'Annual', employees: '20', dependents: '0', employeeAges: '22-50', dependentAges: '', hospitals: 'St. Luke’s', dental: 'Smile Dental', ...extra });
+// Owner-scoped submissions must give a character reference (Task 5, PO 2026-12-10); staff entries need none.
+const REF = { referenceName: '[TEST] Reference Person', referencePhone: '09175557788' };
 const manual = (who, fields, over = {}) => service.intakeFields(who, { fields, idempotencyKey: randomUUID(), ...over });
 const excel = async (company, sender, extra) => service.intake(cryssa, new File([new Uint8Array(await forms.sampleForm(values(company, extra)))], company + '.xlsx'), sender);
 
@@ -104,31 +106,31 @@ const excel = async (company, sender, extra) => service.intake(cryssa, new File(
 
 // ---------- 5. Owner-scoped users: sender forced, daily cap, same response as intake ----------
 {
-  const result = await service.intakeFields(dh, { fields: values('Owner Typed Co', { agentName: 'Whoever' }), idempotencyKey: randomUUID() });
+  const result = await service.intakeFields(dh, { ...REF, fields: values('Owner Typed Co', { agentName: 'Whoever' }), idempotencyKey: randomUUID() });
   assert.equal(result.ownerId, dh.id);
   assert.equal(result.fields.agentEmail, dh.email, 'the reply address is the Division Head’s own email');
   assert.equal(result.source.sender, dh.email); assert.equal(result.source.origin, 'manual');
-  const spoof = await service.intakeFields(dh, { fields: { ...values('Owner Spoof Co'), agentEmail: 'someone.else@example.com' }, idempotencyKey: randomUUID(), ownerId: soa.id });
+  const spoof = await service.intakeFields(dh, { ...REF, fields: { ...values('Owner Spoof Co'), agentEmail: 'someone.else@example.com' }, idempotencyKey: randomUUID(), ownerId: soa.id });
   assert.equal(spoof.fields.agentEmail, dh.email, 'a different agent email in the body is ignored'); assert.equal(spoof.ownerId, dh.id, 'and so is another owner');
   const dto = await ownerView.ownerIntakeResult(result);
   assert.ok(dto.client && dto.client.id === result.id && !JSON.stringify(dto).includes('sharedMobile'));
   const keys = [];
-  for (let i = 0; i < 18; i++) { const key = randomUUID(); keys.push(key); await service.intakeFields(dh, { fields: values('Cap Co ' + i), idempotencyKey: key }); }
+  for (let i = 0; i < 18; i++) { const key = randomUUID(); keys.push(key); await service.intakeFields(dh, { ...REF, fields: values('Cap Co ' + i), idempotencyKey: key }); }
   // 2 + 18 = 20 today: the 21st is refused with 429, but replaying an earlier key is still answered
-  assert.equal(await t.status(service.intakeFields(dh, { fields: values('Cap Co 21'), idempotencyKey: randomUUID() })), 429);
-  assert.equal((await service.intakeFields(dh, { fields: values('Cap Co 0'), idempotencyKey: keys[0] })).fields.company, 'Cap Co 0', 'a replay is not a new submission');
-  assert.equal(await t.status(service.intakeFields(soa, { fields: values('SOA Typed Co'), idempotencyKey: randomUUID() })), 200, 'the cap is per user');
+  assert.equal(await t.status(service.intakeFields(dh, { ...REF, fields: values('Cap Co 21'), idempotencyKey: randomUUID() })), 429);
+  assert.equal((await service.intakeFields(dh, { ...REF, fields: values('Cap Co 0'), idempotencyKey: keys[0] })).fields.company, 'Cap Co 0', 'a replay is not a new submission');
+  assert.equal(await t.status(service.intakeFields(soa, { ...REF, fields: values('SOA Typed Co'), idempotencyKey: randomUUID() })), 200, 'the cap is per user');
   // parallel submissions cannot slip past the cap: a fresh owner account with 19 inquiries, 6 at once
   const other = (await t.load('accounts'));
   const dh2 = (await other.createAccount(t.user('emerson'), { name: 'DH Race', username: 'dh.race', email: 'dh.race@rmc2.local', role: 'DivisionHead', position: 'x', canApprove: false, division: 'Division 4', currentPassword: t.PASSWORD })).user;
   const racer = (await t.database.allUsers()).find(u => u.id === dh2.id);
-  for (let i = 0; i < 17; i++) await service.intakeFields(racer, { fields: values('Race Fill ' + i), idempotencyKey: randomUUID() });
-  const results = await Promise.all(Array.from({ length: 6 }, (_, i) => t.status(service.intakeFields(racer, { fields: values('Race Co ' + i), idempotencyKey: randomUUID() }))));
+  for (let i = 0; i < 17; i++) await service.intakeFields(racer, { ...REF, fields: values('Race Fill ' + i), idempotencyKey: randomUUID() });
+  const results = await Promise.all(Array.from({ length: 6 }, (_, i) => t.status(service.intakeFields(racer, { ...REF, fields: values('Race Co ' + i), idempotencyKey: randomUUID() }))));
   assert.equal(results.filter(r => r === 200).length, 3, 'exactly the remaining 3 get through: ' + results.join());
   assert.equal((await db.get("SELECT COUNT(*) AS n FROM inquiries WHERE json_extract(data,'$.ownerId')=?", racer.id)).n, 20);
   // expired idempotency keys of this user are pruned when a new one is written
   await db.run('INSERT INTO settings(key,data) VALUES (?,?)', 'intake_key:' + soa.id + ':old', JSON.stringify({ inquiryId: 'x', at: new Date(Date.now() - 30 * 3600000).toISOString() }));
-  await service.intakeFields(soa, { fields: values('Prune Co'), idempotencyKey: randomUUID() });
+  await service.intakeFields(soa, { ...REF, fields: values('Prune Co'), idempotencyKey: randomUUID() });
   assert.equal(await db.get('SELECT key FROM settings WHERE key=?', 'intake_key:' + soa.id + ':old'), undefined);
   t.pass('Owner roles: reply address forced to their own email, body owner/agent ignored, 21st submission in a day gets 429 (replays still answered), per user');
 }

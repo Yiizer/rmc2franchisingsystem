@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { AppError, allUsers, db, inquiries, jsonParam, emitNotice } from './database';
+import { AppError, allUsers, catalog, db, inquiries, jsonParam, emitNotice } from './database';
+import { templateDescription } from './template-descriptions';
 import { deliveredSubmission, hasPendingReport, lastActivityAt, protectionDaysLeft, protectionFor, protectionExpired, revisionBlocked } from './client-rules';
 import { synchronizeInquiryIndex, stateFor } from './inquiry-index';
 import { detailLabel, detailsRequestAnswerable, openDetailsRequest } from './detail-items';
@@ -194,4 +195,10 @@ export async function ownerBootstrap(user:Staff){
 export async function ownerIntakeResult(record:InquiryRecord){
   const client=(await dtos([record],record.ownerId))[0],alreadyProtected=client.status==='Already protected';
   return {client,alreadyProtected,...(alreadyProtected?{message:'This client is already protected.'}:{})};
+}
+
+/** The Templates page of a Division Head / SOA (PO, 2026-12-10): the active proposal templates by name and description only. Never a file path, source id,
+ *  hash, document or template text; the route answers 403 to anyone who is not owner-scoped. */
+export async function ownerTemplates():Promise<{id:string;name:string;description:string}[]>{
+  return (await catalog()).filter(template=>template.active).map(template=>({id:template.id,name:template.name,description:templateDescription(template)}));
 }

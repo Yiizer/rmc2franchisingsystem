@@ -4,7 +4,7 @@ import { authenticate, createAccount, resetPassword, unlockAccount, updateAccoun
 import { completePasswordReset, requestPasswordReset } from '@/lib/operations/password-reset';
 import { assertItAdminRoute, assertOwnerScopedRoute } from '@/lib/operations/scope-guard';
 import { canManageTemplates, canSeeItConsole, isOwnerScoped } from '@/lib/operations/permissions';
-import { claimReminderSlot, runClaimedReminders, staffProtectionReminders, listOwnerClients, ownerBootstrap, ownerClient, ownerIntakeResult, ownerProposalFile, ownerReportFile } from '@/lib/operations/owner-view';
+import { claimReminderSlot, runClaimedReminders, staffProtectionReminders, listOwnerClients, ownerBootstrap, ownerClient, ownerIntakeResult, ownerProposalFile, ownerReportFile, ownerTemplates } from '@/lib/operations/owner-view';
 import { setInquiryOwner } from '@/lib/operations/owners';
 import { getOrganizationList } from '@/lib/operations/organization-list';
 import { answerDetails } from '@/lib/operations/owner-details';
@@ -85,6 +85,7 @@ function fileResponse(bytes:Buffer,mime:string,name:string,attachment=true) {ret
 async function ownerGet(request:NextRequest,route:string[],user:Staff):Promise<NextResponse|undefined>{
   if(route[0]==='bootstrap')return response(await ownerBootstrap(user));
   if(user.mustChangePassword)throw new AppError('Set your own password in Settings to activate your account.',403);
+  if(route[0]==='my-templates'&&route.length===1)return response({templates:await ownerTemplates()});
   if(route[0]!=='my-clients')return undefined;
   if(route.length===1)return response({clients:await listOwnerClients(user)});
   if(route.length===2)return response({client:await ownerClient(user,route[1])});
@@ -135,6 +136,8 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
   if(route[0]==='inquiries'&&route[1]&&route[2]==='historical-matches')return response({matches:await historicalMatches(await inquiry(route[1]))});
   if(route[0]==='monitoring'&&route[1]==='proposals'&&route.length===2)return response(await proposalStats(user,request.nextUrl.searchParams));
   if(route[0]==='monitoring'&&route[1]==='proposals'&&route[2]==='employee'&&route.length===3)return response(await proposalEmployee(user,request.nextUrl.searchParams));
+  // Templates page of a Division Head / SOA: reached only through ownerGet above (names and descriptions). Staff and the Admin never use it.
+  if(route[0]==='my-templates')throw new AppError('Only a Division Head or SOA can use this page.',403);
   if(route[0]==='my-team'&&route.length===1)return response(await listTeam(user)); // Division Head only; an SOA passes the whitelist and gets 403 here
   if(route[0]==='email-templates'&&route.length===1)return response(await getEmailTemplates(user));
   if(route[0]==='stored-files'&&route.length===1)return response(await sweepStatus(user));

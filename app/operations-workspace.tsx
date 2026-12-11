@@ -16,7 +16,7 @@ import { UnitNotSpecified } from './operations-unit-banner';
 import { DetailsWaiting, RequestDetailsModal } from './operations-request-details';
 import { detailLabel, openDetailsRequest } from '@/lib/operations/detail-items';
 import { suggestTemplates, suggestionInputs, reviewTemplateChoice } from '@/lib/operations/suggestions';
-import { proposalChecks, proposalFields } from '@/lib/operations/proposal-fields';
+import { philippinePhone, proposalChecks, proposalFields } from '@/lib/operations/proposal-fields';
 import { workStep } from '@/lib/operations/work-progress';
 import ClientProtectionPanel, { ClientOverlapNote, ProtectionIndicator } from './operations-client-protection';
 import { useInquiryActivity, HandlingBanner, HandoverBanner, HandlingHeader, HandlingControl } from './operations-activity';
@@ -244,6 +244,7 @@ export default function InquiryWorkspace({initial,user,users,templates,renderers
           <div><dt>Client</dt><dd>{fields.company||fields.addressee||'Not supplied'}{(fields.addressee||fields.contactName)&&<small>{fields.addressee||fields.contactName}</small>}</dd></div>
           <div><dt>Agent</dt><dd>{fields.agentName||'Not supplied'}<small>{fields.agentEmail}</small></dd></div>
           <div><dt>Owner</dt><dd>{ownerPerson?<>{ownerPerson.name}<small>{ownerPerson.division||ownerPerson.role}</small></>:record.ownerId?'Division Head / SOA':<>Not linked<small>Protection is counted for the agent on the form.</small></>}</dd></div>
+          {record.reference&&<div><dt>Character reference</dt><dd>{record.reference.name}<small>{philippinePhone(record.reference.phone).display}</small></dd></div>}
           <div><dt>Division</dt><dd>{fields.division&&fields.division!=='Unconfirmed'?fields.division:'Not set yet'}</dd></div>
           <div><dt>Received</dt><dd>{manilaTime(record.createdAt)}</dd></div>
           <div><dt>Agent protection</dt><dd>{showProtection?<button className="ops-protection-link" onClick={()=>{setStep(0);requestAnimationFrame(()=>document.getElementById('client-protection-controls')?.scrollIntoView({block:'center'}));}} aria-label="View client protection and progress reports"><ProtectionIndicator state={clientState} now={renderNow}/></button>:<ProtectionIndicator state={clientState} now={renderNow}/>}<small>{clientState.protection?'Protected for this agent until '+manilaTime(clientState.protection.expiresAt):'30 days start after a reply or proposal is sent'}</small></dd></div>

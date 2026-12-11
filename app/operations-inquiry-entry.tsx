@@ -56,7 +56,22 @@ export default function InquiryEntry({ variant, upload, onCreated, ownerId, extr
     if (spec.kind === 'numeric' && !/^\d{1,6}$/.test(value)) return 'Use digits only.';
     return '';
   };
-  const errors = Object.fromEntries(groups.flatMap(g => g.fields).map(f => [f.key, problem(f)]).filter(([, message]) => message));
+  // Division Head / SOA only: a required character reference (staff-only, never on the proposal) and an optional preferred template.
+  const [reference, setReference] = useState({ referenceName: '', referencePhone: '' }), [preferred, setPreferred] = useState(''), [templates, setTemplates] = useState<{ id: string; name: string }[]>([]), [templatesFailed, setTemplatesFailed] = useState(false);
+  useEffect(() => {
+    if (!owner) return;
+    let active = true;
+    api<{ templates: { id: string; name: string }[] }>('my-templates').then(r => { if (active) setTemplates(r.templates); }).catch(() => { if (active) setTemplatesFailed(true); });
+    return () => { active = false; };
+  }, [owner]);
+  const referenceProblem = (key: 'referenceName' | 'referencePhone'): string => {
+    if (!owner) return '';
+    const value = reference[key].trim();
+    if (key === 'referenceName') return value.length < 2 ? 'Enter the reference’s name (at least 2 characters).' : value.length > 120 ? 'Use 120 characters or fewer.' : '';
+    const phone = philippinePhone(value);
+    return phone.valid && phone.national.startsWith('9') ? '' : 'Enter the reference’s Philippine mobile number.';
+  };
+  const errors = Object.fromEntries([...groups.flatMap(g => g.fields).map(f => [f.key, problem(f)]), ...(['referenceName', 'referencePhone'] as const).map(k => [k, referenceProblem(k)])].filter(([, message]) => message));
   const set = (name: string, value: string) => setValues(prev => ({ ...prev, [name]: value }));
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
   async function submit(event: React.FormEvent) {
@@ -67,7 +82,7 @@ export default function InquiryEntry({ variant, upload, onCreated, ownerId, extr
     setBusy(true);
     try {
       const fields = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v.trim()]).filter(([k, v]) => v && !(owner && k === 'agentEmail')));
-      const result = await api<unknown>(endpoint, { fields, ...(!owner && ownerId ? { ownerId } : {}), idempotencyKey: key });
+      const result = await api<unknown>(endpoint, { fields, ...(!owner && ownerId ? { ownerId } : {}), ...(owner ? { referenceName: reference.referenceName.trim(), referencePhone: reference.referencePhone.trim(), ...(preferred ? { preferredTemplateId: preferred } : {}) } : {}), idempotencyKey: key });
       await onCreated(result);
     } catch (e) {
       const status = (e as { status?: number }).status;
@@ -100,6 +115,23 @@ export default function InquiryEntry({ variant, upload, onCreated, ownerId, extr
             {message && <small id={id + '-err'} className="ops-entry-error" role="alert">{message}</small>}
           </div>;
         })}</div></fieldset>)}
+        {owner && <>
+          <fieldset className="ops-entry-group"><legend>Character reference</legend><p className="ops-entry-note">Someone who can vouch for this client. Only Franchising staff see this; it never appears on the proposal.</p><div className="ops-entry-grid">{([
+            { key: 'referenceName', label: 'Reference name', type: 'text', auto: 'off', max: 120 }, { key: 'referencePhone', label: 'Reference mobile', type: 'tel', auto: 'off', max: 40, hint: 'For example 0917 123 4567' }] as const).map(spec => {
+            const id = base + '-' + spec.key, message = shown ? errors[spec.key] : '', describedBy = [message && id + '-err', 'hint' in spec && id + '-hint'].filter(Boolean).join(' ') || undefined;
+            return <div key={spec.key} className={'ops-entry-field' + (message ? ' invalid' : '')}>
+              <label htmlFor={id}>{spec.label}<span className="ops-entry-req" aria-hidden="true"> *</span><span className="sr-only"> (required)</span></label>
+              <input id={id} name={spec.key} type={spec.type} autoComplete={spec.auto} maxLength={spec.max} value={reference[spec.key]} aria-required="true" aria-invalid={!!message} aria-describedby={describedBy} disabled={busy} onChange={e => setReference(prev => ({ ...prev, [spec.key]: e.target.value }))} />
+              {'hint' in spec && <small id={id + '-hint'}>{spec.hint}</small>}
+              {message && <small id={id + '-err'} className="ops-entry-error" role="alert">{message}</small>}
+            </div>;
+          })}</div></fieldset>
+          <fieldset className="ops-entry-group"><legend>Preferred template</legend><div className="ops-entry-grid"><div className="ops-entry-field wide">
+            <label htmlFor={base + '-preferred'}>Preferred template (optional)</label>
+            <select id={base + '-preferred'} name="preferredTemplateId" value={preferred} disabled={busy} aria-describedby={base + '-preferred-hint'} onChange={e => setPreferred(e.target.value)}><option value="">No preference</option>{templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+            <small id={base + '-preferred-hint'}>{templatesFailed ? 'The template list could not be loaded. You can still submit without a preference.' : 'Franchising staff make the final choice and may change it.'}</small>
+          </div></div></fieldset>
+        </>}
         {extra}
         {error && <p role="alert" className="ops-message amber">{error}</p>}
         {shown && Object.keys(errors).length > 0 && <p role="status" className="ops-entry-summary">{Object.keys(errors).length} {Object.keys(errors).length === 1 ? 'field needs' : 'fields need'} a look before you can continue.</p>}
