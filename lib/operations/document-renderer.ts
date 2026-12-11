@@ -32,7 +32,7 @@ function prepareProfile() {
 function pathExecutables(): string[] {
   if (process.platform === 'win32') return [];
   return (process.env.PATH || '').split(path.delimiter).filter(Boolean)
-    .flatMap(dir => ['soffice', 'libreoffice'].map(name => path.join(dir, name)));
+    .flatMap(dir => ['soffice', 'libreoffice'].map(name => path.join(/* turbopackIgnore: true */ dir, name)));
 }
 function officePath() {
   return [process.env.RMC2_OFFICE_EXECUTABLE,
