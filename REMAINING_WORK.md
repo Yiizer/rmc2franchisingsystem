@@ -80,6 +80,16 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## Portal round, PO feedback 2026-12-11 afternoon (up to commit `9beac5d` on branch `portal-round`, live on deployment `rmc2-preview-ib9u6wrk6`, aliased to rmc2-test)
+
+- Revision "Different template / plan" and Submit inquiry's preferred template are picked from cards: name, short description, Select. No preview, no customizing. A revision that ticks it must name an active template; staff see it preselected and named in the banner, the owner sees it in their history.
+- Revision dialog: the large gaps between the checkboxes are fixed (a shared label spacing rule and the phone input height).
+- "Closed" is now "Archives", with All / Released / Declined / Expired / Transferred tabs and server counts. A released proposal whose protection ended reads "Expired".
+- The Organizations page is hidden (switch `RMC2_ORGANIZATIONS_PAGE=on` brings it back). Organization review inside an inquiry keeps working.
+- Customize was already replaced by "Attach proposal" in Task 6; the screenshot showing Customize came from a browser tab opened before the 13:54 deploy.
+- No migration needed. Local: typecheck, lint (0 errors), build (0 warnings), 16 in-process suites, 10 HTTP/browser suites pass. Smoke (read-only): home 200, workspace and bootstrap 401 without a session.
+- Not done yet: removing the fictional records on TEST (27 inquiries listed, waiting for the PO's go-ahead); Task 10 (no staff imports) is being built.
+
 ## Portal round, group 3 (part): Tasks 5–9 (2026-12-11; up to commit `92a6b7c` on branch `portal-round`, live on deployment `rmc2-preview-7xloh8htn`, aliased to rmc2-test)
 
 - Tasks 5–9 of `docs/superpowers/plans/2026-12-10-portal-round-no-email-revisions.md`. Task 10 (no staff imports) is not built yet. No migration needed.
