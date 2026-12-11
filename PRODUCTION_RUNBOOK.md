@@ -27,9 +27,8 @@ Vercel and Supabase dashboards and in git-ignored env files. Decisions behind th
       **[client]**:
   - a Vercel team;
   - a Supabase organisation.
-- [ ] The client has approved: the cutover date, the sample PDFs and templates, the email signature, the branch
-      answers and the real staff list (name, role, email). **[client]**
-- [ ] The dedicated company franchising mailbox exists, with an app password for the app's sign-in. **[client]**
+- [ ] The client has approved: the cutover date, the sample PDFs and templates, the branch answers and the real staff list (name, role, email). **[client]**
+- [ ] The dedicated company franchising mailbox exists, with an app password for the app's sign-in (used for Forgot password emails; proposal/decline emails are off by default, behind `RMC2_PROPOSAL_EMAIL=on`, and inbox import is off by default, behind `RMC2_INBOX_IMPORT=on`). **[client]**
 
 ## 1. Supabase production project
 
@@ -67,8 +66,7 @@ Vercel and Supabase dashboards and in git-ignored env files. Decisions behind th
    The app's own limits stay in place behind it.
 5. Before deploying forgot-password: apply `supabase/migrations/20261210000000_password_resets.sql` to the **TEST Supabase project before the TEST deploy**, and to production before the production deploy (the code expects the table; its rollback note is in the file). Set `RMC2_APP_URL`. The reset email is the one email the system still sends, whatever `RMC2_PROPOSAL_EMAIL` says, so every account needs a real mailbox: **[PO]** checks the account list before go-live. On the TEST version (`RMC2_MAIL_ENV=staging`) reset links go to the test redirect inbox, not to the account holder.
 6. Before deploying the IT console: apply `supabase/migrations/20261129000000_health_events.sql` (the code expects the table). With Pro, a 5-minute schedule for the health sample can be added (PO approval).
-7. Pro runs the daily cron in `vercel.json`. For every-minute inbox checks, change the schedule to `* * * * *`
-   (Pro only).
+7. Pro runs the daily cron in `vercel.json` (health sample and protection reminders; inbox import stays skipped unless `RMC2_INBOX_IMPORT=on`). If inbox import is ever turned on later, change the schedule to `* * * * *` (Pro only).
 
 ### Environment variables (production)
 
@@ -83,7 +81,9 @@ Vercel and Supabase dashboards and in git-ignored env files. Decisions behind th
 | `RMC2_STORAGE_BUCKET`, `RMC2_STORAGE_PREFIX` | the private bucket; empty or `production` |
 | `RMC2_CONVERTER_URL`, `RMC2_CONVERTER_SECRET`, `RMC2_CONVERTER_STORAGE_HOST` | the production converter |
 | `RMC2_APP_URL` | the public address of this deployment, for example `https://rmc2-franchising.example.com` (https only; no path). **Required for forgot-password**: reset links are built only from this value, never from the request, and no reset mail is sent while it is unset |
-| `RMC2_MAIL_MODE` | `smtp` |
+| `RMC2_MAIL_MODE` | `smtp` (used for Forgot password; proposal/decline emails stay off unless `RMC2_PROPOSAL_EMAIL=on`) |
+| `RMC2_PROPOSAL_EMAIL` | **leave unset (off by default)**. Approved proposals are released in the Division Head / SOA portal and declines/details are delivered in the app; set `on` only to re-enable the old email path |
+| `RMC2_INBOX_IMPORT` | **leave unset (off by default)**. Set `on` only to re-enable reading incoming inquiries from the email inbox |
 | `RMC2_MAIL_ENV` | `production`, **only at go-live** (see 5). Until then `staging`, with `RMC2_MAIL_REDIRECT_TO` set |
 | `RMC2_MAIL_LIVE_CONFIRM` | set only at go-live **[PO]** |
 | `RMC2_SMTP_HOST`, `RMC2_SMTP_PORT`, `RMC2_SMTP_USER`, `RMC2_SMTP_APP_PASSWORD` | the company franchising mailbox. The password is secret |
@@ -130,10 +130,10 @@ templates and the staff accounts.
 1. Deploy `main` to production (`vercel deploy --prod` in the production project). **[PO]**
 2. While mail is still in staging, run these checks:
    - `scripts/roles-check-online.mjs`, pointed at the production URL with the real accounts' test sign-ins;
-   - one inquiry end to end, ending at the redirect inbox.
+   - one inquiry end to end: approve and confirm the proposal appears in the Division Head / SOA portal (and verify one Forgot password email lands in the staging redirect inbox).
 3. Switch mail to live: `RMC2_MAIL_ENV=production` and `RMC2_MAIL_LIVE_CONFIRM`, then redeploy. **[PO]**
    The "TEST VERSION" login badge disappears on its own.
-4. Send one real proposal to an agent who knows it is coming, and check the Sent folder.
+4. Verify one Forgot password email reaches a real staff mailbox (proposal emails remain off by default, behind `RMC2_PROPOSAL_EMAIL=on`).
 
 ## 6. After go-live
 

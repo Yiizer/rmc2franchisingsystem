@@ -2,7 +2,7 @@
 
 ## What the application enforces
 
-- Original forms, progress-report attachments, generated proposals and local email files are stored under the private `RMC2_DATA_DIR`, outside `public/`.
+- Original forms, progress-report attachments, generated proposals and local email files (password reset, historical records, or the optional email path) are stored under the private `RMC2_DATA_DIR`, outside `public/`.
 - Private originals and local databases are excluded from Git. The GitHub repository currently contains application code, not the working files or records.
 - File routes require an active authenticated staff session. Deactivated and expired sessions cannot retrieve files. An inquiry ID or copied download URL does not grant public access.
 - All active franchising staff can view inquiries and their files, as required by the shared workspace. The employee handling lease limits editing, not viewing. Supervisors/administrators control false-positive duplicate reviews.
@@ -10,7 +10,7 @@
 - Original form, saved PDF/Word/email, archived-master and progress-report retrievals are recorded in the SQLite `file_access` table with the staff ID, inquiry ID, file kind and timestamp. Access events do not change the inquiry, handler or approval version. Original template retrievals are logged separately.
 - Progress reports accept PDF/PNG/JPEG attachments up to 7 MB, check their file signatures, use generated private filenames, and retain the uploaded bytes. These checks are not a malware scanner.
 - Progress-report recording and duplicate decisions retain the actor, timestamps and reason/reference in the audit history.
-- AI assistance and email delivery are still simulated/local test features. No live AI provider receives these files through the current app.
+- By default, approved proposals are released in the Division Head / SOA portal, and declines and missing-details requests are delivered in the app. The only outbound email sent by default is Forgot password. The older proposal and decline email path is off by default, behind `RMC2_PROPOSAL_EMAIL=on`, and inbound email import is off by default, behind `RMC2_INBOX_IMPORT=on`. No live AI provider receives these files through the current app.
 - All data files go through one storage layer. By default (`RMC2_STORAGE=local`) they stay under `RMC2_DATA_DIR` as described above. With `RMC2_STORAGE=supabase` they live in a private Supabase Storage bucket instead: the bucket must not be public (the admin health check reports a public bucket as unhealthy), the Supabase secret key is used by the server only and is never sent to the browser, and Supabase encrypts stored data at rest. Staff still reach files only through the authenticated, access-logged routes above.
 
 ## Password reset by email
@@ -39,9 +39,9 @@ These deployment measures are based on [OWASP file upload guidance](https://chea
 ## Client protection rules
 
 - A client registration is separate from the employee editing lease. Client ownership belongs to the agent recorded on the inquiry.
-- The first successful proposal delivery or request-for-details reply starts 30 consecutive days. Failed sends, approval alone, browsing and staff edits do not start or extend the countdown. The current send event is a local-test delivery, not a live Gmail confirmation.
-- Further outgoing replies do not silently extend an existing deadline. A progress report from the registered agent resets it to the report's sent timestamp plus 30 days. The original start date remains available.
-- Staff record the report after checking its sender, sent date, reference and progress summary. The sender must match the registered agent email. Future, stale and out-of-window report dates are rejected. Recording a report after protection has expired is rejected; it cannot reclaim a client from a new agent. Live mailbox ingestion is not implemented yet.
+- The first proposal release in the portal or in-app details request starts 30 consecutive days (in the old email path, off by default behind `RMC2_PROPOSAL_EMAIL=on`, the first successful proposal email starts it). Failed sends, approval alone, browsing and staff edits do not start or extend the countdown.
+- Further updates do not silently extend an existing deadline. An approved progress report filed by the Division Head or SOA in the portal resets protection to 30 days from the approval date. The original start date remains available.
+- Division Heads and SOAs file progress reports in the portal for Head or Supervisor approval; future, stale and out-of-window dates and post-expiry renewals are rejected. Inbound mailbox ingestion is off by default, behind `RMC2_INBOX_IMPORT=on`.
 - Repeating the same report request is idempotent. Reports keep the recording employee, receipt timestamp, reference, summary and optional original attachment.
 - Completed work is never held: a record whose proposal was approved (including sending or email-failed) or whose protection has started is treated as registered and stays clear even if its client details match another registration. Such matches are shown only as informational "also registered" overlaps and block nothing. A newer request from another agent stays on hold until the first claim is closed or its protection expires.
 - On expiry the old inquiry appears in **Archives** and becomes read-only for preparation. The original workflow status, forms, reports, emails, decisions and submission versions remain intact. Another agent may submit a new form, but processing waits for an approving supervisor to approve the new registration. A staff-verified BOR is a separate transfer path.
