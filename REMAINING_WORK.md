@@ -80,6 +80,17 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## Portal round, PO design interview 2026-12-12 (up to commit `7205ddd` on branch `portal-round`, live on deployment `rmc2-preview-d1stopquv`, aliased to rmc2-test)
+
+- Division Heads / SOAs: no Templates tab. The template picker (Submit inquiry, Request a revision) uses plan-family chips and compact cards; in a revision the current template is marked "Current" and can't be picked (also refused by the server).
+- Heads and approving Supervisors release their own work without a second approval: "Release to Division Head / SOA" after preparing, "Save & release" after editing a submitted proposal, behind a confirm dialog with the review checks. The audit says so, the other approvers get a heads-up, the preparer is told when their work was edited. Employees still send to a supervisor.
+- Progress reports: Approval Queue cards open a review panel (report, attachment previewed inline, client, Filed by, agent, protection, released proposal with Open proposal PDF, earlier reports); Approve / Reject only there; next / previous; the inquiry opens the same panel.
+- Revision requests can be closed without changes by a Head / approving Supervisor, with a reason the owner sees.
+- Approval status panel shows Filed by; Settings shows email templates only while proposal email is on.
+- Alignment clean-up across the Division Head / SOA screens and the staff Inquiries / Archives lists (before/after screenshots in the Antigravity worktree `test-results/owner-layout/`), guarded by `scripts/test-owner-layout-browser.mjs`.
+- No migration needed. Local: typecheck, lint (0 errors), build (0 warnings), 19 in-process and 12 HTTP/browser suites pass. Smoke (read-only): home 200, workspace and bootstrap 401 without a session.
+- Legacy browser scripts still on the old email-era UI (need a rewrite, not run): `test-workspace-upgrade-browser.mjs`, `test-browser.mjs`, `test-submitted-pdf.mjs`, `test-franchising-ux-browser.mjs`, `test-pinned-proposal-sidebar.mjs`.
+
 ## Portal round, PO feedback 2026-12-11 afternoon (up to commit `9beac5d` on branch `portal-round`, live on deployment `rmc2-preview-ib9u6wrk6`, aliased to rmc2-test)
 
 - Revision "Different template / plan" and Submit inquiry's preferred template are picked from cards: name, short description, Select. No preview, no customizing. A revision that ticks it must name an active template; staff see it preselected and named in the banner, the owner sees it in their history.
