@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type R
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import { philippinePhone } from '@/lib/operations/proposal-fields';
 import { api } from './operations-common';
+import { OwnerTemplatePicker, useOwnerTemplates } from './operations-owner-template-picker';
 import './operations-inquiry-entry.css';
 
 // Item 7: "Upload form" (the existing file flow, passed in) or "Fill in details" (typed fields, POST intake-fields). The server turns the typed
@@ -57,13 +58,9 @@ export default function InquiryEntry({ variant, emailOn = false, upload, onCreat
     return '';
   };
   // Division Head / SOA only: a required character reference (staff-only, never on the proposal) and an optional preferred template.
-  const [reference, setReference] = useState({ referenceName: '', referencePhone: '' }), [preferred, setPreferred] = useState(''), [templates, setTemplates] = useState<{ id: string; name: string }[]>([]), [templatesFailed, setTemplatesFailed] = useState(false);
-  useEffect(() => {
-    if (!owner) return;
-    let active = true;
-    api<{ templates: { id: string; name: string }[] }>('my-templates').then(r => { if (active) setTemplates(r.templates); }).catch(() => { if (active) setTemplatesFailed(true); });
-    return () => { active = false; };
-  }, [owner]);
+  const [reference, setReference] = useState({ referenceName: '', referencePhone: '' }), [preferred, setPreferred] = useState('');
+  // Picked from cards with the name and a short description only, like the owner's Templates page (PO 2026-12-11).
+  const picker = useOwnerTemplates(owner);
   const referenceProblem = (key: 'referenceName' | 'referencePhone'): string => {
     if (!owner) return '';
     const value = reference[key].trim();
@@ -126,11 +123,8 @@ export default function InquiryEntry({ variant, emailOn = false, upload, onCreat
               {message && <small id={id + '-err'} className="ops-entry-error" role="alert">{message}</small>}
             </div>;
           })}</div></fieldset>
-          <fieldset className="ops-entry-group"><legend>Preferred template</legend><div className="ops-entry-grid"><div className="ops-entry-field wide">
-            <label htmlFor={base + '-preferred'}>Preferred template (optional)</label>
-            <select id={base + '-preferred'} name="preferredTemplateId" value={preferred} disabled={busy} aria-describedby={base + '-preferred-hint'} onChange={e => setPreferred(e.target.value)}><option value="">No preference</option>{templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
-            <small id={base + '-preferred-hint'}>{templatesFailed ? 'The template list could not be loaded. You can still submit without a preference.' : 'Franchising staff make the final choice and may change it.'}</small>
-          </div></div></fieldset>
+          <div className="ops-entry-group"><OwnerTemplatePicker allowNone templates={picker.templates} error={picker.error ? 'The template list could not be loaded. You can still submit without a preference.' : ''} onRetry={picker.retry}
+            value={preferred} onChange={setPreferred} disabled={busy} legend="Preferred template (optional)" hint="Franchising staff make the final choice and may change it." /></div>
         </>}
         {extra}
         {error && <p role="alert" className="ops-message amber">{error}</p>}

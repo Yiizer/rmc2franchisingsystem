@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { AppError, allUsers, audit, inquiry, notify, persist, transaction } from './database';
+import { AppError, allUsers, audit, catalog, inquiry, notify, persist, transaction } from './database';
 import { visibleOwnerIds } from './owner-access';
 import { lockedInquiry } from './inquiry-index';
 import { assertClientReady } from './client-service';
@@ -17,7 +17,11 @@ const keys = REVISION_ITEMS.map(item => item.key) as [RevisionItem, ...RevisionI
 const inputSchema = z.object({
   items: z.array(z.enum(keys)).min(1, 'Tick at least one thing to change.').max(REVISION_ITEMS.length).refine(list => new Set(list).size === list.length, 'Each item can be ticked once.'),
   note: z.string().trim().min(REVISION_NOTE_MIN, `Write at least ${REVISION_NOTE_MIN} characters about what to change.`).max(REVISION_NOTE_MAX, `The note must be ${REVISION_NOTE_MAX} characters or fewer.`),
-}).strict();
+  /** Required with "Different template / plan", refused without it. */
+  templateId: z.string().trim().max(100).optional(),
+}).strict()
+  .refine(body => !body.items.includes('template') || !!body.templateId, { message: 'Choose the template you want.', path: ['templateId'] })
+  .refine(body => body.items.includes('template') || !body.templateId, { message: 'Tick Different template / plan to choose a template.', path: ['templateId'] });
 const notFound = () => new AppError('Not found', 404);
 const labelOf = (key: RevisionItem) => REVISION_ITEMS.find(item => item.key === key)?.label || key;
 
@@ -29,6 +33,9 @@ const labelOf = (key: RevisionItem) => REVISION_ITEMS.find(item => item.key === 
 export async function requestRevision(id: string, user: Staff, input: unknown): Promise<OwnerClient> {
   if (!canFileProgressReport(user)) throw new AppError('Only the Division Head or SOA who owns this client can request a revision.', 403);
   const body = inputSchema.parse(input);
+  // Same rule as the preferred template on Submit inquiry: one of the active templates the owner can see on their Templates page.
+  const template = body.templateId ? (await catalog()).find(item => item.id === body.templateId && item.active) : undefined;
+  if (body.templateId && !template) throw new AppError('Choose one of the listed templates.', 400);
   const early = await inquiry(id).catch(() => { throw notFound(); });
   if (!early.ownerId || !(await visibleOwnerIds(user)).has(early.ownerId)) throw notFound();
   const saved = await transaction(async () => {
@@ -38,10 +45,12 @@ export async function requestRevision(id: string, user: Staff, input: unknown): 
     if (blocked) throw new AppError(blocked, 409);
     await assertClientReady(record, false, false, 'a revision can be requested');
     const latest = deliveredSubmission(record)!, at = new Date().toISOString(), revision = record.revision, handled = [...record.handledBy];
-    const request: RevisionRequest = { id: randomUUID(), at, by: user.id, items: body.items, note: body.note, fromVersion: latest.version, status: 'open' };
+    const request: RevisionRequest = { id: randomUUID(), at, by: user.id, items: body.items, note: body.note, ...(template ? { templateId: template.id, templateName: template.name } : {}), fromVersion: latest.version, status: 'open' };
+    // The picked template is preselected for staff, exactly like a preference on Submit inquiry: marked as the owner's choice, and staff can change it.
+    if (template) record.templateId = record.preferredTemplateId = template.id;
     record.revisionRequests = [...(record.revisionRequests || []), request];
     record.status = 'Revision requested';
-    const labels = body.items.map(labelOf).join(', ');
+    const labels = body.items.map(key => key === 'template' && template ? labelOf(key) + ' (' + template.name + ')' : labelOf(key)).join(', ');
     const onBehalf = record.ownerId !== user.id ? ' on behalf of ' + (record.ownerAgent?.name || 'the SOA') : '';
     audit(record, user, `Revision requested${onBehalf} on v${latest.version}: ${labels}. Note: ${body.note}`);
     record.handledBy = handled; // an owner never becomes one of the staff who handled the client

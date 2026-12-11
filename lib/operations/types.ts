@@ -40,7 +40,7 @@ export const REVISION_ITEMS: { key: RevisionItem; label: string }[] = [
   { key: 'content', label: 'Proposal content' }, { key: 'template', label: 'Different template / plan' },
 ];
 export const REVISION_NOTE_MIN = 10, REVISION_NOTE_MAX = 2000;
-export type RevisionRequest = { id: string; at: string; by: string; items: RevisionItem[]; note: string; fromVersion: number; status: 'open'|'done'|'cancelled'; doneAt?: string; doneVersion?: number; cancelledAt?: string; cancelledReason?: string };
+export type RevisionRequest = { id: string; at: string; by: string; items: RevisionItem[]; note: string; /** With the 'template' item: the template the owner picked (PO 2026-12-11); the name is kept as it was then. */ templateId?: string; templateName?: string; fromVersion: number; status: 'open'|'done'|'cancelled'; doneAt?: string; doneVersion?: number; cancelledAt?: string; cancelledReason?: string };
 /** The revision request still waiting for a new released version, if any. */
 export const openRevisionRequest = (record: Pick<InquiryRecord, 'revisionRequests'>): RevisionRequest | undefined => record.revisionRequests?.find(item => item.status === 'open');
 /** A closed client can no longer be revised: withdraws the open request (persist() calls it on every save, like cancelStaleDetailsRequest). Idempotent. */

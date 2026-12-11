@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import ExcelJS from 'exceljs';
 const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190';
@@ -43,7 +44,9 @@ ok('Fixture: released, owner can request a revision',rec.status==='Sent'&&(await
 ok('Fixture: the released proposal is in Archives › Released',(await archivesIds('Released')).includes(rec.id));
 const pdf1=await pdfOf('soa',rec.id);ok('Fixture: the owner opens the released PDF',pdf1.status===200&&pdf1.bytes.length>1000);
 const expiresBefore=rec.protection.expiresAt;
-const asked=await ask('soa',rec.id,{items:['company','content','template'],note:NOTE});
+const sameTemplate=(await call('soa','my-templates')).templates.find(t=>t.id==='d024'); // "Different template / plan" needs a pick; the current one keeps later steps unchanged
+assert.ok(sameTemplate,'D024 is an active template');
+const asked=await ask('soa',rec.id,{items:['company','content','template'],note:NOTE,templateId:sameTemplate.id});
 let after=row(rec.id);
 ok('Owner requests a revision: status Revision requested, one open request with the ticked items',after.status==='Revision requested'&&after.revisionRequests.length===1&&after.revisionRequests[0].status==='open'&&JSON.stringify(after.revisionRequests[0].items)==='["company","content","template"]'&&after.revisionRequests[0].note===NOTE&&after.revisionRequests[0].fromVersion===1&&after.revisionRequests[0].by==='soa');
 ok('The response is the owner client: status label, request listed with labels, no new request allowed',asked.client.status==='Revision requested'&&asked.client.canRequestRevision===false&&asked.client.revisionRequests[0].items.map(i=>i.label).join('|')==='Account name|Proposal content|Different template / plan'&&!('by' in asked.client.revisionRequests[0]));
@@ -160,7 +163,34 @@ ok('A new request can follow a closed one',row(rec.id).revisionRequests.length==
   ];
   for(const [name,body] of bad){const refused=await ask('soa',fresh.id,body,400);assert.ok(refused.error,name);}
   ok('Empty items, bad items or a note outside 10–2000 characters → 400',row(fresh.id).status==='Sent'&&!row(fresh.id).revisionRequests);
-  await ask('soa',fresh.id,{items:['proposalDate','addresseeTitle','addressee','addresseePosition','company','address','agentName','agentPhone','content','template'],note:'x'.repeat(2000)});
+  const anyTemplate=(await call('soa','my-templates')).templates[0];
+  await ask('soa',fresh.id,{items:['proposalDate','addresseeTitle','addressee','addresseePosition','company','address','agentName','agentPhone','content','template'],note:'x'.repeat(2000),templateId:anyTemplate.id});
   ok('All ten items and a 2000-character note are accepted',row(fresh.id).revisionRequests[0].items.length===10&&row(fresh.id).revisionRequests[0].note.length===2000);
 }
+
+// 9. "Different template / plan": the owner picks a template by name and description (PO 2026-12-11).
+{
+  const listed=(await call('soa','my-templates')).templates;
+  ok('The owner picks from names and descriptions only',listed.length>=2&&listed.every(t=>Object.keys(t).sort().join()==='description,id,name'));
+  const wanted=listed.find(t=>t.id!=='d024')||listed[1];
+  const pick=await released('template-pick');
+  for(const [label,body,message] of [
+    ['template ticked, none chosen',{items:['template'],note:NOTE},'Choose the template you want.'],
+    ['a template without the box ticked',{items:['address'],note:NOTE,templateId:wanted.id},'Tick Different template / plan to choose a template.'],
+    ['an unknown template',{items:['template'],note:NOTE,templateId:'no-such-template'},'Choose one of the listed templates.'],
+  ]){const refused=await ask('soa',pick.id,body,400);ok('Different template refused: '+label,JSON.stringify(refused).includes(message)&&row(pick.id).status==='Sent'&&!row(pick.id).revisionRequests);}
+  const inactive=(await call('emerson','bootstrap')).templates.find(t=>t.active===false);
+  assert.ok(inactive,'the catalog has an inactive template to test with (D091-D093 are retired)');
+  await ask('soa',pick.id,{items:['template'],note:NOTE,templateId:inactive.id},400);ok('An inactive template is refused',!row(pick.id).revisionRequests&&!listed.some(t=>t.id===inactive.id));
+  const client=(await ask('soa',pick.id,{items:['template','content'],note:NOTE,templateId:wanted.id})).client;
+  const saved=row(pick.id),request=saved.revisionRequests.at(-1);
+  ok('The request keeps the picked template',request.templateId===wanted.id&&request.templateName===wanted.name);
+  ok('It is preselected for staff as the owner\'s choice',saved.templateId===wanted.id&&saved.preferredTemplateId===wanted.id);
+  ok('The audit names the template',saved.history.some(h=>h.action.includes('Different template / plan ('+wanted.name+')')));
+  ok('The owner sees the template in their request history',client.revisionRequests[0].template===wanted.name);
+  ok('The preparer is told which template',(await call('cryssa','bootstrap')).notifications.some(n=>n.inquiryId===pick.id&&n.title==='Revision requested'&&n.message.includes(wanted.name)));
+  ok('The released proposal is untouched until the new version is released',(await pdfOf('soa',pick.id)).status===200&&saved.submissions.at(-1).generated.templateId==='d024');
+}
+const sources={revision:readFileSync('app/operations-owner-revision.tsx','utf8'),entry:readFileSync('app/operations-inquiry-entry.tsx','utf8'),picker:readFileSync('app/operations-owner-template-picker.tsx','utf8')};
+ok('Owners pick templates from cards, not a list: no preview, customize or file links',/OwnerTemplatePicker/.test(sources.revision)&&/OwnerTemplatePicker allowNone/.test(sources.entry)&&!/<select[^>]*preferred/i.test(sources.entry)&&!/Preview|Customize|href=/.test(sources.picker));
 process.stdout.write(`\n${checks.length} checks passed.\n`);

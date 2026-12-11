@@ -83,14 +83,18 @@
 .ops-oc-reports .ops-pad>p{margin:0}
 .ops-oc-desktop-only{display:inline-flex;align-items:center;gap:6px}
 /* File report + submit */
-.ops-file-report{display:grid;gap:14px}
+.ops-file-report{display:grid;gap:14px;align-content:start} /* rows keep their height when the phone sheet is taller than the form */
 .ops-file-report label,.ops-file-field{display:grid;gap:6px}
 .ops-file-report textarea,.ops-file-report input:not([type=file]){font-size:16px}
 .ops-reason-hint{font-size:var(--ops-text-xs);color:var(--ops-muted)}
-.ops-revision-items{display:grid;gap:8px;border:1px solid var(--ops-line);border-radius:var(--ops-radius);padding:10px 14px;margin:0;min-width:0}
+.ops-revision-items{display:grid;gap:8px;align-content:start;border:1px solid var(--ops-line);border-radius:var(--ops-radius);padding:10px 14px;margin:0;min-width:0}
 .ops-revision-items legend{font-size:var(--ops-text-sm);font-weight:600;padding:0 6px}
 .ops-revision-item{display:flex!important;align-items:center;gap:10px;min-height:32px;cursor:pointer}
 .ops-revision-item input{width:18px;height:18px;flex:none}
+/* Stacked labels here are list rows, not form fields: no shared label+label spacing, and the checkbox keeps its size on phones (the row is the tap target). */
+.ops-revision-items .ops-revision-item,.ops-oc-picker-grid .ops-oc-picker-card{margin-top:0}
+.ops-revision-items .ops-revision-item input{min-height:0}
+@media (max-width:760px){.ops-revision-items .ops-revision-item{min-height:44px}}
 .ops-revision-history{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .ops-revision-history li{display:grid;gap:4px;padding:10px 12px;border:1px solid var(--ops-line);border-radius:var(--ops-radius)}
 .ops-revision-history small{color:var(--ops-muted)}
@@ -212,3 +216,22 @@
 .ops-oc-sent svg{flex:none;margin-top:2px}
 .ops-oc-sent:focus{outline:3px solid var(--ops-orange);outline-offset:3px}
 @media(max-width:760px){.ops-oc-details-form .ops-btn{width:100%;justify-content:center;min-height:44px}}
+
+/* Template picker (Division Head / SOA): name, short description and Select. No preview or customizing (PO 2026-12-11). */
+.ops-oc-picker{border:0;margin:0;padding:0;min-width:0;display:grid;gap:8px}
+.ops-oc-picker legend{font-size:var(--ops-text-sm);font-weight:600;padding:0;margin-bottom:2px}
+.ops-oc-picker-hint{margin:0;color:var(--ops-muted);font-size:var(--ops-text-sm)}
+.ops-oc-picker-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;max-height:min(420px,55dvh);overflow:auto;padding:2px}
+.ops-oc-picker-card{position:relative;display:flex!important;flex-direction:column;gap:6px;padding:14px;border:1px solid var(--ops-line);border-radius:var(--ops-card-radius);background:var(--ops-surface);cursor:pointer;min-width:0}
+.ops-oc-picker-card b{font-size:var(--ops-text);line-height:1.3;overflow-wrap:anywhere}
+.ops-oc-picker-card small{color:var(--ops-muted);font-size:var(--ops-text-sm);line-height:1.4;flex:1}
+.ops-oc-picker-card:hover{border-color:var(--ops-navy)}
+.ops-oc-picker-card:focus-within{outline:2px solid var(--ops-navy);outline-offset:2px}
+.ops-oc-picker-card.selected{border:2px solid var(--ops-done);padding:13px;background:var(--ops-done-tint)}
+.ops-oc-picker-select{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;margin-top:4px;border:1px solid var(--ops-navy);border-radius:var(--ops-radius);background:var(--dk-bg--ops-navy,var(--ops-navy));color:var(--dk-text-ffffff,#ffffff);font-weight:600;font-size:var(--ops-text-sm)}
+.ops-oc-picker-card.selected .ops-oc-picker-select{background:var(--dk-bg-d7efdf,#d7efdf);color:var(--dk-text-155e3b,#155e3b);border-color:var(--dk-line-7ab893,#7ab893)}
+.ops-oc-picker-card.none:not(.selected) .ops-oc-picker-select{background:transparent;color:var(--ops-ink);border-color:var(--ops-line)}
+.ops-oc-picker.invalid .ops-oc-picker-grid{outline:2px solid var(--ops-error);outline-offset:2px;border-radius:var(--ops-card-radius)}
+.ops-oc-picker-state{display:flex;flex-wrap:wrap;align-items:center;gap:10px;color:var(--ops-muted);font-size:var(--ops-text-sm)}
+.ops-oc-picker-state p{margin:0}
+@media (max-width:640px){.ops-oc-picker-grid{grid-template-columns:1fr;max-height:none}.ops-oc-picker-select{min-height:44px}}
