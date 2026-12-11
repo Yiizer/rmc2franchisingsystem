@@ -549,3 +549,11 @@ Format: **Decision** — why — where it applies.
   "AI check did not run: no readable text" and does not block). Same terms across a group is shown side by side for people to
   compare. It only flags; people decide.
 - **Delivery:** each piece goes to the TEST version as soon as it is reviewed and checked, not as one big release.
+
+## 2026-12-11: Who an inquiry belongs to, and no staff imports (PO)
+
+- **Two people on every inquiry.** The **agent** found the client. The **Division Head or SOA** filed the inquiry ("Filed by") and receives every update: details requests, released proposals and revisions. Staff screens show both clearly, e.g. "Agent: Ana · Filed by: Ben (Division 3)".
+- **Protection is unchanged for now.** The 30-day protection is still counted the way it is today (for the filing Division Head / SOA account). Whether protection should follow the agent instead is a later decision. This round changes labels only.
+- **Agent name is required** on the owner's Submit inquiry. The agent's mobile is optional.
+- **No staff imports.** Inquiries come only through the Division Head / SOA Submit inquiry, so every inquiry is linked to its filer automatically. Staff no longer import forms. The import code stays behind a switch that is off by default, for tests only. The manual owner link stays only for old inquiries that were never linked.
+- **Details requests** never need a choice of recipient: they always go to the Division Head / SOA who filed the inquiry. The confirmed reason note stays optional.
