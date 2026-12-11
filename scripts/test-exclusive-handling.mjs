@@ -6,7 +6,7 @@ import {DatabaseSync} from 'node:sqlite';
 import path from 'node:path';
 import {existsSync} from 'node:fs';
 import {chromium} from 'playwright-core';
-const base='http://127.0.0.1:5190',out='test-results/exclusive-handling';await mkdir(out,{recursive:true});
+const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190',out='test-results/exclusive-handling';await mkdir(out,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(existsSync),headless:true});
 const checks=[],errors=[];let page,db;
 const pass=message=>{checks.push(message);console.log('PASS '+message);};
@@ -16,7 +16,7 @@ const activity=(ctx,id,tab,action)=>ctx.request.post(base+'/api/operations/inqui
 const payload=r=>({revision:r.revision,fields:r.fields,templateId:r.templateId,notes:r.notes,email:r.email,emailOverrides:r.emailOverrides});
 async function current(ctx,id){return (await state(ctx)).inquiries.find(r=>r.id===id);}
 async function open(ctx,r){const p=await ctx.newPage();p.on('pageerror',e=>errors.push(e.message));await p.goto(base);await navigate(p,'Inquiries');await p.getByRole('link',{name:'Open '+r.fields.company,exact:true}).filter({hasText:r.id}).click();return p;}
-/* Template step (2026-11 UI): suggested cards by default, "View all templates" opens the library with a plan-family filter. Cards are <article aria-label=name> with Preview / Select template / Customize buttons. */
+/* Template step (2026-12 UI): suggested cards by default, "View all templates" opens the library with a plan-family filter. Cards are <article aria-label=name> with Preview / Select template / Attach proposal buttons. */
 async function card(p,name){const c=p.getByRole('article',{name,exact:true});if(await c.count())return c;const all=p.getByRole('button',{name:/View all templates/});if(await all.count())await all.click();for(const f of await p.getByRole('group',{name:'Filter by plan family'}).getByRole('button').all()){await f.click();if(await c.count())return c;}throw Error('Template card not found: '+name);}
 async function until(fn){for(let i=0;i<80;i++){if(await fn())return;await new Promise(r=>setTimeout(r,200));}throw Error('State did not settle');}
 async function preview(p){await p.locator('.ops-doc-preview[aria-busy="false"]').waitFor({timeout:120000});assert.equal(await p.locator('.ops-doc-preview [role="alert"]').count(),0);}
@@ -41,7 +41,7 @@ try{
  await activity(c,r.id,ct2,'leave');assert.equal((await activity(j,r.id,jt,'start')).status(),200);
  await activity(c,r.id,ct2,'heartbeat');assert.equal((await state(c)).activity.find(a=>a.inquiryId===r.id).userId,'jefferson');
  pass('Closing one owner tab preserves their other tab; outsiders and late heartbeats cannot release or steal a lock');
- db=new DatabaseSync(path.resolve(out,'qa-data/rmc2.sqlite'));
+ db=new DatabaseSync(path.join(process.env.RMC2_DATA_DIR||path.resolve(out,'qa-data'),'rmc2.sqlite'));
  db.prepare('UPDATE inquiry_activity SET seen_at=? WHERE inquiry_id=?').run(new Date(Date.now()-185000).toISOString(),r.id);
  await activity(j,r.id,jt,'heartbeat');assert.equal((await activity(c,r.id,ct,'start')).status(),200);
  assert.equal((await j.request.post(base+'/api/operations/inquiries/'+r.id+'/save',{data:payload(r)})).status(),423);
@@ -50,7 +50,7 @@ try{
  await page.getByRole('button',{name:'Start handling',exact:true}).click();await page.getByText(/^Handling: you/).waitFor();
  await viewer.getByText('Cryssa Kate Aban is handling this inquiry',{exact:true}).waitFor();assert.equal(await viewer.getByRole('button',{name:'Help alongside',exact:true}).count(),0);
  await viewer.getByRole('button',{name:'View submitted form',exact:true}).click();await viewer.getByRole('dialog',{name:'Agent submitted form'}).waitFor();await viewer.getByRole('button',{name:'Close dialog',exact:true}).click();
- await viewer.getByRole('button',{name:/Choose template/}).click();assert.equal(await viewer.getByLabel('Proposal template',{exact:true}).count(),0);await viewer.locator('.ops-locked-reason').waitFor();const vc=viewer.locator('.ops-template-card').first();assert.equal(await vc.getByRole('button',{name:/^Preview /}).isEnabled(),true);assert.equal(await vc.getByRole('button',{name:/^Select /}).isDisabled(),true);assert.equal(await vc.getByRole('button',{name:/^Customize /}).isDisabled(),true);
+ await viewer.getByRole('button',{name:/Choose template/}).click();assert.equal(await viewer.getByLabel('Proposal template',{exact:true}).count(),0);await viewer.locator('.ops-locked-reason').waitFor();const vc=viewer.locator('.ops-template-card').first();assert.equal(await vc.getByRole('button',{name:/^Preview /}).isEnabled(),true);assert.equal(await vc.getByRole('button',{name:/^Select /}).isDisabled(),true);assert.equal(await vc.getByRole('button',{name:/^Attach a finished PDF for /}).isDisabled(),true);
  await vc.getByRole('button',{name:/^Preview /}).click();await preview(viewer);assert.equal(await viewer.getByLabel('Client / addressee',{exact:true}).isDisabled(),true);assert.equal(await viewer.getByRole('button',{name:'Save details',exact:true}).count(),0);
  await viewer.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();await viewer.screenshot({path:out+'/locked-workspace.png'});
  pass('Viewer sees a lock banner and can inspect the form and templates, with all preparation controls disabled');
@@ -63,11 +63,11 @@ try{
  await page.reload();await navigate(page,'Inquiries');await page.getByRole('columnheader',{name:'Handler',exact:true}).waitFor();
  const row=page.getByRole('link',{name:'Open '+r.fields.company,exact:true}).filter({hasText:r.id});assert.match(await row.locator('td[data-label="Handler"]').textContent(),/^JSJefferson Silot( · [^V]*)?View only$/);await row.screenshot({path:out+'/current-handler-column.png'});
  pass('Inquiry lists show one current handler instead of accumulated historical contributors');
- await (await card(viewer,'BureauHealth 7K & 5K · Standard')).getByRole('button',{name:/^Customize /}).click();await viewer.locator('[data-custom-block]').first().waitFor();
+ await viewer.getByRole('button',{name:'Continue to preview',exact:true}).click();await preview(viewer);
  r=await current(j,r.id);await row.click();await page.getByRole('button',{name:/Preview & approval/}).click();await preview(page);
- assert.equal(await page.getByRole('button',{name:'Edit document',exact:true}).isDisabled(),true);assert.equal(await page.locator('[contenteditable="true"]').count(),0);assert.equal(await page.getByLabel('Client / addressee',{exact:true}).isDisabled(),true);assert.equal(await page.getByRole('button',{name:'Prepare PDF & email',exact:true}).count(),0);
+ assert.equal(await page.locator('[contenteditable="true"]').count(),0);assert.equal(await page.getByLabel('Client / addressee',{exact:true}).isDisabled(),true);assert.equal(await page.getByRole('button',{name:/^Prepare PDF/}).count(),0);assert.equal(await page.getByRole('button',{name:/^Attach a finished PDF for /}).count(),0);
  await page.locator('.ops-doc-toolbar').evaluate(e=>window.scrollBy(0,e.getBoundingClientRect().top-64));const before=await page.locator('.ops-doc-fields').evaluate(e=>e.getBoundingClientRect().top);await page.getByRole('region',{name:'Scrollable proposal document',exact:true}).evaluate(e=>e.scrollTop=1800);assert.equal(await page.locator('.ops-doc-fields').evaluate(e=>e.getBoundingClientRect().top),before);
- pass('Saved customized proposals remain visible but not editable, with independent PDF scrolling');
+ pass('Saved proposal drafts remain visible but not editable, with independent PDF scrolling');
  await viewer.getByRole('button',{name:'Release to queue',exact:true}).click();await page.getByRole('button',{name:'Start handling',exact:true}).waitFor();await page.getByRole('button',{name:'Start handling',exact:true}).click();await page.getByText(/^Handling: you/).waitFor();
  await page.getByLabel('Client / addressee',{exact:true}).fill('Unsaved recovery value');
  db.prepare('UPDATE inquiry_activity SET seen_at=? WHERE inquiry_id=?').run(new Date(Date.now()-185000).toISOString(),r.id);

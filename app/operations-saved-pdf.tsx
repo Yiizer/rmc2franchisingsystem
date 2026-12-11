@@ -17,9 +17,9 @@ export function usePhoneWidth(){
 
 /** Phones: a sent proposal is final, so show a short file card instead of drawing every page with pdf.js. */
 /** `wordHref` is left out for an attached proposal (a finished PDF has no Word file). */
-export function SentProposalCard({src,wordHref,filename,pageCount}:{src:string;wordHref?:string;filename:string;pageCount?:number}){
-  return <div className="ops-sent-file-card" role="region" aria-label="Sent proposal file">
-    <div className="ops-sent-file-name"><FileText size={22} aria-hidden="true"/><span><b>{filename}.pdf</b><small>{pageCount?pageCount+' pages · ':''}Sent to the agent</small></span></div>
+export function SentProposalCard({src,wordHref,filename,pageCount,emailOn=false}:{src:string;wordHref?:string;filename:string;pageCount?:number;emailOn?:boolean}){
+  return <div className="ops-sent-file-card" role="region" aria-label={emailOn?'Sent proposal file':'Released proposal file'}>
+    <div className="ops-sent-file-name"><FileText size={22} aria-hidden="true"/><span><b>{filename}.pdf</b><small>{pageCount?pageCount+' pages · ':''}{emailOn?'Sent to the agent':'Released in the portal'}</small></span></div>
     <a className="ops-btn primary" href={src} target="_blank" rel="noreferrer">Open PDF</a>
     {wordHref&&<a className="ops-btn secondary" href={wordHref}><Download size={15}/>Word</a>}
   </div>;

@@ -3,7 +3,9 @@
 This is the one checklist of what is left. Decisions and reasons: `TEAM_DECISIONS.md`. Cutover steps: `PRODUCTION_RUNBOOK.md`.
 The dated sections below this list are the history of what was done and how it was checked.
 
-## TO-DO TO GO-LIVE (2026-11-13)
+## TO-DO TO GO-LIVE (2026-11-13; updated 2026-12-11 for portal-only delivery)
+
+> **PO decision (2026-12-10/11):** Approved proposals are now released in the Division Head / SOA portal, and declines and missing-details requests are delivered in the app. The only email sent by default is Forgot password. The older proposal/decline email path is **off by default, behind `RMC2_PROPOSAL_EMAIL=on`**, and inbound email import is **off by default, behind `RMC2_INBOX_IMPORT=on`**. Items below referencing email sending or inbox checks apply only to Forgot password unless those switches are explicitly turned on.
 
 **PO** = Product Owner, **client** = RMC2, **dev** = done in this repo. Monday 16 Nov is a real beta on the test version;
 production must be fully working by Tuesday 24 Nov.
@@ -18,13 +20,13 @@ production must be fully working by Tuesday 24 Nov.
 
 ### A. Before the beta on Monday 16 Nov
 - [ ] **PO:** send the company franchising mailbox (address and app password), due Sat 14 Nov.
-- [ ] **dev:** switch live email on with it:
+- [ ] **dev:** switch live email on with it (for Forgot password; proposal/decline email stays off by default behind `RMC2_PROPOSAL_EMAIL=on`):
   - SMTP settings, `RMC2_MAIL_ENV=production`, `RMC2_MAIL_LIVE_CONFIRM`, caps 60/hour and 300/day;
-  - deploy, then send one test email to an address the PO chooses. **[PO go-ahead]**
-- [ ] **PO decision:** the first check of a new mailbox reads its **last 14 days** and imports any franchise forms it finds by itself. Import those, or start from the switch-over?
+  - deploy, then send one Forgot password test email to an address the PO chooses. **[PO go-ahead]**
+- [ ] **PO decision (only if `RMC2_INBOX_IMPORT=on`, off by default):** the first check of a new mailbox reads its **last 14 days** and imports any franchise forms it finds by itself. Import those, or start from the switch-over?
 - [ ] **PO:** send the real staff list (name, role, email; division for Division Heads and SOAs).
 - [ ] **dev:** create the accounts with temporary passwords, switch off the 6 demo accounts, and delete the 4 `check.` accounts.
-- [ ] **client:** the email signature. **dev:** put it in the email templates.
+- [ ] **client (only if `RMC2_PROPOSAL_EMAIL=on`, off by default):** the email signature. **dev:** put it in the email templates.
 - [ ] **PO:** send testers the shareable link (`test-results/online-credentials/SHARE-LINK.txt`), their sign-in, and a note to use **Report a problem** for anything wrong.
 - [ ] **PO decision, risks of running real work on the test setup:**
   - Vercel Hobby is for non-commercial use;
@@ -38,7 +40,7 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] **dev:** read Problem reports and App errors every day; fix and deploy the same day; test each fix.
 - [ ] **dev:** try it on real phones (iPhone Safari, Android Chrome).
 - [ ] **dev:** run the Admin's "Unused stored files" scan and delete after 24 hours. Leftovers are expected from the clear-out of 2026-11-13.
-- [ ] **dev:** watch the email send counts against the caps; watch for "uncertain" sends and confirm them.
+- [ ] **dev:** watch the Forgot password email send counts against the caps (and proposal emails only if `RMC2_PROPOSAL_EMAIL=on`, off by default).
 
 ### C. Production setup, 18–21 Nov
 - [ ] **client:** create the Vercel Pro team and the Supabase Pro organisation and invite us, **by Wed 18 Nov at the latest**.
@@ -51,7 +53,7 @@ production must be fully working by Tuesday 24 Nov.
   - production env vars (runbook table);
   - the PDF converter project;
   - the Firewall rate-limit rule on sign-in;
-  - the inbox cron every minute;
+  - the inbox cron every minute (only if `RMC2_INBOX_IMPORT=on`, off by default);
   - new phone-notification keys.
 - [ ] **PO decision:** a custom domain (for example `franchising.<client domain>`) or the `vercel.app` address; and whether production also sits behind Vercel protection.
 - [x] **dev:** write the TEST → production move script (runbook §4); done 2026-11-13, rehearsed on made-up data. It skips fictional records and demo accounts, keeps the counter, and copies the files under the same keys.
@@ -69,7 +71,7 @@ production must be fully working by Tuesday 24 Nov.
 ### E. Go-live, Tue 24 Nov **[PO]**
 - [ ] Freeze TEST: mail back to staging, and staff stop work.
 - [ ] Back up TEST, move the real data to production, and verify it.
-- [ ] Deploy `main` to production, switch production mail live, and send one test email.
+- [ ] Deploy `main` to production, switch production mail live (for Forgot password; proposal email stays off by default behind `RMC2_PROPOSAL_EMAIL=on`), and verify one Forgot password email and one portal proposal release.
 - [ ] Staff move to the production address; check every account can sign in.
 
 ### F. After go-live

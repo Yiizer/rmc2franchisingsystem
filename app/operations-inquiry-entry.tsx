@@ -14,7 +14,7 @@ const GROUPS: { title: string; fields: Spec[] }[] = [
     { key: 'industry', label: 'Nature of business' }, { key: 'branch', label: 'Branch' },
     { key: 'address', label: 'Address', wide: true }, { key: 'requestDate', label: 'Request date', kind: 'date' }] },
   { title: 'Agent and contact', fields: [
-    { key: 'agentName', label: 'Agent name' }, { key: 'agentEmail', label: 'Agent email (replies go here)', kind: 'email', auto: 'email' },
+    { key: 'agentName', label: 'Agent name' }, { key: 'agentEmail', label: 'Agent email', kind: 'email', auto: 'email' },
     { key: 'agentPhone', label: 'Agent mobile', kind: 'tel', hint: 'For example 0917 123 4567' }, { key: 'contactName', label: 'Client contact' },
     { key: 'contactEmail', label: 'Client email', kind: 'email' }, { key: 'contactPhone', label: 'Client mobile', kind: 'tel', hint: 'For example 0917 123 4567' },
     { key: 'contactPosition', label: 'Client position' }, { key: 'addressee', label: 'Proposal addressee' }, { key: 'addresseePosition', label: 'Addressee position' }] },
@@ -37,16 +37,16 @@ const uuid = (): string => {
 };
 
 /** Without `upload`, only the fill-in form is shown (no tabs), as on the Division Head / SOA Submit inquiry page. */
-type Props = { variant: 'staff' | 'owner'; upload?: ReactNode; onCreated: (result: unknown) => void | Promise<void>; ownerId?: string | null; extra?: ReactNode; onCancel?: () => void; onBusyChange?: (busy: boolean) => void; submitLabel?: string; initial?: Record<string, string>; endpoint?: string;
+type Props = { variant: 'staff' | 'owner'; emailOn?: boolean; upload?: ReactNode; onCreated: (result: unknown) => void | Promise<void>; ownerId?: string | null; extra?: ReactNode; onCancel?: () => void; onBusyChange?: (busy: boolean) => void; submitLabel?: string; initial?: Record<string, string>; endpoint?: string;
   /** Division Head / SOA (PO, 2026-11-19): `locked` is the SOA's own branch (shown, not editable); `options` are a Division Head's branches to pick from. */
   branch?: { locked?: string; options?: string[] } };
 
-export default function InquiryEntry({ variant, upload, onCreated, ownerId, extra, onCancel, onBusyChange, submitLabel, initial, endpoint = 'intake-fields', branch }: Props) {
+export default function InquiryEntry({ variant, emailOn = false, upload, onCreated, ownerId, extra, onCancel, onBusyChange, submitLabel, initial, endpoint = 'intake-fields', branch }: Props) {
   const [tab, setTab] = useState<'upload' | 'fill'>(upload ? 'upload' : 'fill'), [values, setValues] = useState<Record<string, string>>(() => ({ requestDate: manilaToday(), ...initial, ...(branch?.locked ? { branch: branch.locked } : {}) })), [shown, setShown] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [key] = useState(uuid); // once per time the form is opened: a double click or a retry replays the same inquiry
   const base = useId(), form = useRef<HTMLFormElement>(null), owner = variant === 'owner';
   const locked = branch?.locked, picks = branch?.options?.length ? branch.options : undefined;
-  const groups = useMemo(() => GROUPS.map(g => ({ ...g, fields: g.fields.filter(f => !(owner && f.key === 'agentEmail')).map(f => f.key === 'branch' && picks ? { ...f, kind: 'select' as const, options: picks } : owner && f.key === 'agentName' ? { ...f, hint: 'The agent who found this client.' } : f) })), [owner, picks]);
+  const groups = useMemo(() => GROUPS.map(g => ({ ...g, fields: g.fields.filter(f => !(owner && f.key === 'agentEmail')).map(f => f.key === 'agentEmail' ? { ...f, label: emailOn ? 'Agent email (replies go here)' : 'Agent email' } : f.key === 'branch' && picks ? { ...f, kind: 'select' as const, options: picks } : owner && f.key === 'agentName' ? { ...f, hint: 'The agent who found this client.' } : f) })), [owner, picks, emailOn]);
   const required = (spec: Spec) => spec.key === 'company' || spec.key === 'agentName' || (spec.key === 'branch' && !!picks) || (!owner && spec.key === 'agentEmail'); // agent name: required for owners too (PO 2026-12-11); their mobile stays optional
   const problem = (spec: Spec): string => {
     const value = (values[spec.key] || '').trim();

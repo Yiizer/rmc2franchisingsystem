@@ -59,8 +59,8 @@ await check('workspace payload (both branches) carries mail status and the gmail
   assert.ok(!JSON.stringify(smtp).includes('"pw"') && !JSON.stringify(smtp.mail).includes('smtp.example.test'));
 });
 await check('email validation: documentIssues and save-time rejection', async () => {
-  for (const bad of ['a@b.com,c@d.com', 'a@b.com;c@d.com', '<a@b.com>', 'a b@c.com', 'a@b.com\r\nBcc: x@y.com']) assert.ok(types.documentIssues({ agentEmail: bad }).includes('Valid agent reply email'), bad);
-  assert.ok(!types.documentIssues({ agentEmail: 'agent@client.test' }).includes('Valid agent reply email'));
+  for (const bad of ['a@b.com,c@d.com', 'a@b.com;c@d.com', '<a@b.com>', 'a b@c.com', 'a@b.com\r\nBcc: x@y.com']) assert.ok(types.documentIssues({ agentEmail: bad }).includes('Valid agent email'), bad);
+  assert.ok(!types.documentIssues({ agentEmail: 'agent@client.test' }).includes('Valid agent email'));
   const id = await fresh('draft'), rec = await inquiry(id);
   const draft = async over => ({ revision: (await inquiry(id)).revision, fields: { ...rec.fields, ...over.fields }, templateId: '', notes: '', email: { ...rec.email, ...over.email }, emailOverrides: over.email ? ['to'] : [] });
   for (const bad of ['a@b.com,c@d.com', 'a@b.com;c@d.com', '<a@b.com>', 'a b@c.com']) await status(async () => svc.saveDraft(id, emp, await draft({ fields: { agentEmail: bad } })), 400);

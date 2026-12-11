@@ -15,7 +15,7 @@ try{
   const {context,page}=await account('cryssa');
   await page.getByRole('button',{name:'Import agent form',exact:true}).click();
   assert.ok((await page.getByLabel('Filled franchise form',{exact:true}).getAttribute('accept')).includes('.pdf'));
-  await page.getByLabel('Agent sender email',{exact:true}).fill('agent.pdf@example.com');
+  await page.getByLabel('Agent email',{exact:true}).fill('agent.pdf@example.com');
   await page.getByLabel('Filled franchise form',{exact:true}).setInputFiles({name:'Agent submitted request.pdf',mimeType:'application/pdf',buffer:original});
   await page.getByRole('button',{name:'Create inquiry',exact:true}).click();await page.getByRole('heading',{name:'Review the agent’s form',exact:true}).waitFor();
   let state=await (await context.request.get(base+'/api/operations/bootstrap')).json(),record=state.inquiries.find(inquiry=>inquiry.source.filename==='Agent submitted request.pdf');assert.ok(record);
