@@ -218,6 +218,14 @@ try {
   await expectRows('Expired', [expired.id, held.id], [released.id, declined.id, transferred.id, active.id]);
   await expectRows('Transferred', [transferred.id], [released.id, expired.id, held.id, declined.id, active.id]);
   pass('Clicking each of the five tabs shows only matching rows and preserves search');
+  // A released proposal whose protection ended reads "Expired", not "Released" (PO 2026-12-11); the one still under a held report stays Released.
+  await expectRows('Expired', [expired.id, held.id], [released.id, declined.id, transferred.id, active.id]);
+  const chipOf = async id => (await page.locator('.ops-inq-table tbody tr[role="link"]').filter({ hasText: id }).locator('.ops-badge').first().textContent())?.trim();
+  assert.equal(await chipOf(expired.id), 'Expired', 'an expired released proposal is labelled Expired');
+  assert.equal(await chipOf(held.id), 'Released', 'a held release past its end stays Released while the report is reviewed');
+  await expectRows('Released', [released.id], [expired.id, held.id, declined.id, transferred.id, active.id]);
+  assert.equal(await chipOf(released.id), 'Released');
+  pass('Expired released proposals are labelled Expired; live ones stay Released');
 
   assert.deepEqual(errors, [], 'no browser JS errors');
   pass('No browser JavaScript errors');

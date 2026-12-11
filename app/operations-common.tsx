@@ -30,7 +30,8 @@ export const filedByDetail=(person:Pick<Staff,'role'|'division'>)=>(person.divis
 export const initials=(name:string)=>name.split(' ').map(w=>w[0]).slice(0,2).join('');
 /** Owner/staff-facing name of a workflow status: a released proposal reads "Released" (the stored status stays "Sent"). */
 export const statusLabel=(value:string)=>value==='Sent'?'Released':value==='Sent today'?'Released today':value;
-export function Status({value}:{value:WorkflowStatus}){const tone=value==='Needs correction'?'red':value==='Revision requested'?'amber':value==='Preparing proposal'?'preparing':value==='New inquiry'?'blue':value==='Sent'?'green':['Awaiting approval','Supervisor editing'].includes(value)?'purple':value.includes('failed')||value==='Waiting for agent details'?'amber':'slate';return <span className={'ops-badge '+tone}><span className="ops-dot"/>{statusLabel(value)}</span>;}
+/** `expired`: a released proposal whose protection has ended reads "Expired" (Archives › Expired, PO 2026-12-11); the stored status stays Sent. */
+export function Status({value,expired=false}:{value:WorkflowStatus;expired?:boolean}){if(expired)return <span className="ops-badge slate"><span className="ops-dot"/>Expired</span>;const tone=value==='Needs correction'?'red':value==='Revision requested'?'amber':value==='Preparing proposal'?'preparing':value==='New inquiry'?'blue':value==='Sent'?'green':['Awaiting approval','Supervisor editing'].includes(value)?'purple':value.includes('failed')||value==='Waiting for agent details'?'amber':'slate';return <span className={'ops-badge '+tone}><span className="ops-dot"/>{statusLabel(value)}</span>;}
 export function Modal({title,onClose,children,wide=false,drawer=false}:{title:string;onClose:()=>void;children:React.ReactNode;wide?:boolean;drawer?:boolean}){
   const dialog=useRef<HTMLElement>(null),close=useRef(onClose);useLayoutEffect(()=>{close.current=onClose;});
   useEffect(()=>{
