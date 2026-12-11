@@ -50,27 +50,40 @@ export function attachedBaseName(name: string) {
   return base || 'Attached proposal';
 }
 
-// The inspection runs in a worker thread (lib/operations/attached-pdf-worker.mjs, traced into the API function by next.config.ts)
-// with its own heap limits and a hard timeout that terminates it, so a hostile PDF cannot stall or exhaust the server.
+// The inspection runs in a worker thread (lib/operations/attached-pdf-worker.mjs) with its own heap limits and a hard timeout that
+// terminates it, so a hostile PDF cannot stall or exhaust the server. The build (Turbopack) replaces this `new Worker(path)` with a
+// bundled worker chunk, so production does not read the path below from disk; `next dev` and plain Node do. The TEST deploy is the
+// check that the bundled worker starts: a text PDF attaches with text 'yes', and a worker that cannot start answers 503.
 const WORKER_FILE = path.join(process.cwd(), 'lib/operations/attached-pdf-worker.mjs');
 const WORKER_LIMITS = { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 64 };
-const MAX_WORKERS = 2;
+const MAX_WORKERS = 2, MAX_WAITING = 8;
 const CHECK_UNAVAILABLE = 'The PDF could not be checked right now. Try again in a minute.';
 type WorkerMessage = { stage: 'ready' } | { stage: 'load'; pages?: number; error?: string } | { stage: 'text'; text: 'yes' | 'none'; reason: string; error?: string };
 // Log codes only, never file content or error messages. attach-text-lib-failed (pdf.js did not load) is a deploy problem;
 // attach-text-none is a file without readable text (a scan).
 const TEXT_LOG: Record<string, [code: string, level: 'info' | 'warn' | 'error']> = {
   found: ['', 'info'], 'no-text': ['attach-text-none', 'info'], 'lib-failed': ['attach-text-lib-failed', 'error'],
-  'read-failed': ['attach-text-read-failed', 'warn'], 'too-large': ['attach-text-too-large', 'warn'], undecodable: ['attach-text-undecodable', 'warn'],
+  'read-failed': ['attach-text-read-failed', 'warn'], 'too-large': ['attach-text-too-large', 'warn'], undecodable: ['attach-text-undecodable', 'warn'], 'resave-failed': ['attach-text-resave-failed', 'warn'],
 };
 const log = (level: 'info' | 'warn' | 'error', code: string, detail?: string) => console[level]('[attached-proposal] ' + code + (detail ? ' ' + detail.replace(/[^\w.-]/g, '').slice(0, 60) : ''));
 
+const CANCELLED = 'The request was cancelled.';
 let running = 0;
-const queue: (() => void)[] = [];
-async function withWorkerSlot<T>(work: () => Promise<T>): Promise<T> {
-  if (running >= MAX_WORKERS) await new Promise<void>(resolve => queue.push(resolve));
+const queue: { start: () => void }[] = [];
+/** At most 2 inspections at a time and 8 waiting; more waiters answer 503. A waiter whose request is aborted leaves the queue. */
+async function withWorkerSlot<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) throw new AppError(CANCELLED, 400);
+  if (running >= MAX_WORKERS) {
+    if (queue.length >= MAX_WAITING) { log('warn', 'attach-queue-full'); throw new AppError(CHECK_UNAVAILABLE, 503); }
+    await new Promise<void>((resolve, reject) => {
+      const waiter = { start: () => { signal?.removeEventListener('abort', leave); resolve(); } };
+      const leave = () => { const at = queue.indexOf(waiter); if (at >= 0) queue.splice(at, 1); reject(new AppError(CANCELLED, 400)); };
+      signal?.addEventListener('abort', leave, { once: true });
+      queue.push(waiter);
+    });
+  }
   running++;
-  try { return await work(); } finally { running--; queue.shift()?.(); }
+  try { return await work(); } finally { running--; queue.shift()?.start(); }
 }
 
 /** Page count (pdf-lib, strict) and whether any of the first 50 pages has readable text (pdf.js). A load-stage failure, timeout or
@@ -115,14 +128,14 @@ function inspectInWorker(bytes: Buffer): Promise<{ pageCount: number; text: 'yes
 }
 
 /** Size, the %PDF- signature, then the worker: pdf-lib (page count) and pdf.js (readable text). The file is read once, after the cheap size checks. */
-export async function inspectAttachedPdf(file: File) {
+export async function inspectAttachedPdf(file: File, signal?: AbortSignal) {
   if (file.size === 0) throw new AppError(ATTACH_COPY.empty, 400);
   if (file.size > ATTACH_MAX_BYTES) throw new AppError(ATTACH_COPY.tooLarge, 400);
   const bytes = Buffer.from(await file.arrayBuffer());
   if (bytes.length === 0) throw new AppError(ATTACH_COPY.empty, 400);
   if (bytes.length > ATTACH_MAX_BYTES) throw new AppError(ATTACH_COPY.tooLarge, 400);
   if (bytes.subarray(0, 5).toString('latin1') !== '%PDF-') throw new AppError(ATTACH_COPY.notPdf, 400);
-  const { pageCount, text } = await withWorkerSlot(() => inspectInWorker(bytes));
+  const { pageCount, text } = await withWorkerSlot(() => inspectInWorker(bytes), signal);
   return { bytes, pageCount, text, sha: sha256(bytes) };
 }
 
@@ -169,14 +182,14 @@ const supervisorNotice = async (record: InquiryRecord, user: Staff, message: str
   if (submitter && submitter !== user.id) await notify(record, 'Supervisor changed the attached proposal', message, [submitter]);
 };
 
-export async function attachProposal(id: string, user: Staff, input: { revision: number; file: File }): Promise<InquiryRecord> {
+export async function attachProposal(id: string, user: Staff, input: { revision: number; file: File; signal?: AbortSignal }): Promise<InquiryRecord> {
   canPrepare(user);
   if (!Number.isInteger(input.revision)) throw new AppError('The request could not be read.', 400);
   if (!(input.file instanceof File)) throw new AppError(ATTACH_COPY.choose, 400);
   if (input.file.size > ATTACH_MAX_BYTES) throw new AppError(ATTACH_COPY.tooLarge, 400);
   // Who may attach is checked before the file is read, so nobody else can make the server parse PDFs; the transaction checks again.
   await mayChange(await inquiry(id), user, input.revision);
-  const pdf = await inspectAttachedPdf(input.file);
+  const pdf = await inspectAttachedPdf(input.file, input.signal);
   const key = 'generated/' + randomUUID() + '.pdf', base = attachedBaseName(input.file.name);
   await files().put(key, pdf.bytes, { contentType: MIME.pdf, mode: 'create' }); // never inside the transaction
   let drop = '', record: InquiryRecord;

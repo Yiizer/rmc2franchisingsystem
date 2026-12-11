@@ -1,8 +1,9 @@
 import type { NextConfig } from "next";
 // The private proposal templates (resources/private, not in git) are bundled into the API function only
 // (never public/); CLI deploys upload them from this PC via .vercelignore.
-// Attached proposal PDFs are inspected in a worker thread (lib/operations/attached-pdf-worker.mjs). The build bundles it with pdf-lib;
-// pdf.js is external, and its legacy build and fake-worker module are traced in explicitly (they are loaded with import()).
+// Attached proposal PDFs are inspected in a worker thread (lib/operations/attached-pdf-worker.mjs). Turbopack replaces the worker's
+// path with a bundled worker chunk (pdf-lib inside it), so the file itself is not read in production; pdf.js is external, and its
+// legacy build and fake-worker module are traced in explicitly (they are loaded with import()). The TEST deploy is the check.
 const attachedPdfWorker=['./lib/operations/attached-pdf-worker.mjs','./node_modules/pdfjs-dist/legacy/build/pdf.mjs','./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs'];
 // Security headers on every response (security review 2026-11-13). Framing is allowed only from the app itself: the
 // inquiry page shows an agent's submitted PDF from the app's own file route in an <iframe>.

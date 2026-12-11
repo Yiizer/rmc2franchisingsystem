@@ -1,20 +1,23 @@
 // Attach proposal replaces Customize (PO 2026-12-10). Staff use the template as is or attach a finished PDF; customizing is gone.
 // Run against the isolated QA server on 5190 started with RMC2_DATA_DIR=test-results/attached-proposal/qa-data RMC2_SEED_DEMO=1 and
-// RMC2_PROPOSAL_EMAIL unset (off). Fixtures are [TEST] records only; every PDF is generated here with pdf-lib (never a real proposal).
+// RMC2_PROPOSAL_EMAIL unset (off), its output written to a file named by RMC2_SERVER_LOG. Fixtures are [TEST] records only; every PDF is generated here with pdf-lib (never a real proposal).
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import ExcelJS from 'exceljs';
 import PizZip from 'pizzip';
-import { PDFDocument, PDFName, PDFRawStream, StandardFonts } from 'pdf-lib';
+import { PDFArray, PDFDocument, PDFName, PDFRawStream, StandardFonts } from 'pdf-lib';
 const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190';
 if(!/^http:\/\/(127\.0\.0\.1|localhost):(5190|5194|5195)$/.test(base))throw new Error('Use an isolated localhost QA instance on port 5190, 5194 or 5195.');
 const data=path.resolve(process.env.RMC2_DATA_DIR||'test-results/attached-proposal/qa-data');
 if(data===path.resolve('.data'))throw new Error('Never run this against the working .data directory.');
+// The server's output file (RMC2_SERVER_LOG): the bypass checks read the worker's reason codes from it (codes only, no content).
+const serverLog=process.env.RMC2_SERVER_LOG;if(!serverLog||!existsSync(serverLog))throw new Error('Set RMC2_SERVER_LOG to the QA server output file.');
+const logCount=code=>readFileSync(serverLog,'utf8').split('\n').filter(line=>line.includes('[attached-proposal] '+code)).length;
 const sessions={},checks=[],tabs={};
 const ok=(name,test=true)=>{assert.ok(test,name);checks.push(name);process.stdout.write('PASS '+name+'\n');};
 async function call(user,route,body,expected=200){const response=await fetch(base+'/api/operations/'+route,{method:body===undefined?'GET':'POST',headers:{...(sessions[user]?{Cookie:sessions[user]}:{}),...(body instanceof FormData||body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});if(route==='login'&&response.ok)sessions[user]=response.headers.get('set-cookie').split(';')[0];const value=(response.headers.get('content-type')||'').includes('json')?await response.json():Buffer.from(await response.arrayBuffer());assert.equal(response.status,expected,route+': '+(Buffer.isBuffer(value)?'(bytes)':JSON.stringify(value).slice(0,400)));return value;}
@@ -249,5 +252,51 @@ async function chunkedAttach(record,form){
     ok('The server kept answering during the '+kind+' PDF ('+(answeredAt-started)+' ms)',Array.isArray(meanwhile.templates)&&answeredAt-started<5000);
     if(kind==='heavy')ok(`Another request was answered while the worker was still inspecting (${answeredAt-started} ms < ${at-started} ms)`,answeredAt<at);
   }
+}
+
+// ---- Fix round 2: pdf.js reads only what the size check measured ----
+/** (a) A page /Contents Flate bomb that claims /Subtype /Image: pdf.js reads page content whatever its Subtype says. */
+async function imageContentPdf(mb){
+  const doc=await PDFDocument.create(),page=doc.addPage();page.drawText('[TEST] image content',{x:50,y:700,size:14,font:await doc.embedFont(StandardFonts.Helvetica)});
+  const data=await bomb('',mb,'');page.node.set(PDFName.of('Contents'),doc.context.register(PDFRawStream.of(doc.context.obj({Type:'XObject',Subtype:'Image',Width:1,Height:1,ColorSpace:'DeviceGray',BitsPerComponent:8,Filter:'FlateDecode',Length:data.length}),data)));
+  return Buffer.from(await doc.save({useObjectStreams:false}));
+}
+/** (b) Duplicate object numbers: a bomb defines the page content's object number first, the real (text) stream defines it again
+ * later, and the cross-reference table points at the bomb. pdf-lib keeps the last definition; pdf.js on these bytes would read the bomb. */
+async function duplicatePdf(mb){
+  const doc=await PDFDocument.create();doc.addPage().drawText('[TEST] measured copy',{x:50,y:700,size:14,font:await doc.embedFont(StandardFonts.Helvetica)});
+  const bytes=Buffer.from(await doc.save({useObjectStreams:false}));
+  const contents=(await PDFDocument.load(bytes)).getPage(0).node.get(PDFName.of('Contents')),number=(contents instanceof PDFArray?contents.get(0):contents).objectNumber;
+  const data=await bomb('',mb,''),first=bytes.indexOf('\n1 0 obj')+1;
+  const object=Buffer.concat([Buffer.from(`${number} 0 obj\n<< /Length ${data.length} /Filter /FlateDecode >>\nstream\n`,'latin1'),data,Buffer.from('\nendstream\nendobj\n','latin1')]),shift=object.length;
+  const out=Buffer.concat([bytes.subarray(0,first),object,bytes.subarray(first)]);
+  const xref=out.lastIndexOf('\nxref\n')+6,size=Number(/^0 (\d+)\n/.exec(out.subarray(xref,xref+20).toString('latin1'))[1]),entries=out.indexOf('\n',xref)+1;
+  for(let n=0;n<size;n++){const at=entries+n*20;if(out[at+17]!==0x6e)continue;out.write(String(n===number?first:Number(out.subarray(at,at+10).toString('latin1'))+shift).padStart(10,'0'),at,'latin1');}
+  const sx=out.lastIndexOf('startxref\n')+10,end=out.indexOf('\n',sx);
+  return Buffer.concat([out.subarray(0,sx),Buffer.from(String(Number(out.subarray(sx,end).toString('latin1'))+shift),'latin1'),out.subarray(end)]);
+}
+{
+  for(const [kind,make] of [['image-content',imageContentPdf],['duplicate',duplicatePdf]]){
+    const record=await prepared('bypass '+kind),pdf=await make(400),tooLarge=logCount('attach-text-too-large');
+    const started=Date.now();
+    const attaching=attach('cryssa',record,pdf,'[TEST] bypass.pdf').then(value=>({value,at:Date.now()}));
+    await new Promise(resolve=>setTimeout(resolve,20));
+    const meanwhile=await call('emerson','bootstrap'),answeredAt=Date.now();
+    const {value,at}=await attaching;
+    ok('The server kept answering during the '+kind+' bypass PDF ('+(answeredAt-started)+' ms)',Array.isArray(meanwhile.templates)&&answeredAt-started<5000);
+    if(kind==='image-content')ok(`A page-content bomb marked /Subtype /Image is measured: text 'none', reason too-large, ${at-started} ms`,value.generated.attached.text==='none'&&logCount('attach-text-too-large')===tooLarge+1&&at-started<5000);
+    // The bomb holds only spaces; 'yes' shows pdf.js read the measured (last, text) definition, never the bomb the xref points at.
+    else ok(`With duplicate object numbers pdf.js reads only the measured copy: text 'yes', no bomb decoded, ${at-started} ms`,value.generated.attached.text==='yes'&&logCount('attach-text-too-large')===tooLarge&&at-started<5000);
+    ok('The stored '+kind+' file is the original bytes',sha(await staffPdf(value.id))===sha(pdf));
+  }
+}
+
+// At most 2 inspections run and 8 wait; further attaches are turned away with 503 (the route shows its generic 5xx copy). One person handles an inquiry at a time, so the
+// 13 concurrent attaches go to one inquiry: the first to commit wins, the other inspected ones meet the revision check (409).
+{
+  const pdf=await bombPdf('heavy',60),record=await prepared('queue');
+  const results=await Promise.all(Array.from({length:13},async()=>{const response=await fetch(base+'/api/operations/inquiries/'+record.id+'/attach-proposal',{method:'POST',headers:{Cookie:sessions.cryssa},body:attachForm(record,pdf,'[TEST] queue.pdf')});return {status:response.status,body:await response.json()};}));
+  const count=status=>results.filter(result=>result.status===status).length;
+  ok(`A full inspection queue answers 503 (${count(503)} turned away, ${count(200)} attached, ${count(409)} stale of 13)`,count(503)>=1&&count(200)===1&&count(503)+count(200)+count(409)===13&&results.filter(result=>result.status===503).every(result=>/^We could not complete this request/.test(result.body.error)));
 }
 process.stdout.write(`\n${checks.length} checks passed.\n`);

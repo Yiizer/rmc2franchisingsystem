@@ -262,7 +262,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
   if(route[0]==='inquiries'&&route[1]&&route[2]==='attach-proposal'&&route.length===3){
     const form=await resolveUploads(user,await readAttachForm(request)),file=form.get('file'),revision=form.get('revision'); // bounded: a Content-Length, or a small upload-reference form
     if(!(file instanceof File))throw new AppError(ATTACH_COPY.choose,400);
-    return response({inquiry:await withHistoricalHold(await attachProposal(route[1],user,{revision:typeof revision==='string'&&/^\d{1,12}$/.test(revision)?Number(revision):NaN,file}))});
+    return response({inquiry:await withHistoricalHold(await attachProposal(route[1],user,{revision:typeof revision==='string'&&/^\d{1,12}$/.test(revision)?Number(revision):NaN,file,signal:request.signal}))});
   }
   if(route[0]==='inquiries'&&route[1]){const id=route[1],action=route[2],body=await json(request);
     if(action==='activity')return response(await updateInquiryActivity(id,user,tokenHash(request.cookies.get('rmc2_session')!.value),body));
