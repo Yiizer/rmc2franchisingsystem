@@ -59,11 +59,11 @@ export default function MyClients({ division = false, clients, loading, error, o
       <div className="ops-oc-toolbar">
         <label className="ops-oc-search"><Search size={17} aria-hidden="true" /><input aria-label="Search my clients" placeholder="Search by client name…" value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} /></label>
         <label className="ops-oc-sort"><span className="sr-only">Sort clients</span><select aria-label="Sort" value={sort} onChange={e => { setSort(e.target.value as Sort); setPage(1); }}><option value="activity">Sort: Latest activity</option><option value="ending">Protection ending soonest</option><option value="name">Client A–Z</option></select></label>
+        {division && all.length > 0 && <>
+          <label className="ops-oc-filter"><span className="sr-only">Submitted by</span><select aria-label="Submitted by" value={by} onChange={e => { setBy(e.target.value); setPage(1); }}><option value="">Submitted by: everyone</option>{people.map(p => <option key={p} value={p}>{p}</option>)}</select></label>
+          <label className="ops-oc-filter"><span className="sr-only">Branch</span><select aria-label="Branch" value={branch} onChange={e => { setBranch(e.target.value); setPage(1); }}><option value="">Branch: all</option>{places.map(p => <option key={p} value={p}>{p}</option>)}</select></label>
+        </>}
       </div>
-      {division && all.length > 0 && <div className="ops-oc-filterbar">
-        <label><span className="sr-only">Submitted by</span><select aria-label="Submitted by" value={by} onChange={e => { setBy(e.target.value); setPage(1); }}><option value="">Submitted by: everyone</option>{people.map(p => <option key={p} value={p}>{p}</option>)}</select></label>
-        <label><span className="sr-only">Branch</span><select aria-label="Branch" value={branch} onChange={e => { setBranch(e.target.value); setPage(1); }}><option value="">Branch: all</option>{places.map(p => <option key={p} value={p}>{p}</option>)}</select></label>
-      </div>}
       <nav className="ops-oc-filters" aria-label="Filter clients">{chips.map(([key, label]) => <button key={key} className={'dir-filter' + (filter === key ? ' is-active' : '')} aria-pressed={filter === key} onClick={() => { setFilter(key); setPage(1); }}>{label} <b>{counts[key]}</b></button>)}</nav>
       <p ref={announce} className="sr-only" role="status">{loading ? 'Loading your clients…' : shown.length + ' client' + (shown.length === 1 ? '' : 's') + ' shown'}</p>
       {error && <p className="ops-message amber" role="alert">We couldn’t load your clients. Check your connection and try again. <button className="ops-btn" onClick={onRetry}>Try again</button></p>}
