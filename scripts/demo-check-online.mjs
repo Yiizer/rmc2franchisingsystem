@@ -1,13 +1,14 @@
 // Checks the online steps that had never run on the test version, without touching the records used live in the demo:
-// the inbox check and Requests list, a customized proposal from paragraph edit to approval and email, a duplicate
+// the inbox check and Requests list, an attached proposal PDF from attach to approval and release, a duplicate
 // recheck, and a password change (changed and changed back). Adds one fictional client, Pacific Crest Builders, which
-// ends up Sent with a Customized label. Runs through `vercel curl`.   node scripts/demo-check-online.mjs
+// ends up Sent with an attached proposal. Runs through `vercel curl`.   node scripts/demo-check-online.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 
 const deployment = 'https://rmc2-test-yiizer.vercel.app', tmp = 'test-results/demo-online/tmp';
 const passwords = Object.fromEntries((await readFile('test-results/online-credentials/CREDENTIALS.txt', 'utf8')).split(/\r?\n/)
@@ -31,8 +32,8 @@ const login = (user, password = passwords[user]) => vc(user, 'login', { json: { 
 const act = (user, record, name, extra = {}) => vc(user, 'inquiries/' + record.id + '/' + name, { json: { revision: record.revision, ...extra } }).inquiry;
 const save = (user, record, changes = {}) => act(user, record, 'save', { fields: record.fields, templateId: record.templateId, notes: record.notes, email: record.email, emailOverrides: record.emailOverrides, customization: record.customization ? { id: record.customization.id, edits: record.customization.edits } : null, ...changes });
 const handle = (user, record, action) => vc(user, 'inquiries/' + record.id + '/activity', { json: { tab: tabs[user] ??= randomUUID(), action } });
-// ONLY=custom reruns just the customized-proposal checks.
-const only = process.env.ONLY, wanted = name => !only || (only === 'custom' && /ustomiz/.test(name));
+// ONLY=custom reruns just the attached-proposal checks.
+const only = process.env.ONLY, wanted = name => !only || (only === 'custom' && /ttach/.test(name));
 const check = (name, fn) => { if (!wanted(name)) return; try { const detail = fn(); results.push({ name, ok: true, detail }); console.log('PASS ' + name + (detail ? ' · ' + detail : '')); } catch (error) { results.push({ name, ok: false, detail: error.message }); console.log('FAIL ' + name + ' · ' + error.message.slice(0, 400)); } };
 
 for (const user of ['cryssa', 'jefferson', 'zeo', 'judy']) login(user);
@@ -41,7 +42,7 @@ try {
   check('Requests list loads', () => { const list = vc('cryssa', 'inbound'); return JSON.stringify(list).slice(0, 160); });
   check('Check mail now runs', () => { const result = vc('cryssa', 'inbound/check', { json: {} }); return JSON.stringify(result).slice(0, 200); });
 
-  // 2. Customized proposal: copy, edit one paragraph, PDF, submit, approve with the customization acknowledged, email.
+  // 2. Attached proposal: attach a finished PDF, submit, approve, release.
   let record;
   const sample = await readFile(path.join(tmp, 'sample-form.xlsx')), book = new ExcelJS.Workbook(); await book.xlsx.load(sample);
   const sheet = book.worksheets[0], today = new Date().toISOString().slice(0, 10);
@@ -51,25 +52,24 @@ try {
   const boot = vc('cryssa', 'bootstrap'), template = boot.templates.find(t => t.sourceId === 'D094' && t.active);
   record = boot.inquiries.find(r => r.fields.company === values.B10);
   if (!record) record = vc('cryssa', 'intake', { form: { sender: 'irene.santos@agents.example.test', file: '@' + file + ';type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, expected: 201 }).inquiry;
-  check('Customize, edit a paragraph, generate, submit', () => {
+  // Customizing is gone (PO 2026-12-10): the custom section attaches a finished PDF (generated here, fictional) and approves it.
+  const pdfFile = path.join(tmp, 'Pacific-Crest-proposal.pdf');
+  { const doc = await PDFDocument.create(), font = await doc.embedFont(StandardFonts.Helvetica); for (let i = 1; i <= 2; i++) doc.addPage().drawText('Pacific Crest Builders (fictional demo) · attached proposal page ' + i, { x: 50, y: 700, size: 12, font }); await writeFile(pdfFile, await doc.save()); }
+  check('Attach a finished PDF, submit', () => {
     if (record.status === 'Sent') return 'already done earlier';
     handle('jefferson', record, 'start');
-    record = act('jefferson', record, 'customize', { templateId: template.id });
-    const model = vc('jefferson', 'custom-document', { json: { inquiryId: record.id, templateId: template.id, fields: record.fields, edits: {} } });
-    const block = model.blocks.find(b => typeof b.text === 'string' && b.text.length > 80 && !/\{|\}/.test(b.text));
-    assert.ok(block, 'no editable paragraph found');
-    const edits = { [block.id]: { text: block.text + ' Coverage for construction site injuries is confirmed with the client.' } };
-    record = save('jefferson', record, { customization: { id: record.customization.id, edits } });
-    record = act('jefferson', record, 'generate');
+    record = save('jefferson', record, { templateId: template.id });
+    record = vc('jefferson', 'inquiries/' + record.id + '/attach-proposal', { form: { revision: String(record.revision), file: '@' + pdfFile + ';type=application/pdf' } }).inquiry;
+    assert.equal(record.generated?.attached?.text, 'yes', 'the attached PDF has readable text');
     record = act('jefferson', record, 'submit');
     handle('jefferson', record, 'leave');
     assert.equal(record.status, 'Awaiting approval');
-    return record.id + ' · edited block ' + block.id + ' · ' + record.generated.pageCount + ' pages';
+    return record.id + ' · attached ' + record.generated.attached.filename + ' · ' + record.generated.pageCount + ' pages';
   });
-  check('Supervisor approves the customized proposal and the email is sent', () => {
+  check('Supervisor approves the attached proposal and it is released', () => {
     if (record.status === 'Sent') return 'already sent';
     const version = record.submissions.at(-1).version;
-    record = act('zeo', record, 'decision', { version, action: 'approve', note: 'Customized wording reviewed and approved.', flags: [], customizationReviewed: true });
+    record = act('zeo', record, 'decision', { version, action: 'approve', note: 'Attached proposal reviewed and approved.', flags: [] });
     assert.equal(record.status, 'Sent', 'status is ' + record.status + ' ' + JSON.stringify(record.mailFailure || ''));
     return record.status + ' · protection until ' + record.protection?.expiresAt;
   });

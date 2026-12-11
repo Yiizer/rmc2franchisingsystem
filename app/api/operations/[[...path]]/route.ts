@@ -23,7 +23,7 @@ import { claimHealthSample, runHealthSample } from '@/lib/operations/health-log'
 import { itActivity, itBootstrap, itEmails, itInbox, itOverview, itSearch, itSessions, itSignins } from '@/lib/operations/it-console';
 import { checkInbox, claimInboxCheck, runClaimedInboxCheck, cronAllowed, createFromInbound, dismissInbound, importInbound, inboundAttachment, listInbound } from '@/lib/operations/inbound';
 import { chosen } from '@/lib/operations/service';
-import { ATTACH_COPY, ATTACH_MAX_BYTES, NO_CUSTOMIZE, attachProposal, removeAttachment } from '@/lib/operations/attached-proposal';
+import { ATTACH_COPY, NO_CUSTOMIZE, attachProposal, readAttachForm, removeAttachment } from '@/lib/operations/attached-proposal';
 import { sameProposalEdits } from '@/lib/operations/proposal-state';
 import { NextRequest, NextResponse, after } from 'next/server';
 import { clientStates } from '@/lib/operations/client-rules';
@@ -260,8 +260,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
   if(route[0]==='inquiries'&&route[1]&&route[2]==='progress-report'&&route.length===3)throw new AppError('Only the Division Head or SOA who owns this client can file a progress report.',403);
   // Attach proposal (multipart): the finished PDF, or "file__upload" when it went through uploads/start. The body length is checked before it is read.
   if(route[0]==='inquiries'&&route[1]&&route[2]==='attach-proposal'&&route.length===3){
-    if(Number(request.headers.get('content-length')||0)>ATTACH_MAX_BYTES+256*1024)throw new AppError(ATTACH_COPY.tooLarge,400);
-    const form=await resolveUploads(user,await request.formData().catch(()=>{throw new AppError('The request could not be read.',400);})),file=form.get('file'),revision=form.get('revision');
+    const form=await resolveUploads(user,await readAttachForm(request)),file=form.get('file'),revision=form.get('revision'); // bounded: a Content-Length, or a small upload-reference form
     if(!(file instanceof File))throw new AppError(ATTACH_COPY.choose,400);
     return response({inquiry:await withHistoricalHold(await attachProposal(route[1],user,{revision:typeof revision==='string'&&/^\d{1,12}$/.test(revision)?Number(revision):NaN,file}))});
   }

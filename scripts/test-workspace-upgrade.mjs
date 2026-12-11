@@ -102,7 +102,9 @@ try{
   assert.deepEqual(await call('cryssa','file/'+proposal.id+'/pdf?version=1'),oldPdf);
   const model=await call('emerson','custom-document',{inquiryId:proposal.id,templateId:'d054',fields:proposal.fields,edits:{}}),block=model.blocks.find(block=>block.original.includes('appreciate'));
   assert.ok(block,'Supervisor edits use the archived submitted master even after the live template changes');
-  proposal.customization.edits[block.id]={text:block.original.replace('appreciate','appreciate greatly')};
+  // Customizing is gone (PO 2026-12-10): the review copy opens view-only, so a section edit is refused with 410 and nothing changes.
+  const edited=await act('emerson',proposal,'save',payload({...proposal,customization:{...proposal.customization,edits:{[block.id]:{text:block.original.replace('appreciate','appreciate greatly')}}}}),410);
+  assert.equal(edited,undefined);assert.equal(database.prepare('SELECT revision FROM inquiries WHERE id=?').get(proposal.id).revision,proposal.revision);
   proposal=await act('emerson',proposal,'save',payload(proposal));proposal=await act('emerson',proposal,'generate');proposal=await act('emerson',proposal,'submit');
   assert.equal(proposal.submissions.length,2);assert.deepEqual(proposal.submissions[0].generated,frozen.generated);assert.deepEqual(proposal.submissions[0].fields,frozen.fields);assert.equal(proposal.submissions[1].supervisorRevision.by,'emerson');
   const reviewedPdf=await call('emerson','file/'+proposal.id+'/pdf?version=2');

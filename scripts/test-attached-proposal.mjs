@@ -4,12 +4,13 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import ExcelJS from 'exceljs';
 import PizZip from 'pizzip';
-import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFRawStream, StandardFonts } from 'pdf-lib';
 const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190';
 if(!/^http:\/\/(127\.0\.0\.1|localhost):(5190|5194|5195)$/.test(base))throw new Error('Use an isolated localhost QA instance on port 5190, 5194 or 5195.');
 const data=path.resolve(process.env.RMC2_DATA_DIR||'test-results/attached-proposal/qa-data');
@@ -196,5 +197,57 @@ const staffPdf=async(id,version)=>call('cryssa','file/'+id+'/pdf'+(version?'?ver
   const owner=await ownerPdf(record.id);
   ok('Supervisor edit of an attached proposal: the owner gets the reviewed PDF',record.status==='Sent'&&owner.status===200&&sha(owner.bytes)===sha(replacement));
   ok('Version 1 keeps its original bytes',sha(await staffPdf(record.id,1))===sha(original));
+}
+
+// ---- Fix round 1: strict loading, bounded inspection, file names, request length, changed details ----
+/** Deflates `mb` MB of spaces between head and tail without holding the inflated bytes: a small decompression bomb. */
+function bomb(head,mb,tail){const deflate=zlib.createDeflate({level:9}),out=[],chunk=Buffer.alloc(1<<20,' ');deflate.on('data',c=>out.push(c));
+  return new Promise((resolve,reject)=>{deflate.on('error',reject);deflate.on('end',()=>resolve(Buffer.concat(out)));deflate.write(head);let i=0;const more=()=>{while(i<mb){i++;if(!deflate.write(chunk)){deflate.once('drain',more);return;}}deflate.end(tail);};more();});}
+/** A one-page PDF whose page content inflates to `mb` MB (the text check must give up), or whose object stream does (loading must);
+ * 'heavy' is four pages of `mb` MB each, under the caps, so the worker really inflates and parses them. */
+async function bombPdf(kind,mb){
+  const doc=await PDFDocument.create(),page=doc.addPage();page.drawText('[TEST] bomb',{x:50,y:700,size:14,font:await doc.embedFont(StandardFonts.Helvetica)});
+  if(kind==='content'){const data=await bomb('',mb,'');page.node.set(PDFName.of('Contents'),doc.context.register(PDFRawStream.of(doc.context.obj({Filter:'FlateDecode',Length:data.length}),data)));}
+  else if(kind==='heavy'){const data=await bomb('',mb,'');for(let i=0;i<4;i++){const next=i?doc.addPage():page;next.node.set(PDFName.of('Contents'),doc.context.register(PDFRawStream.of(doc.context.obj({Filter:'FlateDecode',Length:data.length}),data)));}}
+  else{const data=await bomb('900 0 ',mb,'<< >>');doc.context.register(PDFRawStream.of(doc.context.obj({Type:'ObjStm',N:1,First:6,Filter:'FlateDecode',Length:data.length}),data));}
+  return Buffer.from(await doc.save({useObjectStreams:false}));
+}
+/** Posts the attach form chunked, with no Content-Length. */
+async function chunkedAttach(record,form){
+  const request=new Request('http://x/',{method:'POST',body:form}),bytes=Buffer.from(await request.arrayBuffer()),url=new URL(base+'/api/operations/inquiries/'+record.id+'/attach-proposal');
+  return await new Promise((resolve,reject)=>{const sent=http.request({host:url.hostname,port:url.port,path:url.pathname,method:'POST',headers:{Cookie:sessions.cryssa,'Content-Type':request.headers.get('content-type'),'Transfer-Encoding':'chunked'}},response=>{const parts=[];response.on('data',c=>parts.push(c));response.on('end',()=>resolve({status:response.statusCode,body:JSON.parse(Buffer.concat(parts).toString('utf8')||'{}')}));});
+    sent.on('error',reject);for(let at=0;at<bytes.length;at+=16384)sent.write(bytes.subarray(at,at+16384));sent.end();});
+}
+{
+  const record=await prepared('strict');const full=await textPdf('truncated',3);
+  const truncated=await attach('cryssa',record,full.subarray(0,Math.floor(full.length*0.6)),'[TEST] truncated.pdf',400);
+  ok('A PDF truncated to 60% is refused with the save-again copy',truncated.error===CANNOT_OPEN&&!row(record.id).generated&&row(record.id).revision===record.revision);
+  const unsized=await chunkedAttach(record,attachForm(record,await textPdf('unsized')));
+  ok('An attach without a Content-Length (not an upload reference) is refused with 411',unsized.status===411&&!!unsized.body.error&&!row(record.id).generated);
+  const accented=await attach('cryssa',record,await textPdf('accents'),'[TEST] Café Propuesta Niño.pdf');
+  ok('Accented file names are transliterated, not replaced',accented.generated.attached.filename==='TEST_ Cafe Propuesta Nino.pdf'&&accented.generated.filename==='TEST_ Cafe Propuesta Nino');
+}
+{
+  let record=await prepared('details');
+  record=await attach('cryssa',record,await textPdf('details'),'[TEST] details.pdf');
+  record=(await call('cryssa','inquiries/'+record.id+'/save',{revision:record.revision,fields:{...record.fields,contactPosition:'[TEST] changed after attaching'},templateId:record.templateId,notes:record.notes,email:record.email,emailOverrides:record.emailOverrides})).inquiry;
+  record=await act('cryssa',record,'submit');
+  ok('Details changed after attaching are flagged to the approver',record.submissions[0].warnings.includes('Details changed after the PDF was attached: check the PDF matches them'));
+  let same=await prepared('details unchanged');same=await attach('cryssa',same,await textPdf('unchanged'),'[TEST] unchanged.pdf');same=await act('cryssa',same,'submit');
+  ok('Unchanged details are not flagged',!same.submissions[0].warnings.some(w=>w.startsWith('Details changed')));
+}
+{
+  for(const [kind,expected,MB] of [['content',200,400],['objstm',400,400],['heavy',200,60]]){
+    const record=await prepared('bomb '+kind),pdf=await bombPdf(kind,MB);
+    const started=Date.now();let answeredAt=0;
+    const attaching=attach('cryssa',record,pdf,'[TEST] bomb.pdf',expected).then(value=>({value,at:Date.now()}));
+    await new Promise(resolve=>setTimeout(resolve,150));
+    const meanwhile=await call('emerson','bootstrap');answeredAt=Date.now();
+    const {value,at}=await attaching;
+    const label={content:`A ${pdf.length}-byte PDF whose page inflates to ${MB} MB attaches with text 'none'`,objstm:`A ${pdf.length}-byte PDF whose object stream inflates to ${MB} MB is refused`,heavy:`A ${pdf.length}-byte PDF of four ${MB} MB pages (under the caps) attaches`}[kind];
+    ok(label+' within the timeout ('+(at-started)+' ms)',at-started<25000&&(kind==='objstm'?value.error===CANNOT_OPEN:['none','yes'].includes(value.generated.attached.text)));
+    ok('The server kept answering during the '+kind+' PDF ('+(answeredAt-started)+' ms)',Array.isArray(meanwhile.templates)&&answeredAt-started<5000);
+    if(kind==='heavy')ok(`Another request was answered while the worker was still inspecting (${answeredAt-started} ms < ${at-started} ms)`,answeredAt<at);
+  }
 }
 process.stdout.write(`\n${checks.length} checks passed.\n`);

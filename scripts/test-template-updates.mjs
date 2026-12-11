@@ -20,32 +20,42 @@ await readFile(out+'/qa-data/rmc2.sqlite');
 assert.equal(state.templates.length,14);assert.ok(semi?.annualOnly);assert.match(semi.text,/per semi-annual OP limit/);assert.ok(semi.warnings.some(w=>w.includes('premiums remain annual')));
 pass('Updated catalog retains three CorpoAide masters and labels the new outpatient limit without inferring semiannual premiums');
 const book=new ExcelJS.Workbook();await book.xlsx.load(await call('sample-form'));
-const sheet=book.worksheets[0],identity='Template update verification '+randomUUID();
+const sheet=book.worksheets[0],identity='[TEST] Template update verification '+randomUUID();
 for(const cell of ['B10','D14','B21'])sheet.getCell(cell).value=identity;
 sheet.getCell('D22').value='BureauHealth 7K & 5K';
 const form=new FormData();form.set('sender','template-update@example.test');form.set('file',new File([await book.xlsx.writeBuffer()],'template-update.xlsx'));
 let record=(await call('intake',form,201)).inquiry;
 await call('inquiries/'+record.id+'/activity',{tab:randomUUID(),action:'start'});
 const act=async(action,body={},expected=200)=>(await call('inquiries/'+record.id+'/'+action,{revision:record.revision,...body},expected)).inquiry;
-record=await act('customize',{templateId:'d024'});
-const stale={...structuredClone(record.customization),sourceHash:'older-reviewed-source-hash'};
+// Customizing is gone (PO 2026-12-10): an existing customized draft is set up as a [TEST] fixture in this isolated QA database.
 const database=new DatabaseSync(out+'/qa-data/rmc2.sqlite');database.exec('PRAGMA busy_timeout=5000');
-try{
+const fixture=change=>{
   const row=database.prepare('SELECT data FROM inquiries WHERE id=?').get(record.id);
   assert.ok(row,'The API must be connected to this isolated QA database');
-  assert.equal(JSON.parse(row.data).revision,record.revision);
-  record={...record,revision:record.revision+1,customization:stale};
-  database.prepare('UPDATE inquiries SET revision=?,data=? WHERE id=?').run(record.revision,JSON.stringify(record),record.id);
+  const stored=JSON.parse(row.data);assert.equal(stored.revision,record.revision);
+  change(stored);stored.revision++;
+  database.prepare('UPDATE inquiries SET revision=?,data=? WHERE id=?').run(stored.revision,JSON.stringify(stored),record.id);return stored;
+};
+const at=new Date().toISOString(),current=state.templates.find(t=>t.id==='d024').sourceHash;
+const stale={id:randomUUID(),templateId:'d024',sourceHash:'older-reviewed-source-hash',edits:{},createdAt:at,createdBy:'cryssa',updatedAt:at,updatedBy:'cryssa'};
+try{
+  record=fixture(stored=>{stored.templateId='d024';stored.customization=structuredClone(stale);});
+  const blocked=await call('inquiries/'+record.id+'/generate',{revision:record.revision},409);
+  assert.match(blocked.error,/earlier template/);
+  pass('An older customized source cannot be generated against a replacement master');
+  await call('custom-document',{inquiryId:record.id,templateId:'d024',fields:record.fields,edits:{}},409);
+  pass('The custom editor refuses an older customized source against a replacement master');
+  const refused=await call('inquiries/'+record.id+'/customize',{revision:record.revision,templateId:'d024'},410);
+  assert.equal(refused.error,'Customizing is no longer available. Use the template as is or attach a PDF.');
+  const after=JSON.parse(database.prepare('SELECT data FROM inquiries WHERE id=?').get(record.id).data);
+  assert.equal(after.revision,record.revision);assert.deepEqual(after.customization,stale);
+  pass('A new customized copy of the replacement master cannot be created; the older draft is left as it was');
+  record=fixture(stored=>{stored.customizationArchive=[...(stored.customizationArchive||[]),stored.customization];stored.customization={...stale,id:randomUUID(),sourceHash:current};});
+  const refreshed=await act('customize',{templateId:'d024'});
+  assert.equal(refreshed.customization.sourceHash,current);assert.deepEqual(refreshed.customizationArchive.at(-1),stale);
+  record=refreshed;assert.deepEqual(await act('customize',{templateId:'d024'}),refreshed);
+  pass('Customize on an already current customized copy remains idempotent and keeps the archive');
 }finally{database.close();}
-const blocked=await call('inquiries/'+record.id+'/generate',{revision:record.revision},409);
-assert.match(blocked.error,/earlier template/);
-pass('An older customized source cannot be generated against a replacement master');
-await call('custom-document',{inquiryId:record.id,templateId:'d024',fields:record.fields,edits:{}},409);
-record=await act('customize',{templateId:'d024'});
-assert.notEqual(record.customization.id,stale.id);assert.equal(record.customization.sourceHash,state.templates.find(t=>t.id==='d024').sourceHash);assert.deepEqual(record.customizationArchive.at(-1),stale);
-pass('Explicitly creating a new customized copy preserves the old draft in its archive');
-const refreshed=record;record=await act('customize',{templateId:'d024'});assert.deepEqual(record,refreshed);
-pass('Creating an already current customized copy remains idempotent');
 // Save standard mode explicitly, retaining the customized archive, then test the new variant.
 record=await act('save',{fields:record.fields,templateId:'d097',customization:null,notes:'Fictional updated-template QA.',email:record.email,emailOverrides:[]});
 record=await act('generate');assert.equal(record.generated.sourceHash,semi.sourceHash);assert.ok(record.generated.pageCount>1);

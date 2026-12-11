@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { PDFDocument } from 'pdf-lib';
+import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { z } from 'zod';
 import { requireInquiryHandler } from './activity';
 import { assertClientReady } from './client-service';
@@ -26,79 +27,94 @@ export const NO_CUSTOMIZE = 'Customizing is no longer available. Use the templat
 /** Shown to the approver when the PDF has no readable text (a scan): the AI check cannot read it. */
 export const NO_TEXT_WARNING = 'AI check did not run: no readable text';
 
-const LOAD_MS = 10000, TEXT_MS = 10000, TEXT_PAGES = 50;
+const LOAD_MS = 10000, TEXT_MS = 10000;
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 /** An attached package is current while the same PDF is attached for the same template. The inquiry fields are not part of the PDF. */
 export function attachedFingerprint(sha: string, templateId: string) {
   return createHash('sha256').update(JSON.stringify({ attached: sha, templateId })).digest('hex');
 }
+/** Shown to the approver when the inquiry details were edited after the PDF was attached: the PDF itself does not follow them. */
+export const ATTACHED_FIELDS_CHANGED = 'Details changed after the PDF was attached: check the PDF matches them';
+/** Whether the inquiry details differ from those recorded when the PDF was attached (a blank and a missing value are the same). */
+export function attachedFieldsChanged(current: Record<string, unknown>, attachedWith: Record<string, unknown>) {
+  return [...new Set([...Object.keys(current), ...Object.keys(attachedWith)])].some(key => JSON.stringify(current[key] ?? '') !== JSON.stringify(attachedWith[key] ?? ''));
+}
 export const isAttached = (generated?: GeneratedPackage): generated is GeneratedPackage & { attached: NonNullable<GeneratedPackage['attached']> } => !!generated?.attached;
 
-/** File name without folders, controls or quotes; letters, digits, space, dot, dash and underscore only; at most 100 characters; no extension. */
+/** File name without folders, controls, accents or quotes; letters, digits, space, dot, dash and underscore only; at most 100 characters; no extension. */
 export function attachedBaseName(name: string) {
-  const base = name.replace(/^.*[\\/]/, '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').replace(/\.pdf$/i, '')
+  // NFKD then dropping the combining marks keeps accented letters readable (Café → Cafe) before the allow-list.
+  const base = name.replace(/^.*[\\/]/, '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').normalize('NFKD').replace(/\p{M}+/gu, '').replace(/\.pdf$/i, '')
     .replace(/[^A-Za-z0-9 ._-]+/g, '_').replace(/_+/g, '_').replace(/\s+/g, ' ').slice(0, 100).replace(/^[\s._-]+|[\s._-]+$/g, '');
   return base || 'Attached proposal';
 }
 
-/** Resolves with the work, or rejects after `ms`. The work itself is not cancelled (pdf-lib cannot be); its late failure is swallowed. */
-function within<T>(work: Promise<T>, ms: number): Promise<T> {
-  work.catch(() => {});
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), ms); })]).finally(() => clearTimeout(timer));
+// The inspection runs in a worker thread (lib/operations/attached-pdf-worker.mjs, traced into the API function by next.config.ts)
+// with its own heap limits and a hard timeout that terminates it, so a hostile PDF cannot stall or exhaust the server.
+const WORKER_FILE = path.join(process.cwd(), 'lib/operations/attached-pdf-worker.mjs');
+const WORKER_LIMITS = { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 64 };
+const MAX_WORKERS = 2;
+const CHECK_UNAVAILABLE = 'The PDF could not be checked right now. Try again in a minute.';
+type WorkerMessage = { stage: 'ready' } | { stage: 'load'; pages?: number; error?: string } | { stage: 'text'; text: 'yes' | 'none'; reason: string; error?: string };
+// Log codes only, never file content or error messages. attach-text-lib-failed (pdf.js did not load) is a deploy problem;
+// attach-text-none is a file without readable text (a scan).
+const TEXT_LOG: Record<string, [code: string, level: 'info' | 'warn' | 'error']> = {
+  found: ['', 'info'], 'no-text': ['attach-text-none', 'info'], 'lib-failed': ['attach-text-lib-failed', 'error'],
+  'read-failed': ['attach-text-read-failed', 'warn'], 'too-large': ['attach-text-too-large', 'warn'], undecodable: ['attach-text-undecodable', 'warn'],
+};
+const log = (level: 'info' | 'warn' | 'error', code: string, detail?: string) => console[level]('[attached-proposal] ' + code + (detail ? ' ' + detail.replace(/[^\w.-]/g, '').slice(0, 60) : ''));
+
+let running = 0;
+const queue: (() => void)[] = [];
+async function withWorkerSlot<T>(work: () => Promise<T>): Promise<T> {
+  if (running >= MAX_WORKERS) await new Promise<void>(resolve => queue.push(resolve));
+  running++;
+  try { return await work(); } finally { running--; queue.shift()?.(); }
 }
 
-/** pdf-lib refuses encrypted PDFs (ignoreEncryption is left off) and broken ones; either answers the save-again copy. */
-async function pageCountOf(bytes: Buffer): Promise<number> {
-  let pages = 0;
-  try {
-    // parseSpeed (objects per tick) makes the parser yield, so the timeout can fire on a huge or hostile file.
-    const doc = await within(PDFDocument.load(bytes, { updateMetadata: false, parseSpeed: 500 }), LOAD_MS);
-    pages = doc.getPageCount();
-  } catch { throw new AppError(ATTACH_COPY.cannotOpen, 400); }
-  if (pages < 1) throw new AppError(ATTACH_COPY.cannotOpen, 400);
-  return pages;
-}
-
-type PdfJs = typeof import('pdfjs-dist/legacy/build/pdf.mjs');
-let pdfjs: Promise<PdfJs> | undefined;
-/** The legacy build with no worker: the worker's handler runs in this process (pdf.js uses globalThis.pdfjsWorker when it is set). */
-function loadPdfJs(): Promise<PdfJs> {
-  return pdfjs ??= (async () => {
-    // @ts-expect-error -- pdfjs-dist ships no type declarations for the worker module
-    const worker = await import('pdfjs-dist/legacy/build/pdf.worker.mjs');
-    (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = worker;
-    return await import('pdfjs-dist/legacy/build/pdf.mjs');
-  })().catch(error => { pdfjs = undefined; throw error; });
-}
-
-/** Whether any of the first 50 pages has readable text, within about 10 seconds. Any failure, timeout or empty result is 'none'; it never refuses an attach. */
-export async function readableText(bytes: Buffer): Promise<'yes' | 'none'> {
-  let task: ReturnType<PdfJs['getDocument']> | undefined;
-  const deadline = Date.now() + TEXT_MS;
-  try {
-    const lib = await within(loadPdfJs(), TEXT_MS);
-    // A copy: pdf.js takes ownership of the buffer it is given.
-    task = lib.getDocument({ data: new Uint8Array(bytes), disableFontFace: true, useSystemFonts: false, stopAtErrors: false, disableAutoFetch: true, disableStream: true, verbosity: 0 });
-    const loading = task;
-    return await within((async () => {
-      const doc = await loading.promise;
-      for (let number = 1; number <= Math.min(doc.numPages, TEXT_PAGES) && Date.now() < deadline; number++) {
-        const page = await doc.getPage(number);
-        const content = await page.getTextContent();
-        page.cleanup();
-        if (content.items.some(item => 'str' in item && item.str.trim())) return 'yes' as const;
+/** Page count (pdf-lib, strict) and whether any of the first 50 pages has readable text (pdf.js). A load-stage failure, timeout or
+ * crash refuses the file (400); a text-stage one answers 'none'. A worker that cannot start at all is a server problem (503). */
+function inspectInWorker(bytes: Buffer): Promise<{ pageCount: number; text: 'yes' | 'none' }> {
+  return new Promise((resolve, reject) => {
+    let ready = false, pages = 0, settled = false, timer: ReturnType<typeof setTimeout> | undefined;
+    let worker: Worker;
+    try {
+      worker = new Worker(WORKER_FILE, { workerData: { bytes }, resourceLimits: WORKER_LIMITS, stdout: true, stderr: true });
+    } catch (error) {
+      log('error', 'attach-worker-failed', (error as { code?: string })?.code);
+      reject(new AppError(CHECK_UNAVAILABLE, 503)); return;
+    }
+    worker.stdout.resume(); worker.stderr.resume(); // library chatter is dropped: it can quote the file
+    const settle = (finish: () => void) => {
+      if (settled) return;
+      settled = true; clearTimeout(timer); void worker.terminate().catch(() => {}); finish();
+    };
+    const refuse = (code: string, detail?: string) => settle(() => {
+      if (!ready) { log('error', 'attach-worker-failed', code); reject(new AppError(CHECK_UNAVAILABLE, 503)); return; }
+      log('warn', code, detail); reject(new AppError(ATTACH_COPY.cannotOpen, 400));
+    });
+    const noText = (code: string, level: 'info' | 'warn' | 'error' = 'warn', detail?: string) => settle(() => { if (code) log(level, code, detail); resolve({ pageCount: pages, text: 'none' }); });
+    const stageFailed = (code: string, detail?: string) => (pages ? noText('attach-text-' + code, 'warn', detail) : refuse('attach-load-' + code, detail));
+    const arm = (ms: number) => { clearTimeout(timer); timer = setTimeout(() => stageFailed('timeout'), ms); };
+    arm(LOAD_MS);
+    worker.on('message', (message: WorkerMessage) => {
+      if (message.stage === 'ready') { ready = true; arm(LOAD_MS); return; }
+      if (message.stage === 'load') {
+        if (message.error || !message.pages || message.pages < 1) { refuse('attach-load-failed', message.error); return; }
+        pages = message.pages; arm(TEXT_MS); return;
       }
-      return 'none' as const;
-    })(), Math.max(1, deadline - Date.now()));
-  } catch (error) {
-    console.error('[attached-proposal] text check skipped:', error instanceof Error ? error.name : 'error'); // never the message: it can carry file content
-    return 'none';
-  } finally { void task?.destroy().catch(() => {}); }
+      if (!pages) { refuse('attach-load-failed', 'order'); return; }
+      const [code, level] = TEXT_LOG[message.reason] || ['attach-text-failed', 'warn'];
+      if (message.text === 'yes') settle(() => resolve({ pageCount: pages, text: 'yes' }));
+      else noText(code, level, message.error);
+    });
+    worker.on('error', error => stageFailed('worker-failed', (error as { code?: string })?.code || error?.name));
+    worker.on('exit', () => stageFailed('worker-exited'));
+  });
 }
 
-/** Size, the %PDF- signature, pdf-lib (page count) and pdf.js (readable text). The file is read once, after the cheap size checks. */
+/** Size, the %PDF- signature, then the worker: pdf-lib (page count) and pdf.js (readable text). The file is read once, after the cheap size checks. */
 export async function inspectAttachedPdf(file: File) {
   if (file.size === 0) throw new AppError(ATTACH_COPY.empty, 400);
   if (file.size > ATTACH_MAX_BYTES) throw new AppError(ATTACH_COPY.tooLarge, 400);
@@ -106,8 +122,36 @@ export async function inspectAttachedPdf(file: File) {
   if (bytes.length === 0) throw new AppError(ATTACH_COPY.empty, 400);
   if (bytes.length > ATTACH_MAX_BYTES) throw new AppError(ATTACH_COPY.tooLarge, 400);
   if (bytes.subarray(0, 5).toString('latin1') !== '%PDF-') throw new AppError(ATTACH_COPY.notPdf, 400);
-  const pageCount = await pageCountOf(bytes);
-  return { bytes, pageCount, text: await readableText(bytes), sha: sha256(bytes) };
+  const { pageCount, text } = await withWorkerSlot(() => inspectInWorker(bytes));
+  return { bytes, pageCount, text, sha: sha256(bytes) };
+}
+
+const UNREADABLE = 'The request could not be read.', NO_LENGTH = 'Send the PDF again: the request had no length.';
+/** The largest form read without a Content-Length: an upload reference ("file__upload"), never the file itself. */
+const UNSIZED_FORM_BYTES = 64 * 1024;
+/** Reads the attach form with its size bounded before parsing. A request with a Content-Length over the limit is refused unread.
+ * One without (a chunked body) is read only up to 64 KB and must refer to a finished upload (uploads/start), else 411. */
+export async function readAttachForm(request: Request): Promise<FormData> {
+  const length = request.headers.get('content-length');
+  if (length !== null) {
+    if (!/^\d{1,12}$/.test(length.trim())) throw new AppError(UNREADABLE, 400);
+    if (Number(length) > ATTACH_MAX_BYTES + 256 * 1024) throw new AppError(ATTACH_COPY.tooLarge, 400);
+    return await request.formData().catch(() => { throw new AppError(UNREADABLE, 400); });
+  }
+  const reader = request.body?.getReader();
+  if (!reader) throw new AppError(NO_LENGTH, 411);
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read().catch(() => { throw new AppError(UNREADABLE, 400); });
+    if (done) break;
+    total += value.byteLength;
+    if (total > UNSIZED_FORM_BYTES) { void reader.cancel().catch(() => {}); throw new AppError(NO_LENGTH, 411); }
+    chunks.push(value);
+  }
+  const form = await new Response(Buffer.concat(chunks), { headers: { 'content-type': request.headers.get('content-type') || '' } }).formData().catch(() => { throw new AppError(UNREADABLE, 400); });
+  if (!form.has('file__upload') || form.get('file') !== null) throw new AppError(NO_LENGTH, 411);
+  return form;
 }
 
 function canPrepare(user: Staff) { if (!canPrepareProposal(user)) throw new AppError('Use an Employee or Supervisor account to prepare and submit proposals.', 403); }
