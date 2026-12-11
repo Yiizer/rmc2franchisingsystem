@@ -11,7 +11,7 @@ import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import ExcelJS from 'exceljs';
 import PizZip from 'pizzip';
-import { PDFArray, PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts, beginText, drawObject, endText, moveText, popGraphicsState, pushGraphicsState, setFontAndSize, showText } from 'pdf-lib';
+import { PDFArray, PDFDocument, PDFName, PDFRawStream, PDFRef, PDFString, StandardFonts, beginText, drawObject, endText, moveText, popGraphicsState, pushGraphicsState, setFontAndSize, showText } from 'pdf-lib';
 const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190';
 if(!/^http:\/\/(127\.0\.0\.1|localhost):(5190|5194|5195)$/.test(base))throw new Error('Use an isolated localhost QA instance on port 5190, 5194 or 5195.');
 const data=path.resolve(process.env.RMC2_DATA_DIR||'test-results/attached-proposal/qa-data');
@@ -64,6 +64,22 @@ function attachForm(record,bytes,name='[TEST] proposal.pdf'){const form=new Form
 const attach=async(user,record,bytes,name,expected=200)=>{const value=await call(user,'inquiries/'+record.id+'/attach-proposal',attachForm(record,bytes,name),expected);return expected===200?value.inquiry:value;};
 const ownerPdf=async id=>{const response=await fetch(base+'/api/operations/my-clients/'+id+'/proposal?download=1',{headers:{Cookie:sessions.soa}});return {status:response.status,type:response.headers.get('content-type')||'',disposition:response.headers.get('content-disposition')||'',bytes:Buffer.from(await response.arrayBuffer())};};
 const staffPdf=async(id,version)=>call('cryssa','file/'+id+'/pdf'+(version?'?version='+version:''));
+
+// Watchdog mode: against a QA server started with RMC2_TEST_NO_DECODE_CAP=1 (the worker's decode cap is off), run only the memory
+// watchdog check and stop. Set RMC2_TEST_NO_DECODE_CAP=1 here too; RMC2_SERVER_LOG and RMC2_SERVER_PID make it check the reason and
+// the server's peak memory.
+if(process.env.RMC2_TEST_NO_DECODE_CAP==='1'){
+  const record=await prepared('watchdog'),pdf=await bombPdf('content',1000),memoryCodes=logCount('attach-text-memory'),before=await serverRss();
+  let peak=before,sampling=!!serverPid;const sampler=(async()=>{while(sampling){peak=Math.max(peak,await serverRss());await new Promise(resolve=>setTimeout(resolve,10));}})();
+  const started=Date.now(),attaching=attach('cryssa',record,pdf,'[TEST] watchdog.pdf');
+  await new Promise(resolve=>setTimeout(resolve,20));const meanwhile=await call('emerson','bootstrap'),answeredAt=Date.now();
+  const value=await attaching,took=Date.now()-started;sampling=false;await sampler;
+  ok(`With the decode cap off, the memory watchdog stops a 1000 MB content bomb: text '${value.generated.attached.text}' in ${took} ms${serverPid?`, server RSS ${before} → peak ${peak} MB`:''}${serverLog?', reason attach-text-memory':''}`,
+    value.generated.attached.text==='none'&&took<15000&&(!serverLog||logCount('attach-text-memory')===memoryCodes+1)&&(!serverPid||peak<1100));
+  ok('The server kept answering while the watchdog ran ('+(answeredAt-started)+' ms)',Array.isArray(meanwhile.templates)&&answeredAt-started<5000);
+  if(!serverLog||!serverPid)process.stdout.write('SKIPPED '+[!serverLog&&'reason codes (set RMC2_SERVER_LOG)',!serverPid&&'server memory (set RMC2_SERVER_PID)'].filter(Boolean).join('; ')+'\n');
+  process.stdout.write(`\n${checks.length} checks passed (watchdog mode).\n`);process.exit(0);
+}
 
 // 1. Attach a PDF, submit, approve, release: the owner downloads the exact bytes.
 {
@@ -341,6 +357,34 @@ async function textWithPhotoPdf(){const {doc,page}=await startedPdf('text with a
     ok(`${kind}: text '${text}' in ${at-started} ms${memory}`,expect.includes(text)&&at-started<5000&&(!serverPid||peak-before<512)&&(kind!=='font-image'||!serverLog||logCount('attach-text-too-large')===tooLarge+1));
     ok('The server kept answering during the '+kind+' PDF ('+(answeredAt-started)+' ms)',Array.isArray(meanwhile.templates)&&answeredAt-started<5000);
     ok('The stored '+kind+' file is the original bytes',sha(await staffPdf(value.id))===sha(pdf));
+  }
+}
+
+// ---- Fix round 4: structural checks ----
+/** A Flate bomb written inline as the page's /Contents (a direct stream, not an indirect object). */
+async function directContentPdf(mb){
+  const {doc,page}=await startedPdf('direct content'),data=await bomb('',mb,'');
+  page.node.set(PDFName.of('Contents'),PDFRawStream.of(doc.context.obj({Filter:'FlateDecode',Length:data.length}),data));
+  return Buffer.from(await doc.save({useObjectStreams:false}));
+}
+/** A measured, unfiltered carrier stream whose bytes look like "7 0 obj … stream <bomb>"; with trigger, the page tree also has a
+ * kid that does not resolve (9 5 R), which would send pdf.js into recovery, where it re-indexes the file and finds the fake. */
+async function carrierPdf(mb,trigger){
+  const {doc}=await startedPdf('carrier'),data=await bomb('',mb,'');
+  doc.context.register(PDFRawStream.of(doc.context.obj({}),Buffer.concat([Buffer.from(`7 0 obj\n<< /Length ${data.length} /Filter /FlateDecode >>\nstream\n`,'latin1'),data,Buffer.from('\nendstream\nendobj\n','latin1')])));
+  if(trigger)doc.catalog.Pages().Kids().push(PDFRef.of(9,5));
+  return Buffer.from(await doc.save({useObjectStreams:false}));
+}
+{
+  for(const [kind,make,reason] of [['direct-content',()=>directContentPdf(400),'attach-text-undecodable'],['carrier-with-trigger',()=>carrierPdf(400,true),'attach-text-undecodable'],['carrier-only',()=>carrierPdf(400,false),'attach-text-ambiguous']]){
+    const record=await prepared('structure '+kind),pdf=await make(),codes=logCount(reason);
+    const started=Date.now(),attaching=call('cryssa','inquiries/'+record.id+'/attach-proposal',attachForm(record,pdf,'[TEST] structure.pdf'),undefined).catch(error=>({error}));
+    await new Promise(resolve=>setTimeout(resolve,20));
+    const meanwhile=await call('emerson','bootstrap'),answeredAt=Date.now();
+    const value=await attaching,took=Date.now()-started;
+    const text=value.inquiry?.generated?.attached?.text;
+    ok(`${kind}: text '${text}'${serverLog?', reason '+reason:''} in ${took} ms`,text==='none'&&took<5000&&(!serverLog||logCount(reason)===codes+1));
+    ok('The server kept answering during the '+kind+' PDF ('+(answeredAt-started)+' ms)',Array.isArray(meanwhile.templates)&&answeredAt-started<5000);
   }
 }
 if(skipped.size)process.stdout.write('SKIPPED '+[...skipped].join('; ')+'\n');
