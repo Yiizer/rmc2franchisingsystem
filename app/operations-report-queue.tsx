@@ -1,10 +1,12 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, CheckCircle2, LockKeyhole, RefreshCw, Search, TriangleAlert, X } from 'lucide-react';
+import { ArrowUpRight, LockKeyhole, RefreshCw, Search, TriangleAlert } from 'lucide-react';
+import type { Staff } from '@/lib/operations/types';
+import ReportReviewPanel from './operations-report-review';
 import { toast } from 'sonner';
 import { ageLabel, manilaTime } from '@/lib/operations/types';
 import type { InquiryRecord, PendingProgressReport } from '@/lib/operations/types';
-import { api, endpoint, Modal } from './operations-common';
+import { api, Modal } from './operations-common';
 import './operations-report-queue.css';
 import { SkeletonList } from './operations-skeleton';
 
@@ -53,7 +55,9 @@ export function RejectReportModal({ target, onClose, onDone }: { target: Decisio
     <div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button><button className="ops-btn danger" disabled={busy || !valid}>{busy ? 'Rejecting…' : 'Reject report'}</button></div></form></Modal>;
 }
 
-export default function ReportQueue({ reports, now, onRefresh, onOpenInquiry, tabs, focusId }: { reports: PendingProgressReport[]; now: number; onRefresh: () => Promise<void>; onOpenInquiry: (id: string) => void; tabs: React.ReactNode; focusId?: string }) {
+export default function ReportQueue({ reports, now, onRefresh, onOpenInquiry, tabs, focusId, user, users }: { reports: PendingProgressReport[]; now: number; onRefresh: () => Promise<void>; onOpenInquiry: (id: string) => void; tabs: React.ReactNode; focusId?: string; user: Staff; users: Staff[] }) {
+  // Decisions are made in the review panel, with the report, the attachment and the released proposal in view (PO 2026-12-12).
+  const [openId, setOpenId] = useState<string | null>(null);
   const [search, setSearch] = useState(''), [modal, setModal] = useState<{ kind: 'approve' | 'reject'; target: DecisionTarget } | null>(null), [announce, setAnnounce] = useState(''), [removed, setRemoved] = useState<string[]>([]), [loading, setLoading] = useState(false), [error, setError] = useState('');
   const list = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -78,24 +82,31 @@ export default function ReportQueue({ reports, now, onRefresh, onOpenInquiry, ta
       <section ref={ref} className="ops-report-scroll" aria-label="Progress report list">
         {loading && !reports.length ? <SkeletonList label="Loading progress reports…" items={4} />
           : !list.length ? <div className="dir-empty"><h3>{search ? 'No reports match' : 'No progress reports waiting'}</h3><p>{search ? 'Try a different name.' : 'Reports from Division Heads and SOAs will show here for approval.'}</p></div>
-            : <ul className="ops-report-list">{list.map(r => <ReportCard key={r.reportId} report={r} now={now} focused={focusId === r.reportId} onOpen={() => onOpenInquiry(r.inquiryId)} onDecide={kind => setModal({ kind, target: { inquiryId: r.inquiryId, reportId: r.reportId, client: r.company, ownerName: r.ownerName, protectionExpiresAt: r.protectionExpiresAt } })} />)}</ul>}
+            : <ul className="ops-report-list">{list.map(r => <ReportCard key={r.reportId} report={r} now={now} focused={focusId === r.reportId} onReview={() => setOpenId(r.reportId)} />)}</ul>}
       </section>
     </section>
+    {openId && (() => {
+      const index = list.findIndex(r => r.reportId === openId), current = list[index];
+      if (!current) return null;
+      return <ReportReviewPanel key={current.reportId} inquiryId={current.inquiryId} reportId={current.reportId} user={user} users={users} now={now} position={{ index: index + 1, total: list.length }}
+        onPrevious={index > 0 ? () => setOpenId(list[index - 1].reportId) : undefined} onNext={index < list.length - 1 ? () => setOpenId(list[index + 1].reportId) : undefined}
+        onClose={() => setOpenId(null)} onOpenInquiry={id => { setOpenId(null); onOpenInquiry(id); }}
+        onDecided={() => { const next = list[index + 1] || list[index - 1]; setRemoved(prev => [...prev, current.reportId]); setOpenId(next ? next.reportId : null); void reload(); setAnnounce('Report decided. ' + Math.max(0, list.length - 1) + ' waiting.'); }} />;
+    })()}
     {modal?.kind === 'approve' && <ApproveReportModal target={modal.target} onClose={() => setModal(null)} onDone={done(modal.target, 'approve')} />}
     {modal?.kind === 'reject' && <RejectReportModal target={modal.target} onClose={() => setModal(null)} onDone={done(modal.target, 'reject')} />}
   </div>;
 }
 
-function ReportCard({ report: r, now, focused, onOpen, onDecide }: { report: PendingProgressReport; now: number; focused: boolean; onOpen: () => void; onDecide: (kind: 'approve' | 'reject') => void }) {
+function ReportCard({ report: r, now, focused, onReview }: { report: PendingProgressReport; now: number; focused: boolean; onReview: () => void }) {
   const expiry = r.protectionExpiresAt ? Date.parse(r.protectionExpiresAt) : 0, passed = !!expiry && expiry <= now, daysLeft = expiry ? Math.max(0, Math.ceil((expiry - Date.parse(r.submittedAt)) / DAY)) : 0;
   return <li id={'rq-' + r.reportId} className={'ops-report-card' + (focused ? ' focused' : '')}>
     <div className="ops-report-head"><h3>{r.company}</h3><span className="ops-client-pill warning held"><LockKeyhole size={13} aria-hidden="true" />Held{expiry ? ' · ' + daysLeft + ' days were left' : ''}</span></div>
     <p className="ops-report-meta">Submitted by {r.ownerName}{r.division ? ' · ' + r.division : ''} · {manilaTime(r.submittedAt)} ({ageLabel(r.submittedAt, now)})</p>
     <p className="ops-report-summary">{r.summary}</p>
     <p className="ops-report-meta"><b>Reference:</b> {r.reference}</p>
-    {r.hasAttachment && <a className="ops-link" href={endpoint + '/file/' + encodeURIComponent(r.inquiryId) + '/progress?report=' + encodeURIComponent(r.reportId)} target="_blank" rel="noopener noreferrer">View attachment<ArrowUpRight size={14} aria-hidden="true" /></a>}
-    <p className="ops-report-meta">{expiry ? 'Protection ' + (passed ? 'ended' : daysLeft + ' days left, until') + ' ' + manilaDate(expiry) : 'Protection dates unavailable'} · <button className="ops-link" onClick={onOpen}>Open client</button></p>
+    <p className="ops-report-meta">{expiry ? 'Protection ' + (passed ? 'ended' : daysLeft + ' days left, until') + ' ' + manilaDate(expiry) : 'Protection dates unavailable'}{r.hasAttachment ? ' · Attachment included' : ''}</p>
     {passed && <p className="ops-message amber" role="note"><TriangleAlert size={16} aria-hidden="true" />Protection ended on {manilaDate(expiry)}. If you reject this report, protection ends. If you approve, it restarts from today.</p>}
-    <div className="ops-report-actions"><button className="ops-btn primary" onClick={() => onDecide('approve')}><CheckCircle2 size={16} aria-hidden="true" />Approve</button><button className="ops-btn danger" onClick={() => onDecide('reject')}><X size={16} aria-hidden="true" />Reject</button></div>
+    <div className="ops-report-actions"><button className="ops-btn primary" onClick={onReview} aria-label={'Review report for ' + r.company}>Review report<ArrowUpRight size={16} aria-hidden="true" /></button></div>
   </li>;
 }
