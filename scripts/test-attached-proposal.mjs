@@ -5,19 +5,25 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
+import { execFile } from 'node:child_process';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import ExcelJS from 'exceljs';
 import PizZip from 'pizzip';
-import { PDFArray, PDFDocument, PDFName, PDFRawStream, StandardFonts } from 'pdf-lib';
+import { PDFArray, PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts, beginText, drawObject, endText, moveText, popGraphicsState, pushGraphicsState, setFontAndSize, showText } from 'pdf-lib';
 const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190';
 if(!/^http:\/\/(127\.0\.0\.1|localhost):(5190|5194|5195)$/.test(base))throw new Error('Use an isolated localhost QA instance on port 5190, 5194 or 5195.');
 const data=path.resolve(process.env.RMC2_DATA_DIR||'test-results/attached-proposal/qa-data');
 if(data===path.resolve('.data'))throw new Error('Never run this against the working .data directory.');
-// The server's output file (RMC2_SERVER_LOG): the bypass checks read the worker's reason codes from it (codes only, no content).
-const serverLog=process.env.RMC2_SERVER_LOG;if(!serverLog||!existsSync(serverLog))throw new Error('Set RMC2_SERVER_LOG to the QA server output file.');
-const logCount=code=>readFileSync(serverLog,'utf8').split('\n').filter(line=>line.includes('[attached-proposal] '+code)).length;
+// Optional: RMC2_SERVER_LOG (the QA server's output file) lets the bypass checks read the worker's reason codes (codes only, no
+// content); RMC2_SERVER_PID lets them sample the server's memory. Without them those parts are skipped and the run says so.
+const serverLog=process.env.RMC2_SERVER_LOG&&existsSync(process.env.RMC2_SERVER_LOG)?process.env.RMC2_SERVER_LOG:'';
+const serverPid=/^\d+$/.test(process.env.RMC2_SERVER_PID||'')?process.env.RMC2_SERVER_PID:'';
+const skipped=new Set();
+const logCount=code=>serverLog?readFileSync(serverLog,'utf8').split('\n').filter(line=>line.includes('[attached-proposal] '+code)).length:(skipped.add('reason codes (set RMC2_SERVER_LOG)'),0);
+/** The server's resident memory in MB, or 0 when RMC2_SERVER_PID is not set. */
+const serverRss=()=>serverPid?new Promise(resolve=>execFile('ps',['-o','rss=','-p',serverPid],(error,out)=>resolve(error?0:Math.round(Number(out.trim())/1024)))):Promise.resolve(0);
 const sessions={},checks=[],tabs={};
 const ok=(name,test=true)=>{assert.ok(test,name);checks.push(name);process.stdout.write('PASS '+name+'\n');};
 async function call(user,route,body,expected=200){const response=await fetch(base+'/api/operations/'+route,{method:body===undefined?'GET':'POST',headers:{...(sessions[user]?{Cookie:sessions[user]}:{}),...(body instanceof FormData||body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});if(route==='login'&&response.ok)sessions[user]=response.headers.get('set-cookie').split(';')[0];const value=(response.headers.get('content-type')||'').includes('json')?await response.json():Buffer.from(await response.arrayBuffer());assert.equal(response.status,expected,route+': '+(Buffer.isBuffer(value)?'(bytes)':JSON.stringify(value).slice(0,400)));return value;}
@@ -284,9 +290,9 @@ async function duplicatePdf(mb){
     const meanwhile=await call('emerson','bootstrap'),answeredAt=Date.now();
     const {value,at}=await attaching;
     ok('The server kept answering during the '+kind+' bypass PDF ('+(answeredAt-started)+' ms)',Array.isArray(meanwhile.templates)&&answeredAt-started<5000);
-    if(kind==='image-content')ok(`A page-content bomb marked /Subtype /Image is measured: text 'none', reason too-large, ${at-started} ms`,value.generated.attached.text==='none'&&logCount('attach-text-too-large')===tooLarge+1&&at-started<5000);
+    if(kind==='image-content')ok(`A page-content bomb marked /Subtype /Image is measured: text 'none'${serverLog?', reason too-large':''}, ${at-started} ms`,value.generated.attached.text==='none'&&(!serverLog||logCount('attach-text-too-large')===tooLarge+1)&&at-started<5000);
     // The bomb holds only spaces; 'yes' shows pdf.js read the measured (last, text) definition, never the bomb the xref points at.
-    else ok(`With duplicate object numbers pdf.js reads only the measured copy: text 'yes', no bomb decoded, ${at-started} ms`,value.generated.attached.text==='yes'&&logCount('attach-text-too-large')===tooLarge&&at-started<5000);
+    else ok(`With duplicate object numbers pdf.js reads only the measured copy: text 'yes', no bomb decoded, ${at-started} ms`,value.generated.attached.text==='yes'&&(!serverLog||logCount('attach-text-too-large')===tooLarge)&&at-started<5000);
     ok('The stored '+kind+' file is the original bytes',sha(await staffPdf(value.id))===sha(pdf));
   }
 }
@@ -299,4 +305,43 @@ async function duplicatePdf(mb){
   const count=status=>results.filter(result=>result.status===status).length;
   ok(`A full inspection queue answers 503 (${count(503)} turned away, ${count(200)} attached, ${count(409)} stale of 13)`,count(503)>=1&&count(200)===1&&count(503)+count(200)+count(409)===13&&results.filter(result=>result.status===503).every(result=>/^We could not complete this request/.test(result.body.error)));
 }
+
+// ---- Fix round 3: pdf.js only sees measured or emptied streams ----
+// A real 8x8 JPEG (generated for this test, no content): text PDFs with photos must still give 'yes'.
+const JPEG=Buffer.from('/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAACKADAAQAAAABAAAACAAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgACAAIAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMABgYGBgYGCgYGCg4KCgoOEg4ODg4SFxISEhISFxwXFxcXFxccHBwcHBwcHCIiIiIiIicnJycnLCwsLCwsLCwsLP/bAEMBBwcHCwoLEwoKEy4fGh8uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLv/dAAQAAf/aAAwDAQACEQMRAD8A1aKKKAP/2Q==','base64');
+async function startedPdf(label){const doc=await PDFDocument.create(),page=doc.addPage();page.drawText('[TEST] '+label,{x:50,y:700,size:14,font:await doc.embedFont(StandardFonts.Helvetica)});return {doc,page};}
+/** (c1) A Form XObject drawn with Do whose stream is [/FlateDecode /DCTDecode] with a bomb body: pdf.js would inflate it all. */
+async function formChainPdf(mb){
+  const {doc,page}=await startedPdf('form chain'),data=await bomb('',mb,'');
+  page.node.setXObject(PDFName.of('Fx0'),doc.context.register(PDFRawStream.of(doc.context.obj({Type:'XObject',Subtype:'Form',BBox:[0,0,100,100],Filter:['FlateDecode','DCTDecode'],Length:data.length}),data)));
+  page.pushOperators(pushGraphicsState(),drawObject('Fx0'),popGraphicsState());
+  return Buffer.from(await doc.save({useObjectStreams:false}));
+}
+/** (c2) A TrueType font whose FontFile2 is a Flate bomb marked /Subtype /Image, used to show text. */
+async function fontImagePdf(mb){
+  const doc=await PDFDocument.create(),page=doc.addPage(),data=await bomb('',mb,'');
+  const file=doc.context.register(PDFRawStream.of(doc.context.obj({Subtype:'Image',Filter:'FlateDecode',Length:data.length}),data));
+  const descriptor=doc.context.register(doc.context.obj({Type:'FontDescriptor',FontName:'TestBomb',Flags:32,FontBBox:[0,0,1000,1000],ItalicAngle:0,Ascent:800,Descent:-200,CapHeight:700,StemV:80,FontFile2:file}));
+  page.node.setFontDictionary(PDFName.of('F9'),doc.context.register(doc.context.obj({Type:'Font',Subtype:'TrueType',BaseFont:'TestBomb',FirstChar:32,LastChar:126,Widths:Array(95).fill(500),FontDescriptor:descriptor})));
+  page.pushOperators(beginText(),setFontAndSize('F9',12),moveText(50,650),showText(PDFString.of('[TEST] font bomb')),endText());
+  return Buffer.from(await doc.save({useObjectStreams:false}));
+}
+async function textWithPhotoPdf(){const {doc,page}=await startedPdf('text with a photo');page.drawImage(await doc.embedJpg(new Uint8Array(JPEG)),{x:50,y:400,width:80,height:80});return Buffer.from(await doc.save());}
+{
+  for(const [kind,make,expect] of [['form-chain',()=>formChainPdf(400),['yes','none']],['font-image',()=>fontImagePdf(400),['none']],['text-with-photo',textWithPhotoPdf,['yes']]]){
+    const record=await prepared('measured '+kind),pdf=await make(),tooLarge=logCount('attach-text-too-large'),before=await serverRss();
+    let peak=before,sampling=!!serverPid;
+    const sampler=(async()=>{while(sampling){peak=Math.max(peak,await serverRss());await new Promise(resolve=>setTimeout(resolve,20));}})();
+    const started=Date.now(),attaching=attach('cryssa',record,pdf,'[TEST] measured.pdf').then(value=>({value,at:Date.now()}));
+    await new Promise(resolve=>setTimeout(resolve,20));
+    const meanwhile=await call('emerson','bootstrap'),answeredAt=Date.now();
+    const {value,at}=await attaching;sampling=false;await sampler;
+    const text=value.generated.attached.text,memory=serverPid?`, server RSS ${before} → peak ${peak} MB`:'';
+    if(!serverPid)skipped.add('server memory (set RMC2_SERVER_PID)');
+    ok(`${kind}: text '${text}' in ${at-started} ms${memory}`,expect.includes(text)&&at-started<5000&&(!serverPid||peak-before<512)&&(kind!=='font-image'||!serverLog||logCount('attach-text-too-large')===tooLarge+1));
+    ok('The server kept answering during the '+kind+' PDF ('+(answeredAt-started)+' ms)',Array.isArray(meanwhile.templates)&&answeredAt-started<5000);
+    ok('The stored '+kind+' file is the original bytes',sha(await staffPdf(value.id))===sha(pdf));
+  }
+}
+if(skipped.size)process.stdout.write('SKIPPED '+[...skipped].join('; ')+'\n');
 process.stdout.write(`\n${checks.length} checks passed.\n`);
