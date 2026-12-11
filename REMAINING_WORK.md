@@ -80,6 +80,18 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## Portal round, group 3 (part): Tasks 5–9 (2026-12-11; up to commit `92a6b7c` on branch `portal-round`, live on deployment `rmc2-preview-7xloh8htn`, aliased to rmc2-test)
+
+- Tasks 5–9 of `docs/superpowers/plans/2026-12-10-portal-round-no-email-revisions.md`. Task 10 (no staff imports) is not built yet. No migration needed.
+- Task 7: with proposal email off, a decline that asks to email the agent is refused (400). Every decline tells the filing Division Head / SOA in the app with the reason; the dialog has no email option and says who sees the reason.
+- Task 8: no screen, toast or audit line written by code says the agent is emailed while the switch is off (`scripts/test-no-email-wording.mjs`, static scan with a reasoned allowlist). Docs describe the portal flow; the old email path is off by default behind `RMC2_PROPOSAL_EMAIL=on`.
+- Task 9: "Filed by" replaces "Owner" (rail, preview, edit modal) and is a list column after Agent; the details dialog says where the request goes; owner Submit inquiry requires the agent's name.
+- Baseline fixes from the Antigravity check: alert route words, Head role check before the email switch on confirm sent / not sent, lint ignores `test-results/`, stale tests updated.
+- Local: typecheck, lint (0 errors), build (0 warnings), 16 in-process suites and 8 HTTP/browser suites pass. Not run: Postgres suites, online suites, and browser suites that need historical directory data or the old email UI.
+- Smoke (read-only): home 200, workspace and bootstrap 401 without a session.
+- Still to check by hand on TEST: decline a [TEST] request and see the notice in the SOA portal; the Filed by column on Inquiries, Closed and Approval Queue; owner Submit inquiry refuses a blank agent name.
+- Open PO questions: hide Settings → Message templates while proposal email is off (it now says the wording is unused)? Should the Approval-step "Agent email" row in the submission status be replaced by "Filed by"?
+
 ## Portal round, group 2: Released, one Archives tab, revision requests (2026-12-11; commits `73c9a00`..`4a8c272` on branch `portal-round`, live on deployment `rmc2-preview-esnpu3rkf`, aliased to rmc2-test)
 
 - Tasks 3–4 of `docs/superpowers/plans/2026-12-10-portal-round-no-email-revisions.md`, each reviewed and fixed before deploy. No migration needed.
