@@ -10,8 +10,9 @@ import ExcelJS from 'exceljs';
 import { PDFDocument } from 'pdf-lib';
 
 const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190';
-assert.match(base,/^http:\/\/(?:127\.0\.0\.1|localhost):5190$/,'Use the isolated QA server on port 5190.');
-const out=path.resolve('test-results/client-protection'),data=path.join(out,'qa-data');
+assert.match(base,/^http:\/\/(?:127\.0\.0\.1|localhost):(5190|5194|5195)$/,'Use an isolated localhost QA server on port 5190, 5194 or 5195.');
+const out=path.resolve('test-results/client-protection'),data=path.resolve(process.env.RMC2_DATA_DIR||path.join(out,'qa-data'));
+assert.notEqual(data,path.resolve('.data'),'Never run this against the working .data directory.');
 await mkdir(out,{recursive:true});
 for(const name of ['types','permissions','company-names','organizations','client-rules']){
   const source=await readFile('lib/operations/'+name+'.ts','utf8');
@@ -91,7 +92,9 @@ async function intake(company,person,sender='alpha@example.test',agent='Agent Al
 function detailsSent(record){const at=new Date().toISOString(),file='outbox/'+record.id+'-details.eml';mkdirSync(path.join(data,'outbox'),{recursive:true});writeFileSync(path.join(data,file),'To: '+(record.source.sender||'')+'\r\nSubject: Details\r\n\r\nPlease send the details.\r\n');return fixture(record,{status:'Waiting for agent details',detailRequests:[{at,actorId:'cryssa',to:record.source.sender||'',body:'Please send the details.',file}],protection:{startedAt:at,activityAt:at,expiresAt:new Date(Date.now()+CLIENT_PROTECTION_MS).toISOString(),agentName:record.source.fields.agentName,agentEmail:record.source.fields.agentEmail,agentPhone:record.source.fields.agentPhone||'',activityKind:'details'}});}
 function fixture(record,changes){
   const next={...record,...changes,revision:record.revision+1};
-  database.prepare('UPDATE inquiries SET revision=?,data=? WHERE id=?').run(next.revision,JSON.stringify(next),next.id);return next;
+  const updated=database.prepare('UPDATE inquiries SET revision=?,data=? WHERE id=?').run(next.revision,JSON.stringify(next),next.id);
+  assert.equal(updated.changes,1,'Fixture write missed inquiry '+next.id+' — ensure the QA server and test share RMC2_DATA_DIR ('+data+').');
+  return next;
 }
 async function report(record,changes={},expected=200,attachment){
   const body={revision:record.revision,requestId:randomUUID(),sender:record.protection.agentEmail,sentAt:new Date(Date.now()-3600000).toISOString(),summary:'The agent reports an ongoing client discussion.',reference:'Verified agent email / progress report',...changes};

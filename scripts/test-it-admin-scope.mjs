@@ -63,10 +63,22 @@ assert.equal((await t.db.all('SELECT data FROM notifications')).filter(row => JS
 t.pass('recoverStuckMail notifies every active Head once ("Delivery unclear", linked to the inquiry); the Admin gets none; no phone push type');
 
 const rev = after.revision, body = { revision: rev, reason: 'Seen in the Sent folder' };
+// Role check runs before the proposal-email switch: even with proposal email off (default), Admin gets 403 and Head gets 409.
 assert.equal(await t.status(service.confirmSent(inquiryId, admin, body)), 403);
 assert.equal(await t.status(service.confirmNotSent(inquiryId, admin, body)), 403);
-assert.equal(await t.status(service.confirmSent(inquiryId, head, body)), 200);
-t.pass('confirmSent: the Admin gets 403, the Head 200');
+assert.equal(await t.status(service.confirmSent(inquiryId, head, body)), 409);
+assert.equal(await t.status(service.confirmNotSent(inquiryId, head, body)), 409);
+const prevEmail = process.env.RMC2_PROPOSAL_EMAIL;
+process.env.RMC2_PROPOSAL_EMAIL = 'on';
+try {
+  assert.equal(await t.status(service.confirmSent(inquiryId, admin, body)), 403);
+  assert.equal(await t.status(service.confirmNotSent(inquiryId, admin, body)), 403);
+  assert.equal(await t.status(service.confirmSent(inquiryId, head, body)), 200);
+} finally {
+  if (prevEmail === undefined) delete process.env.RMC2_PROPOSAL_EMAIL;
+  else process.env.RMC2_PROPOSAL_EMAIL = prevEmail;
+}
+t.pass('confirmSent / confirmNotSent: role check runs first (Admin gets 403 email-off or email-on); Head gets 409 email-off and 200 with RMC2_PROPOSAL_EMAIL=on');
 
 // 4. A role change is honoured on the next request (the user is re-read from the database per request)
 await t.db.run("UPDATE users SET data=? WHERE id='admin'", JSON.stringify({ ...admin, role: 'Head' }));
