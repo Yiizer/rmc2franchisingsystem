@@ -51,10 +51,10 @@ t.pass("Someone else's upload id, malformed or path-like ids, expired uploads an
 // Two requests with the same upload id at the same moment: exactly one gets the file, the other is refused (409).
 const twice = await large.startUpload(cryssa, { name: 'twice.pdf', size: 5 * MB });
 await local.put('transfer/up/cryssa/' + twice.id, bytes(5 * MB), { contentType: 'application/pdf' });
-const use = () => { const f = new FormData(); f.append('file__upload', twice.id); return large.resolveUploads(cryssa, f).then(r => r.get('file') instanceof File ? 200 : 'no file', e => e.status); };
-const outcomes = (await Promise.all([use(), use(), use()])).sort();
+const claimUpload = () => { const f = new FormData(); f.append('file__upload', twice.id); return large.resolveUploads(cryssa, f).then(r => r.get('file') instanceof File ? 200 : 'no file', e => e.status); };
+const outcomes = (await Promise.all([claimUpload(), claimUpload(), claimUpload()])).sort();
 assert.deepEqual(outcomes, [200, 409, 409], 'one use wins: ' + outcomes);
-assert.equal(await use(), 400, 'a later reuse is refused too (the used copy is already deleted)');
+assert.equal(await claimUpload(), 400, 'a later reuse is refused too (the used copy is already deleted)');
 t.pass('The same upload id sent by parallel requests is used exactly once; the others get 409 "already used"');
 
 const oversize = await large.startUpload(cryssa, { name: 'd.docx', size: 5 * MB });
