@@ -5,13 +5,14 @@
 //   node --env-file=.env.supabase.test scripts/clear-test-inquiries-online.mjs --project-ref pgoiqwixaeqbxlwbmren          list only
 //   node --env-file=.env.supabase.test scripts/clear-test-inquiries-online.mjs --project-ref pgoiqwixaeqbxlwbmren --apply  back up, delete
 // --apply refuses if any inquiry does not look fictional (listed as REVIEW), unless its id is passed with --also <id,...>.
+// --no-local-backup skips the JSON copy in test-results/ (PO rule: no copies of online data on the PC; PO 2026-12-11: no copy needed).
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import postgres from 'postgres';
 
 const TEST_REF = 'pgoiqwixaeqbxlwbmren';
 const arg = name => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : undefined; };
-const apply = process.argv.includes('--apply'), also = new Set((arg('--also') || '').split(',').filter(Boolean));
+const apply = process.argv.includes('--apply'), localBackup = !process.argv.includes('--no-local-backup'), also = new Set((arg('--also') || '').split(',').filter(Boolean));
 const url = (process.env.RMC2_DATABASE_ADMIN_URL || '').trim();
 assert.equal(arg('--project-ref'), TEST_REF, 'Refusing: test project only.');
 assert.ok(url.includes(TEST_REF), 'Refusing: RMC2_DATABASE_ADMIN_URL is not the test project.');
@@ -41,10 +42,12 @@ try {
   backup.inquiries = (await sql`select id, revision, data from rmc2.inquiries where id = any(${ids})`);
   backup.notifications = (await sql`select id, data from rmc2.notifications where data->>'inquiryId' = any(${ids})`);
   backup.templates = (await sql`select id, data from rmc2.template_overrides where id = any(${retired.map(t => t.id)})`);
+  if (localBackup) {
   await mkdir('test-results/clear-test-inquiries', { recursive: true });
   const file = 'test-results/clear-test-inquiries/backup-' + backup.at.replace(/[:.]/g, '-') + '.json';
   await writeFile(file, JSON.stringify(backup));
   console.log('Backed up ' + backup.inquiries.length + ' inquiries, ' + backup.notifications.length + ' notifications, ' + backup.templates.length + ' templates to ' + file + ' (git-ignored)');
+  } else console.log('No local backup (--no-local-backup): ' + backup.inquiries.length + ' inquiries, ' + backup.notifications.length + ' notifications will be deleted.');
 
   const counts = await sql.begin(async tx => {
     const n = {};

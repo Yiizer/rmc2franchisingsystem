@@ -10,7 +10,7 @@ import postgres from 'postgres';
 
 const TEST_REF = 'pgoiqwixaeqbxlwbmren';
 const arg = name => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : undefined; };
-const apply = process.argv.includes('--apply'), url = (process.env.RMC2_DATABASE_ADMIN_URL || '').trim();
+const apply = process.argv.includes('--apply'), localBackup = !process.argv.includes('--no-local-backup'), url = (process.env.RMC2_DATABASE_ADMIN_URL || '').trim();
 assert.equal(arg('--project-ref'), TEST_REF, 'Refusing: test project only.');
 assert.ok(url.includes(TEST_REF), 'Refusing: RMC2_DATABASE_ADMIN_URL is not the test project.');
 const sql = postgres(url, { ssl: 'require', prepare: false, max: 1, onnotice: () => {} });
@@ -23,10 +23,12 @@ try {
   }
   console.log(`\n${rows.length} emails on Requests`);
   if (!apply) { console.log('List only: nothing deleted. Add --apply.'); process.exit(0); }
-  await mkdir('test-results/clear-test-emails', { recursive: true });
-  const file = 'test-results/clear-test-emails/backup-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
-  await writeFile(file, JSON.stringify({ at: new Date().toISOString(), inbound: rows }));
-  console.log('Backed up ' + rows.length + ' emails to ' + file + ' (git-ignored)');
+  if (localBackup) { // --no-local-backup: PO rule, no copies of online data on the PC
+    await mkdir('test-results/clear-test-emails', { recursive: true });
+    const file = 'test-results/clear-test-emails/backup-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
+    await writeFile(file, JSON.stringify({ at: new Date().toISOString(), inbound: rows }));
+    console.log('Backed up ' + rows.length + ' emails to ' + file + ' (git-ignored)');
+  } else console.log('No local backup (--no-local-backup).');
   const ids = rows.map(r => r.id);
   const deleted = await sql.begin(async tx => {
     const n = (await tx`delete from rmc2.inbound_messages where id = any(${ids})`).count;
