@@ -88,7 +88,8 @@ production must be fully working by Tuesday 24 Nov.
 - The Organizations page is hidden (switch `RMC2_ORGANIZATIONS_PAGE=on` brings it back). Organization review inside an inquiry keeps working.
 - Customize was already replaced by "Attach proposal" in Task 6; the screenshot showing Customize came from a browser tab opened before the 13:54 deploy.
 - No migration needed. Local: typecheck, lint (0 errors), build (0 warnings), 16 in-process suites, 10 HTTP/browser suites pass. Smoke (read-only): home 200, workspace and bootstrap 401 without a session.
-- Not done yet: removing the fictional records on TEST (27 inquiries listed, waiting for the PO's go-ahead); Task 10 (no staff imports) is being built.
+- TEST data cleared (PO go-ahead, no copy kept): all 27 fictional inquiries (10 demo clients, 16 QA-PG leftovers, "RMC2" INQ-2026-00303) with their 72 notifications, and the 3 test emails on Requests. Accounts, templates, settings and the historical client directory are untouched. Their stored files go with the Admin's "Unused stored files" sweep after its 24-hour wait.
+- Task 10 (no staff imports) is being built.
 
 ## Portal round, group 3 (part): Tasks 5–9 (2026-12-11; up to commit `92a6b7c` on branch `portal-round`, live on deployment `rmc2-preview-7xloh8htn`, aliased to rmc2-test)
 
