@@ -73,7 +73,7 @@ export default function MyClients({ division = false, clients, loading, error, o
         : <div className={error ? 'ops-oc-dim' : ''}>
           <div className="ops-table-scroll ops-oc-table-wrap"><table className="ops-table ops-inquiry-table ops-oc-inq-table"><thead><tr><th>Inquiry</th>{division && <><th>Submitted by</th><th>Branch</th></>}<th>Status</th><th>Received</th><th>Updated</th></tr></thead>
             <tbody>{slice.map(c => <tr key={c.id} tabIndex={0} role="link" aria-label={'Open ' + c.client + (c.detailsRequest ? ', details needed' : '')} onClick={() => onOpen(c.id)} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(c.id); } }}>
-              <td data-label="Account"><b className="ops-account">{c.client}</b><small>{sub(c)}</small><small>Protection: {protectionView(c, now).text}</small></td>
+              <td data-label="Account"><b className="ops-account">{c.client}</b><small>{sub(c)}</small><small>{(t => /^Protection\b/.test(t) ? t : 'Protection: ' + t)(protectionView(c, now).text)}</small></td>
               {division && <><td data-label="Submitted by">{c.mine ? 'You' : c.submittedBy || '—'}</td><td data-label="Branch">{c.branch || '—'}</td></>}
               <td data-label="Status"><OwnerStatus value={c.status} />{c.detailsRequest && <NeedBadge />}{hasPendingReport(c) && <small>Progress report under review</small>}</td>
               <td data-label="Received">{manilaTime(c.createdAt)}<small>{ageLabel(c.createdAt, now)}</small></td>

@@ -33,7 +33,7 @@ try{
   const fileReport=async(client,name,buffer,mimeType,summary)=>(await post(soa,'my-clients/'+client.id+'/progress-report',{multipart:{summary,reference:'[TEST] '+name,file:{name,mimeType,buffer}}},201)).client.progressReports[0];
   const first=await releasedClient('pdf'),second=await releasedClient('png');
   const report1=await fileReport(first,'notes.pdf',pdfBytes,'application/pdf','[TEST] The client asked for a meeting next week.');
-  const report2=await fileReport(second,'photo.png',png,'image/png','[TEST] Site visit done with the HR head.');
+  await fileReport(second,'photo.png',png,'image/png','[TEST] Site visit done with the HR head.');
 
   // 1. The attachment can be previewed inline (staff route, inline=1) and still downloads by default.
   const fileUrl=(c,r)=>base+'/api/operations/file/'+c.id+'/progress?report='+r.id;

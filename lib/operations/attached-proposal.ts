@@ -10,7 +10,6 @@ import { MIME, deleteQuietly, files } from './file-store';
 import { MAX_UPLOAD_BYTES } from './large-files';
 // Shared with the browser (release confirmation); kept exported here for existing importers.
 export { ATTACHED_FIELDS_CHANGED, NO_TEXT_WARNING, attachedFieldsChanged } from './release-checks';
-import { attachedFieldsChanged, NO_TEXT_WARNING } from './release-checks';
 import { canEditInquiry, canPrepareProposal } from './types';
 import type { GeneratedPackage, InquiryRecord, Staff } from './types';
 

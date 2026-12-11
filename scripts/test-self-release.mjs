@@ -99,7 +99,7 @@ let released;
   ok('The preselected template goes back to the released one',saved.templateId==='d024'&&!saved.preferredTemplateId);
   ok('The owner is told why',(await notices('soa',r.id,'Revision request closed')).some(n=>n.message.includes(reason)));
   const client=(await call('soa','my-clients/'+r.id)).client;
-  ok('The owner sees it closed with the reason and Released again',client.status==='Released'&&client.revisionRequests[0].status==='closed'&&client.revisionRequests[0].closedReason===reason&&client.canRequestRevision===true);
+  ok('The owner sees it closed with the reason and Released again',client.status==='Released'&&client.revisionRequests[0].status==='closed'&&client.revisionRequests[0].closedReason===reason&&!!client.revisionRequests[0].doneAt&&client.canRequestRevision===true);
   ok('The audit records the close',saved.history.some(h=>h.action.startsWith('Closed the revision request without changes (v2 stays released)')));
   await call('soa','my-clients/'+r.id+'/revision-request',{items:['address'],note:NOTE},201);
   ok('The owner can ask again',row(r.id).status==='Revision requested');
