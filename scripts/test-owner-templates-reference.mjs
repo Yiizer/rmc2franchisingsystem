@@ -1,10 +1,11 @@
-// Portal round task 5 (PO, 2026-12-10): read-only Templates page for Division Heads / SOAs, the preferred template on Submit inquiry, and the
+// Portal round task 5 (PO, 2026-12-10; updated 2026-12-12): owner template picker (no Templates tab), preferred template on Submit inquiry, and the
 // staff-only character reference (name + Philippine mobile number). Throwaway SQLite dir (feedback-harness), [TEST] fixtures, no mail.
 // Optional route checks need a server on an isolated QA data dir (never .data, never port 5173):
 //   RMC2_DATA_DIR=$PWD/test-results/owner-templates/qa-data RMC2_SEED_DEMO=1 node node_modules/next/dist/bin/next start -p 5190 -H 127.0.0.1
 //   RMC2_TEST_URL=http://127.0.0.1:5190 node scripts/test-owner-templates-reference.mjs
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import PizZip from 'pizzip';
 import { setup } from './feedback-harness.mjs';
 
@@ -33,6 +34,20 @@ const submit = (who, company, over = {}, extra = {}) => service.intakeFields(who
   for (const x of active) { assert.ok(!json.includes(x.sourceHash)); assert.ok(!json.includes(x.sourceName)); if (x.text) assert.ok(!json.includes(x.text.slice(0, 40))); }
   assert.ok(!list.some(item => /preview/i.test(item.description)), 'no description tells owners to preview');
   t.pass('Owner sees names and descriptions only (no sourceId, docx, text, hashes or paths)');
+}
+
+// ---------- 1b. Owner Templates tab/page is gone (PO, 2026-12-12) ----------
+{
+  assert.equal(existsSync('app/operations-owner-templates.tsx'), false, 'operations-owner-templates.tsx is deleted');
+  const ownerApp = readFileSync('app/operations-owner-app.tsx', 'utf8');
+  assert.equal(ownerApp.includes('operations-owner-templates'), false, 'OwnerApp does not import OwnerTemplates');
+  assert.equal(/['"]Templates['"]/.test(ownerApp), false, 'OwnerApp has no Templates route');
+  assert.equal(/a\s*===\s*['"]templates['"]/.test(ownerApp), false, '#templates falls back to My Clients');
+  const shell = readFileSync('app/operations-shell.tsx', 'utf8');
+  assert.equal(/item\(\s*['"]Templates['"]/.test(shell), false, 'owner sidebar has no Templates nav item');
+  assert.equal(/onGo\(\s*['"]Templates['"]\s*\)/.test(shell), false, 'phone Account menu has no Templates item');
+  assert.equal(/['"]Templates['"]/.test(shell), false, 'shell has no owner Templates active check');
+  t.pass('Owner Templates page, route, hash and nav entries are removed while GET my-templates remains');
 }
 
 // ---------- 2. Route whitelist: my-templates for owners; every template file/preview route refused for owners ----------
@@ -183,7 +198,7 @@ if (base) {
   assert.equal(await send(owner, { referenceName: '[TEST] Ana', referencePhone: '12345' }), 400);
   assert.equal(await send(owner, { referenceName: '[TEST] Ana Reference', referencePhone: '09175557788' }), 201, 'with a valid reference -> 201');
   assert.equal(await send(staff, { sender: 'agent@example.test' }), 201, 'staff upload needs no reference');
-  t.pass('HTTP: my-templates 200 for owners with {id,name,description} only; 403 for staff, Head and Admin; template file routes refuse owners');
+  t.pass('HTTP: my-templates 200 for owners with {id,name,family,variant,description} only; 403 for staff, Head and Admin; template file routes refuse owners');
 } else console.log('SKIP route checks (set RMC2_TEST_URL to a QA server)');
 
 console.log(t.checks.length + ' checks passed');
