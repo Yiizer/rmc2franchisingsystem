@@ -36,6 +36,8 @@ export async function requestRevision(id: string, user: Staff, input: unknown): 
   // Same rule as the preferred template on Submit inquiry: one of the active templates the owner can see on their Templates page.
   const template = body.templateId ? (await catalog()).find(item => item.id === body.templateId && item.active) : undefined;
   if (body.templateId && !template) throw new AppError('Choose one of the listed templates.', 400);
+  // Picking the template of the released proposal changes nothing (PO 2026-12-12: it is shown as "Current", not selectable). Checked again on the locked record below.
+  const CURRENT_TEMPLATE = 'That is the template of the current proposal. Choose a different one, or untick Different template / plan.';
   const early = await inquiry(id).catch(() => { throw notFound(); });
   if (!early.ownerId || !(await visibleOwnerIds(user)).has(early.ownerId)) throw notFound();
   const saved = await transaction(async () => {
@@ -44,6 +46,7 @@ export async function requestRevision(id: string, user: Staff, input: unknown): 
     const blocked = revisionBlocked(record);
     if (blocked) throw new AppError(blocked, 409);
     await assertClientReady(record, false, false, 'a revision can be requested');
+    if (template && deliveredSubmission(record)?.generated.templateId === template.id) throw new AppError(CURRENT_TEMPLATE, 400);
     const latest = deliveredSubmission(record)!, at = new Date().toISOString(), revision = record.revision, handled = [...record.handledBy];
     const request: RevisionRequest = { id: randomUUID(), at, by: user.id, items: body.items, note: body.note, ...(template ? { templateId: template.id, templateName: template.name } : {}), fromVersion: latest.version, status: 'open' };
     // The picked template is preselected for staff, exactly like a preference on Submit inquiry: marked as the owner's choice, and staff can change it.

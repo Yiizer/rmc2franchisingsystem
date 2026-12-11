@@ -22,7 +22,7 @@ export type OwnerClient = {
   /** Who owns (submitted) the client, and whether that is the signed-in user. A Division Head also sees their SOAs' clients (PO, 2026-11-19). */
   submittedBy:string; mine:boolean;
   protection:{ startedAt:string; expiresAt:string; daysLeft:number; held:boolean }|null;
-  progressReports:OwnerReport[]; hasSentProposal:boolean; sentAt:string|null;
+  progressReports:OwnerReport[]; hasSentProposal:boolean; sentAt:string|null; /** Template of the released proposal: marked "Current" and not selectable in a revision. */ currentTemplateId:string|null;
   /** The details franchising asked for in the app, still unanswered; null otherwise. `revision` is the inquiry revision `POST owner-details` expects. No staff name. */
   /** Newest first. */ revisionRequests:OwnerRevision[];
   /** True only while the proposal is released, protection is active and no request is open (the server re-checks on POST). */ canRequestRevision:boolean;
@@ -70,7 +70,7 @@ export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.n
     submittedBy:viewer&&record.ownerId!==viewer?record.ownerAgent?.name||'':'',mine:!!viewer&&record.ownerId===viewer,
     protection:protection?{startedAt:protection.startedAt,expiresAt:protection.expiresAt,daysLeft:protectionDaysLeft(protection,now),held:hasPendingReport(record)}:null,
     progressReports:(record.progressReports||[]).map(report=>({id:report.id,submittedAt:report.recordedAt,summary:report.summary,reference:report.reference,status:reportStatus(report),decidedAt:report.decidedAt||null,rejectReason:reportStatus(report)==='rejected'?report.rejectReason||null:null,hasAttachment:!!report.attachment})).sort((a,b)=>b.submittedAt.localeCompare(a.submittedAt)),
-    hasSentProposal:!!sent,sentAt:sent?.delivery?.at||null,
+    hasSentProposal:!!sent,sentAt:sent?.delivery?.at||null,currentTemplateId:sent?.generated.templateId||null,
     revisionRequests:(record.revisionRequests||[]).map(item=>({id:item.id,at:item.at,items:item.items.map(key=>({key,label:REVISION_ITEMS.find(entry=>entry.key===key)?.label||key})),note:item.note,template:item.templateName||null,status:item.status==='open'?(state.state==='archived'||record.closure?'lapsed' as const:'open' as const):item.status==='cancelled'?'lapsed' as const:'done' as const,doneAt:item.doneAt||null,fromVersion:item.fromVersion,doneVersion:item.doneVersion??null})).sort((a,b)=>b.at.localeCompare(a.at)),
     canRequestRevision:!revisionBlocked(record,now),
     detailsRequest:open?{revision:record.revision,askedAt:open.updatedAt||open.at,note:open.note||'',items:(open.items||[]).map(key=>({key,label:detailLabel(key,!!state.unit),value:record.fields[key]||''}))}:null,
@@ -201,6 +201,7 @@ export async function ownerIntakeResult(record:InquiryRecord){
  *  hash, document or template text; the route answers 403 to anyone who is not owner-scoped. */
 /** Owners cannot preview a template, so the staff fallback ("Preview this template…") is replaced by a neutral line. A reviewed description is kept as is. */
 const ownerDescription=(template:CatalogTemplate)=>{const text=templateDescription(template);return text.endsWith('Preview this template for its benefits, rates and eligibility.')?`${template.family} · ${template.variant}. Franchising will confirm the benefits and rates in your proposal.`:text;};
-export async function ownerTemplates():Promise<{id:string;name:string;description:string}[]>{
-  return (await catalog()).filter(template=>template.active).map(template=>({id:template.id,name:template.name,description:ownerDescription(template)}));
+/** Family and variant drive the picker's category chips and card titles (PO 2026-12-12); still no file, source id, hash or template text. */
+export async function ownerTemplates():Promise<{id:string;name:string;family:string;variant:string;description:string}[]>{
+  return (await catalog()).filter(template=>template.active).map(template=>({id:template.id,name:template.name,family:template.family,variant:template.variant,description:ownerDescription(template)}));
 }

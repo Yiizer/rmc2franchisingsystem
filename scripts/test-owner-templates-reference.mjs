@@ -24,7 +24,7 @@ const submit = (who, company, over = {}, extra = {}) => service.intakeFields(who
   const list = await ownerView.ownerTemplates();
   assert.equal(list.length, active.length, 'every active template, nothing else');
   for (const item of list) {
-    assert.deepEqual(Object.keys(item).sort(), ['description', 'id', 'name'], 'exactly id, name, description');
+    assert.deepEqual(Object.keys(item).sort(), ['description', 'family', 'id', 'name', 'variant'], 'exactly id, name, family, variant, description');
     assert.ok(item.name && item.description && typeof item.description === 'string');
   }
   assert.ok(!list.some(item => !active.some(x => x.id === item.id)), 'no inactive template');
@@ -172,7 +172,7 @@ if (base) {
   for (const cookie of [owner, head]) {
     const r = await get(cookie, 'my-templates'); assert.equal(r.status, 200);
     const list = r.body.templates ?? r.body; assert.ok(Array.isArray(list) && list.length > 0);
-    for (const item of list) assert.deepEqual(Object.keys(item).sort(), ['description', 'id', 'name']);
+    for (const item of list) assert.deepEqual(Object.keys(item).sort(), ['description', 'family', 'id', 'name', 'variant']);
   }
   for (const cookie of [staff, boss, it]) assert.equal((await get(cookie, 'my-templates')).status, 403, 'staff and Admin get 403 on my-templates');
   const id = ((await get(owner, 'my-templates')).body.templates ?? (await get(owner, 'my-templates')).body)[0].id;
