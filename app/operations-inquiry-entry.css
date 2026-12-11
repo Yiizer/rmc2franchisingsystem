@@ -14,7 +14,7 @@
 .ops-entry-field{display:grid;gap:5px;align-content:start;min-width:0}
 .ops-entry-field.wide{grid-column:1/3}
 .ops-entry-field label{font-size:var(--ops-text-sm);font-weight:600;color:var(--ops-ink);margin:0}
-.ops-entry-field input,.ops-entry-field select{width:100%;box-sizing:border-box;min-height:40px;margin:0}
+.ops-app .ops-entry-field input:not([type=checkbox]),.ops-app .ops-entry-field select{width:100%;box-sizing:border-box;height:42px;min-height:42px;padding:0 12px;margin:0}
 .ops-entry-field small{color:var(--ops-muted);font-size:var(--ops-text-xs)}
 .ops-entry-req{color:var(--ops-error)}
 .ops-entry-field.invalid input,.ops-entry-field.invalid select{border-color:var(--ops-error);box-shadow:0 0 0 1px var(--ops-error)}
@@ -24,7 +24,7 @@
 @media(max-width:760px){
  .ops-entry-grid{grid-template-columns:minmax(0,1fr)}
  .ops-entry-field.wide{grid-column:auto}
- .ops-entry-field input,.ops-entry-field select{font-size:16px;min-height:44px}
+ .ops-app .ops-entry-field input:not([type=checkbox]),.ops-app .ops-entry-field select{font-size:16px;height:44px;min-height:44px}
  .ops-entry-tabs button{flex:1;padding:0 8px}
  .ops-entry-form .ops-actions .ops-btn{flex:1;min-height:44px}
 }

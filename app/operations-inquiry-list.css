@@ -25,8 +25,26 @@
 .ops-preview-actions .ops-btn{width:100%;min-height:44px}
 .ops-inquiry-list .dir-toolbar .dir-sort-control{width:200px}
 .ops-inquiry-list .dir-cell-updated,.ops-inquiry-list .dir-cell-waiting{white-space:nowrap}
+/* Keep all default columns (including Filed by and Updated) inside 1440px without horizontal scroll. */
+@media(min-width:761px){
+ .ops-app .ops-body .ops-main .ops-inquiry-list.dir-full-page .ops-inq-table thead th,
+ .ops-app .ops-body .ops-main .ops-inquiry-list.dir-full-page .ops-inq-table tbody th,
+ .ops-app .ops-body .ops-main .ops-inquiry-list.dir-full-page .ops-inq-table tbody td{padding:16px 12px}
+ .ops-inquiry-list.dir-full-page .ops-inq-table thead th:first-child,
+ .ops-inquiry-list.dir-full-page .ops-inq-table tbody th{width:22%;min-width:185px;max-width:260px}
+ .ops-inquiry-list.dir-full-page .ops-inq-table tbody td{min-width:96px}
+ .ops-inquiry-list.dir-full-page .ops-inq-table .dir-cell-status{min-width:128px;max-width:168px}
+ .ops-inquiry-list.dir-full-page .ops-inq-table .dir-cell-handler{min-width:112px;max-width:168px}
+ .ops-inquiry-list.dir-full-page .ops-inq-table .dir-cell-agent{min-width:108px;max-width:160px}
+ .ops-inquiry-list.dir-full-page .ops-inq-table .dir-cell-filedBy{min-width:112px;max-width:160px}
+ .ops-inquiry-list.dir-full-page .ops-inq-table .dir-cell-protection{min-width:118px}
+ .ops-inquiry-list.dir-full-page .ops-inq-table .dir-cell-updated,
+ .ops-inquiry-list.dir-full-page .ops-inq-table .dir-cell-received{min-width:108px;white-space:normal}
+ .ops-inquiry-list.dir-full-page .ops-inq-table .dir-open-column{min-width:44px;width:44px;padding:12px 8px}
+}
 @media(max-width:760px){
  .ops-inquiry-list .dir-toolbar{flex-wrap:wrap;gap:8px}.ops-inquiry-list .dir-toolbar .dir-search{flex-basis:100%}
+ .ops-inquiry-list.dir-full-page .dir-toolbar .dir-search input,.ops-inquiry-list.dir-full-page .dir-toolbar .ops-legend>summary{min-height:44px}
  .ops-inquiry-list .dir-toolbar .dir-sort-control{flex:1;width:auto;min-width:0}.ops-inquiry-list .dir-toolbar .dir-columns:not(.dir-filter-menu){display:none}
  .ops-inquiry-list .dir-status-filters{overflow-x:auto;flex-wrap:nowrap}
  .ops-preview-actions{padding:12px 16px}

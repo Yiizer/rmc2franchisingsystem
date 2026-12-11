@@ -48,6 +48,9 @@
 /* Counts inside a tab take the tab's own (readable) colour; a lighter grey from older rules fell below 4.5:1. */
 .ops-app .ops-body .ops-main :is(.dir-status-filters,.ops-oc-filters,.ops-tabs,.ops-report-tabs)>button>span{color:inherit}
 .ops-app .ops-body .ops-main :is(.dir-status-filters,.ops-oc-filters,.ops-tabs,.ops-report-tabs)>button:focus-visible{outline:3px solid var(--ops-orange);outline-offset:2px}
+/* Inside the My Clients card, status tabs align with the toolbar and sit directly on the table with one hairline. */
+.ops-app .ops-body .ops-main .ops-oc-register .ops-oc-filters{padding:0 20px;margin-bottom:0}
+.ops-app .ops-body .ops-main .ops-oc-register .ops-oc-filters>button:is(.is-active,.active,[aria-pressed=true],[aria-selected=true]){background:transparent;border-top:0;border-left:0;border-right:0;border-bottom-color:var(--page-tab-accent)}
 
 /* Visually hidden controls stay 1px even where a page styles every input as full width (the portal's upload box
    made Submit inquiry scroll sideways). */
@@ -56,4 +59,5 @@
 @media(max-width:760px){
   .ops-app{--page-title-size:24px;--page-sub-size:13px;--page-head-gap:18px}
   .ops-app .ops-body .ops-main :is(.dir-status-filters,.ops-oc-filters,.ops-tabs,.ops-report-tabs){gap:18px}
+  .ops-app .ops-body .ops-main .ops-oc-register .ops-oc-filters{padding:0 12px}
 }
