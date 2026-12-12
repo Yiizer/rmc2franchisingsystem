@@ -1,8 +1,9 @@
 'use client';
 import { useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Search, TriangleAlert, Upload, Users } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileCheck2, Search, TriangleAlert, Upload, Users } from 'lucide-react';
 import { ageLabel, manilaTime } from '@/lib/operations/types';
 import type { OwnerClient } from '@/lib/operations/owner-view';
+import type { OwnerClientWithBor } from './operations-owner-bor';
 import { ClientProtectionChip, hasPendingReport, lastReport, OwnerStatus, protectionView } from './operations-owner-chip';
 import './operations-dashboard.css';
 import './operations-lists.css';
@@ -24,10 +25,12 @@ const MATCH: Record<Filter, (c: OwnerClient, now: number) => boolean> = {
   rejected: c => lastReport(c)?.status === 'rejected',
   details: c => !!c.detailsRequest,
 };
+const hasPendingBor = (c: OwnerClientWithBor) => c.bor?.status === 'pending';
 const NeedBadge = () => <span className="ops-badge amber ops-oc-need"><TriangleAlert size={12} aria-hidden="true" />Details needed</span>;
+const BorPendingBadge = () => <span className="ops-badge purple ops-oc-need"><FileCheck2 size={12} aria-hidden="true" />BOR under review</span>;
 const CARDS: { key: Filter; label: string; tone: string }[] = [{ key: 'received', label: 'Received', tone: 'blue' }, { key: 'preparing', label: 'In preparation', tone: 'amber' }, { key: 'review', label: 'Under review', tone: 'purple' }, { key: 'released', label: 'Released', tone: 'green' }, { key: 'ending', label: 'Protection expiring', tone: 'slate' }];
 
-export default function MyClients({ division = false, clients, loading, error, onRetry, onOpen, onSubmit, now }: { division?: boolean; clients: OwnerClient[] | null; loading: boolean; error: string; onRetry: () => void; onOpen: (id: string) => void; onSubmit: () => void; now: number }) {
+export default function MyClients({ division = false, clients, loading, error, onRetry, onOpen, onSubmit, now }: { division?: boolean; clients: OwnerClientWithBor[] | null; loading: boolean; error: string; onRetry: () => void; onOpen: (id: string) => void; onSubmit: () => void; now: number }) {
   const [search, setSearch] = useState(''), [sort, setSort] = useState<Sort>('activity'), [filter, setFilter] = useState<Filter>('all'), [page, setPage] = useState(1);
   // Division Head (PO, 2026-11-19): every client in the division, with who submitted it and its branch, and a filter for each.
   const [by, setBy] = useState(''), [branch, setBranch] = useState('');
@@ -72,15 +75,15 @@ export default function MyClients({ division = false, clients, loading, error, o
         : !shown.length ? <div className="ops-oc-empty"><Search size={28} aria-hidden="true" /><h3>No clients match</h3><p>Try a different name or clear the filters.</p><button className="ops-btn" onClick={clear}>Clear filters</button></div>
         : <div className={error ? 'ops-oc-dim' : ''}>
           <div className="ops-table-scroll ops-oc-table-wrap"><table className="ops-table ops-inquiry-table ops-oc-inq-table"><thead><tr><th>Inquiry</th>{division && <><th>Submitted by</th><th>Branch</th></>}<th>Status</th><th>Received</th><th>Updated</th></tr></thead>
-            <tbody>{slice.map(c => <tr key={c.id} tabIndex={0} role="link" aria-label={'Open ' + c.client + (c.detailsRequest ? ', details needed' : '')} onClick={() => onOpen(c.id)} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(c.id); } }}>
+            <tbody>{slice.map(c => <tr key={c.id} tabIndex={0} role="link" aria-label={'Open ' + c.client + (c.detailsRequest ? ', details needed' : '') + (hasPendingBor(c) ? ', BOR under review' : '')} onClick={() => onOpen(c.id)} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(c.id); } }}>
               <td data-label="Account"><b className="ops-account">{c.client}</b><small>{sub(c)}</small><small>{(t => /^Protection\b/.test(t) ? t : 'Protection: ' + t)(protectionView(c, now).text)}</small></td>
               {division && <><td data-label="Submitted by">{c.mine ? 'You' : c.submittedBy || '—'}</td><td data-label="Branch">{c.branch || '—'}</td></>}
-              <td data-label="Status"><OwnerStatus value={c.status} />{c.detailsRequest && <NeedBadge />}{hasPendingReport(c) && <small>Progress report under review</small>}</td>
+              <td data-label="Status"><div className="ops-oc-status-badges"><OwnerStatus value={c.status} />{c.detailsRequest && <NeedBadge />}{hasPendingBor(c) && <BorPendingBadge />}</div>{hasPendingReport(c) && <small>Progress report under review</small>}</td>
               <td data-label="Received">{manilaTime(c.createdAt)}<small>{ageLabel(c.createdAt, now)}</small></td>
               <td data-label="Updated" title={manilaTime(c.lastActivityAt)}>{ageLabel(c.lastActivityAt, now)}</td></tr>)}</tbody></table></div>
-          <ul className="ops-oc-cards">{slice.map(c => <li key={c.id}><a className="ops-client-card" href={'#my-clients/' + c.id} aria-label={'Open ' + c.client + (c.detailsRequest ? ', details needed' : '')}>
+          <ul className="ops-oc-cards">{slice.map(c => <li key={c.id}><a className="ops-client-card" href={'#my-clients/' + c.id} aria-label={'Open ' + c.client + (c.detailsRequest ? ', details needed' : '') + (hasPendingBor(c) ? ', BOR under review' : '')}>
             <span className="ops-client-card-head"><b>{c.client}</b><OwnerStatus value={c.status} /></span>
-            <span className="ops-client-card-meta"><ClientProtectionChip client={c} now={now} />{c.detailsRequest && <NeedBadge />}</span>
+            <span className="ops-client-card-meta"><ClientProtectionChip client={c} now={now} />{c.detailsRequest && <NeedBadge />}{hasPendingBor(c) && <BorPendingBadge />}</span>
             {division && <small className="ops-oc-by">{c.mine ? 'You' : c.submittedBy || '—'} · {c.branch || 'No branch'}</small>}
             <small>Received {manilaTime(c.createdAt)} · Updated {ageLabel(c.lastActivityAt, now)}</small></a></li>)}</ul>
         </div>}

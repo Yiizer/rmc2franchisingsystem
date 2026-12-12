@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Archive, ArrowUpRight, ChevronLeft, FileText, LockKeyhole, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { Archive, ArrowUpRight, CheckCircle2, ChevronLeft, FileCheck2, FileText, LockKeyhole, ShieldCheck, TriangleAlert, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { ageLabel, manilaTime } from '@/lib/operations/types';
 import type { OwnerClient, OwnerReport } from '@/lib/operations/owner-view';
@@ -9,6 +9,8 @@ import { manilaDate, OwnerStatus, protectionView } from './operations-owner-chip
 import { SkeletonPage } from './operations-skeleton';
 import DetailsNeeded from './operations-owner-details';
 import { RevisionModal } from './operations-owner-revision';
+import { BorUploadModal } from './operations-owner-bor';
+import type { OwnerClientWithBor } from './operations-owner-bor';
 
 const MAX_BYTES = 7 * 1024 * 1024;
 const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
@@ -19,9 +21,14 @@ function NotFound({ onBack }: { onBack: () => void }) {
 }
 
 type TimelineItem = { key: string; at: string; label: string };
-function timeline(client: OwnerClient): TimelineItem[] {
+function timeline(client: OwnerClientWithBor): TimelineItem[] {
   const items: TimelineItem[] = [{ key: 'received', at: client.createdAt, label: 'Received' }];
   if (client.sentAt) items.push({ key: 'sent', at: client.sentAt, label: 'Released' });
+  if (client.bor) {
+    items.push({ key: 'bor-sent', at: client.bor.at, label: 'BOR uploaded' });
+    if (client.bor.status === 'approved' && client.bor.decidedAt) items.push({ key: 'bor-approved', at: client.bor.decidedAt, label: 'BOR accepted' });
+    if (client.bor.status === 'rejected' && client.bor.decidedAt) items.push({ key: 'bor-rejected', at: client.bor.decidedAt, label: 'BOR not accepted' });
+  }
   for (const r of client.progressReports) {
     items.push({ key: 'f' + r.id, at: r.submittedAt, label: 'Report filed' });
     if (r.status === 'approved' && r.decidedAt) { items.push({ key: 'a' + r.id, at: r.decidedAt, label: 'Report approved' }); items.push({ key: 'e' + r.id, at: r.decidedAt, label: 'Protection extended' }); }
@@ -90,10 +97,10 @@ export function FileReportModal({ client, onClose, onFiled }: { client: OwnerCli
   </Modal>;
 }
 
-export default function ClientPage({ id, initial, onBack, onChanged, now }: { id: string; initial?: OwnerClient; onBack: () => void; onChanged: () => void; now: number }) {
-  const [fetched, setClient] = useState<OwnerClient | null>(null), [missing, setMissing] = useState(false), [error, setError] = useState(''), [fileOpen, setFileOpen] = useState(false), [revisionOpen, setRevisionOpen] = useState(false), [focusId, setFocusId] = useState('');
-  const reasonId = useId(), opener = useRef<HTMLButtonElement>(null), revisionOpener = useRef<HTMLButtonElement>(null);
-  const load = useCallback(() => api<{ client: OwnerClient }>('my-clients/' + encodeURIComponent(id)).then(
+export default function ClientPage({ id, initial, onBack, onChanged, now }: { id: string; initial?: OwnerClientWithBor; onBack: () => void; onChanged: () => void; now: number }) {
+  const [fetched, setClient] = useState<OwnerClientWithBor | null>(null), [missing, setMissing] = useState(false), [error, setError] = useState(''), [fileOpen, setFileOpen] = useState(false), [revisionOpen, setRevisionOpen] = useState(false), [borOpen, setBorOpen] = useState(false), [focusId, setFocusId] = useState('');
+  const reasonId = useId(), opener = useRef<HTMLButtonElement>(null), revisionOpener = useRef<HTMLButtonElement>(null), borOpener = useRef<HTMLButtonElement>(null);
+  const load = useCallback(() => api<{ client: OwnerClientWithBor }>('my-clients/' + encodeURIComponent(id)).then(
     r => { setClient(r.client); setError(''); setMissing(false); },
     e => { if ((e as { status?: number }).status === 404) setMissing(true); else setError((e as Error).message); }), [id]);
   useEffect(() => { void load(); }, [load]);
@@ -118,6 +125,10 @@ export default function ClientPage({ id, initial, onBack, onChanged, now }: { id
     {error && <p className="ops-message amber" role="alert">We couldn’t refresh this client. <button className="ops-btn" onClick={() => void load()}>Try again</button></p>}
     <div className="ops-oc-grid">
       <div className="ops-oc-main">
+        {client.bor?.status === 'approved' && <section className="ops-message green ops-oc-bor-approved" role="status" aria-label="BOR status"><CheckCircle2 size={20} aria-hidden="true" /><div><b>BOR accepted: this client is now yours</b></div></section>}
+        {client.bor?.status === 'pending' && <section className="ops-card ops-oc-bor pending" aria-label="BOR status"><div className="ops-card-head"><h2><FileCheck2 size={18} aria-hidden="true" /><span>BOR sent · Franchising is checking it</span></h2></div><div className="ops-pad"><p className="ops-oc-bor-meta"><span>Reference: <b>{client.bor.reference}</b></span><span>Sent {manilaDate(client.bor.at)}</span></p><p className="ops-oc-muted">A Head or Supervisor approves the agent change, and you&apos;ll see the result here.</p></div></section>}
+        {client.bor?.status === 'rejected' && <section className="ops-card ops-oc-bor rejected" aria-label="BOR status"><div className="ops-card-head"><h2><TriangleAlert size={18} aria-hidden="true" /><span>BOR not accepted</span></h2></div><div className="ops-pad"><p className="ops-oc-bor-meta"><span>Reference: <b>{client.bor.reference}</b></span><span>Decided {manilaDate(client.bor.decidedAt || client.bor.at)}</span></p><blockquote className="ops-oc-note-quote ops-oc-bor-reason"><small>Reason</small><p>{client.bor.reason || 'No reason given.'}</p></blockquote>{client.canUploadBor && <button ref={borOpener} className="ops-btn primary" onClick={() => setBorOpen(true)}><Upload size={16} aria-hidden="true" />Upload BOR letter</button>}</div></section>}
+        {!client.bor && client.canUploadBor && <section className="ops-card ops-oc-bor held" aria-label="BOR upload"><div className="ops-card-head"><h2><TriangleAlert size={18} aria-hidden="true" /><span>Held by another agent</span></h2></div><div className="ops-pad"><p>If the client signed a Broker of Record (BOR) letter for you, upload it so Franchising can check it and request an agent change.</p><button ref={borOpener} className="ops-btn primary" onClick={() => setBorOpen(true)}><Upload size={16} aria-hidden="true" />Upload BOR letter</button></div></section>}
         <DetailsNeeded client={client} onReload={() => void load()} onSent={next => { setClient(next); onChanged(); }} />
         <section className={panelCls} aria-label="Protection">
           <div className="ops-client-protection-main"><span className="ops-client-shield" aria-hidden="true">{view.tone === 'expired' ? <Archive size={25} /> : view.tone === 'held' ? <LockKeyhole size={25} /> : <ShieldCheck size={25} />}</span>
@@ -147,6 +158,7 @@ export default function ClientPage({ id, initial, onBack, onChanged, now }: { id
       </div>
       <aside className="ops-oc-side"><section className="ops-card" aria-label="Progress"><div className="ops-card-head"><h2>Progress</h2></div><ol className="ops-timeline">{events.map(e => <li key={e.key}><b>{e.label}</b><small>{manilaTime(e.at)} · {ageLabel(e.at, now)}</small></li>)}</ol></section></aside>
     </div>
+    {borOpen && <BorUploadModal client={client} onClose={() => { setBorOpen(false); setTimeout(() => borOpener.current?.focus(), 0); }} onSent={next => { setClient(next); setBorOpen(false); onChanged(); }} />}
     {revisionOpen && <RevisionModal client={client} onClose={() => { setRevisionOpen(false); setTimeout(() => revisionOpener.current?.focus(), 0); }} onRequested={next => { setClient(next); setRevisionOpen(false); onChanged(); }} />}
     {fileOpen && <FileReportModal client={client} onClose={() => { setFileOpen(false); setTimeout(() => opener.current?.focus(), 0); }} onFiled={next => { const before = new Set(client.progressReports.map(r => r.id)); setClient(next); setFileOpen(false); setFocusId(next.progressReports.find(r => !before.has(r.id))?.id || ''); onChanged(); }} />}
   </div>;
