@@ -87,7 +87,7 @@ production must be fully working by Tuesday 24 Nov.
 - Fixed from PO screenshots: status stays "Waiting for agent details" while a request is open; Request missing details keeps its buttons on screen.
 - My Clients shows the agent each client belongs to (column, phone line, search).
 - Submit inquiry: every field required for Division Heads / SOAs; N/A means "answered, none" (stored blank with the key in `notApplicable`, never printed, never matched, shown to staff as N/A).
-- Follow-ups: IT console Services table is cut off at phone width; owner wording "Protection starts when the proposal is sent" on held clients.
+- Follow-ups done (same day): IT console Services readable on phones; owner client wording follows the portal flow ("Released", held clients explain the BOR route); the 15 pre-revamp browser suites retired to `scripts/retired/` with a behaviour map (33 covered, 23 removed on purpose, 56 gaps closed first in `test-retired-coverage-browser.mjs`, 19 checks).
 
 ## Portal round, BOR in the portal 2026-12-13 (up to commit `ad3f889` on branch `portal-round`, live on deployment `rmc2-preview-cms4kzoj1`, aliased to rmc2-test)
 
