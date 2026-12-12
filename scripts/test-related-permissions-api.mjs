@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import ExcelJS from 'exceljs';
 
 const base = process.env.RMC2_TEST_URL || 'http://127.0.0.1:5190';
-assert.match(base, /^http:\/\/(?:127\.0\.0\.1|localhost):5190$/, 'Use the isolated QA server on port 5190.');
+assert.match(base, /^http:\/\/(?:127\.0\.0\.1|localhost):(5190|5194|5195)$/, 'Use an isolated localhost QA server on port 5190, 5194 or 5195.');
 const dataDir = path.resolve(process.env.RMC2_DATA_DIR || '');
 assert.ok(dataDir.startsWith(path.resolve('test-results') + path.sep), 'Set RMC2_DATA_DIR to the QA server\'s directory under test-results/.');
 const PASSWORD = 'Rmc2Local!2026';

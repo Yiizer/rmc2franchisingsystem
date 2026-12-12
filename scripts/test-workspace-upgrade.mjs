@@ -2,12 +2,15 @@
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import {writeFile,mkdir} from 'node:fs/promises';
+import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import PizZip from 'pizzip';
 import ExcelJS from 'exceljs';
 import {PDFDocument} from 'pdf-lib';
 
-const base='http://127.0.0.1:5190/api/operations/',out='test-results/workspace-upgrade';
+const origin=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190';
+assert.match(origin,/^http:\/\/(?:127\.0\.0\.1|localhost):(5190|5194|5195)$/,'Use an isolated localhost QA server on port 5190, 5194 or 5195.');
+const base=origin+'/api/operations/',out='test-results/workspace-upgrade',dataDir=path.resolve(process.env.RMC2_DATA_DIR||path.join(out,'qa-data'));
 await mkdir(out,{recursive:true});const cookies={},checks=[],run=Date.now();
 async function call(who,route,body,expected=200,headers={}){
   const response=await fetch(base+route,{method:body===undefined?'GET':'POST',headers:{...(cookies[who]?{Cookie:cookies[who]}:{}),...(body===undefined||body instanceof FormData?{}:{'Content-Type':'application/json'}),...headers},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});
@@ -20,7 +23,7 @@ const act=(who,record,action,extra={},expected=200)=>call(who,'inquiries/'+recor
 const bootstrap=who=>call(who,'bootstrap');
 const payload=record=>({fields:record.fields,templateId:record.templateId,customization:record.customization?{id:record.customization.id,edits:record.customization.edits}:null,notes:record.notes,email:record.email,emailOverrides:record.emailOverrides});
 for(const who of ['cryssa','jefferson','emerson','zeo','admin'])await call(who,'login',{email:who,password:'Rmc2Local!2026'});
-const initial=await bootstrap('emerson'),database=new DatabaseSync(out+'/qa-data/rmc2.sqlite');database.exec('PRAGMA busy_timeout=5000');
+const initial=await bootstrap('emerson'),database=new DatabaseSync(path.join(dataDir,'rmc2.sqlite'));database.exec('PRAGMA busy_timeout=5000');
 assert.ok(database.prepare('SELECT id FROM users WHERE id=?').get('admin'),'Use the dedicated QA database.');
 const sample=await call('cryssa','sample-form');
 async function intake(company,person,agent='Megan',sender='megan@example.test'){

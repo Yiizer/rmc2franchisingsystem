@@ -1,12 +1,16 @@
 // Start the isolated QA server with RMC2_STAFF_IMPORT=on (creates inquiries as staff).
 import assert from 'node:assert/strict';
-import {readFile,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
+import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
 import ExcelJS from 'exceljs';
 
 // This scenario only runs against the dedicated, separately started QA database.
-const base='http://127.0.0.1:5190/api/operations/',out='test-results/template-updates';
+const origin=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190';
+assert.match(origin,/^http:\/\/(?:127\.0\.0\.1|localhost):(5190|5194|5195)$/,'Use an isolated localhost QA server on port 5190, 5194 or 5195.');
+const base=origin+'/api/operations/',out='test-results/template-updates',dataDir=path.resolve(process.env.RMC2_DATA_DIR||path.join(out,'qa-data'));
+await mkdir(out,{recursive:true});
 let cookie='';const checks=[];
 async function call(route,body,expected=200){
   const response=await fetch(base+route,{method:body===undefined?'GET':'POST',headers:{...(cookie?{Cookie:cookie}:{}),...(body===undefined||body instanceof FormData?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});
@@ -17,7 +21,7 @@ async function call(route,body,expected=200){
 const pass=name=>{checks.push(name);console.log('PASS '+name);};
 await call('login',{email:'cryssa@rmc2.local',password:'Rmc2Local!2026'});
 const state=await call('bootstrap'),semi=state.templates.find(t=>t.sourceId==='D097');
-await readFile(out+'/qa-data/rmc2.sqlite');
+await readFile(path.join(dataDir,'rmc2.sqlite'));
 assert.equal(state.templates.length,14);assert.ok(semi?.annualOnly);assert.match(semi.text,/per semi-annual OP limit/);assert.ok(semi.warnings.some(w=>w.includes('premiums remain annual')));
 pass('Updated catalog retains three CorpoAide masters and labels the new outpatient limit without inferring semiannual premiums');
 const book=new ExcelJS.Workbook();await book.xlsx.load(await call('sample-form'));
@@ -29,7 +33,7 @@ let record=(await call('intake',form,201)).inquiry;
 await call('inquiries/'+record.id+'/activity',{tab:randomUUID(),action:'start'});
 const act=async(action,body={},expected=200)=>(await call('inquiries/'+record.id+'/'+action,{revision:record.revision,...body},expected)).inquiry;
 // Customizing is gone (PO 2026-12-10): an existing customized draft is set up as a [TEST] fixture in this isolated QA database.
-const database=new DatabaseSync(out+'/qa-data/rmc2.sqlite');database.exec('PRAGMA busy_timeout=5000');
+const database=new DatabaseSync(path.join(dataDir,'rmc2.sqlite'));database.exec('PRAGMA busy_timeout=5000');
 const fixture=change=>{
   const row=database.prepare('SELECT data FROM inquiries WHERE id=?').get(record.id);
   assert.ok(row,'The API must be connected to this isolated QA database');
