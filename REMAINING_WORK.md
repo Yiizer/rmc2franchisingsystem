@@ -80,6 +80,15 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## Portal round, BOR in the portal 2026-12-13 (up to commit `ad3f889` on branch `portal-round`, live on deployment `rmc2-preview-cms4kzoj1`, aliased to rmc2-test)
+
+- Division Heads / SOAs upload a BOR letter (PDF / PNG / JPEG up to 7 MB, checked by content) from the held client's page or straight from the "already protected" Submit result. It becomes the usual "agent change awaiting supervisor approval" request; a Head / approving Supervisor decides. The owner never sees who holds the client.
+- The client page shows the BOR as sent, not accepted (with the supervisor's reason, and upload again) or accepted; My Clients badges "BOR under review". No BOR is offered when the other protection has ended.
+- Transfers now notify both Division Heads / SOAs in the app (the previous one without the new agent's name); a rejection notifies the owner with the reason. Before this, neither owner was told.
+- Pending agent-change panel (staff) is padded and aligned (44cb211), says when the BOR came from the portal, and warns that a rejection reason is shown to the owner.
+- Local: typecheck, lint (0 errors), build, `test-owner-bor.mjs` 17 checks, `test-owner-bor-browser.mjs` 7 (mock) + 5 (live), and the regression suites pass. Smoke (read-only): home 200, workspace and bootstrap 401.
+- Small follow-up: on a held client the owner page still says "Protection starts when the proposal is sent" and "You'll get a notification when it is sent" — older wording that should say "released" and not suggest a proposal is coming while the client is held.
+
 ## Portal round, PO design interview 2026-12-12 (up to commit `7205ddd` on branch `portal-round`, live on deployment `rmc2-preview-d1stopquv`, aliased to rmc2-test)
 
 - Division Heads / SOAs: no Templates tab. The template picker (Submit inquiry, Request a revision) uses plan-family chips and compact cards; in a revision the current template is marked "Current" and can't be picked (also refused by the server).
