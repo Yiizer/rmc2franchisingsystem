@@ -108,6 +108,8 @@ export default function ClientPage({ id, initial, onBack, onChanged, now }: { id
   const events = useMemo(() => client ? timeline(client) : [], [client]);
   if (missing) return <NotFound onBack={onBack} />;
   if (!client) return error ? <div className="ops-oc-page"><p className="ops-message amber" role="alert">We couldn’t load this client. Check your connection and try again. <button className="ops-btn" onClick={() => void load()}>Try again</button></p></div> : <div className="ops-oc-page"><SkeletonPage label="Loading client…" tiles={3} /></div>;
+  // Held by another agent ("Already protected") or closed: no protection or proposal is coming for this request (PO 2026-12-13 wording).
+  const heldByOther = client.status === 'Already protected', closedClient = ['Closed', 'Transferred'].includes(client.status);
   const openRevision = client.revisionRequests.find(r => r.status === 'open'), view = protectionView(client, now), pending = client.progressReports.some(r => r.status === 'pending');
   const active = !!client.protection && view.tone !== 'expired' && view.tone !== 'neutral';
   const since = Math.max(Date.parse(client.protection?.startedAt || '') || 0, ...client.progressReports.filter(r => r.status === 'approved').map(r => Date.parse(r.decidedAt || '') || 0));
@@ -121,7 +123,7 @@ export default function ClientPage({ id, initial, onBack, onChanged, now }: { id
   const panelCls = 'ops-card ops-client-protection' + (view.tone === 'held' ? ' held' : view.tone === 'urgent' ? ' urgent due' : view.tone === 'warning' ? ' due' : view.tone === 'expired' ? ' archived' : '');
   return <div className="ops-oc-page ops-oc-client">
     <button className="ops-link ops-oc-back" onClick={onBack}><ChevronLeft size={16} aria-hidden="true" />My Clients</button>
-    <header className="ops-oc-heading"><div><h1>{client.client}</h1><OwnerStatus value={client.status} />{!client.mine && client.submittedBy && <small className="ops-oc-by">Submitted by {client.submittedBy}{client.branch ? ' · ' + client.branch : ''}. You can act on it as their Division Head.</small>}</div>{client.hasSentProposal && <a className="ops-btn ops-oc-desktop-only" href={proposalHref} target="_blank" rel="noopener noreferrer">Open sent proposal<ArrowUpRight size={15} aria-hidden="true" /></a>}</header>
+    <header className="ops-oc-heading"><div><h1>{client.client}</h1><OwnerStatus value={client.status} />{!client.mine && client.submittedBy && <small className="ops-oc-by">Submitted by {client.submittedBy}{client.branch ? ' · ' + client.branch : ''}. You can act on it as their Division Head.</small>}</div>{client.hasSentProposal && <a className="ops-btn ops-oc-desktop-only" href={proposalHref} target="_blank" rel="noopener noreferrer">Open released proposal<ArrowUpRight size={15} aria-hidden="true" /></a>}</header>
     {error && <p className="ops-message amber" role="alert">We couldn’t refresh this client. <button className="ops-btn" onClick={() => void load()}>Try again</button></p>}
     <div className="ops-oc-grid">
       <div className="ops-oc-main">
@@ -137,18 +139,18 @@ export default function ClientPage({ id, initial, onBack, onChanged, now }: { id
             {client.protection && view.tone !== 'expired' && view.tone !== 'held' && <div className="ops-client-countdown" role="timer" aria-label={days + ' days of protection left'}><strong>{days}</strong><span>{days === 1 ? 'day left' : 'days left'}</span></div>}</div>
           {client.protection && view.tone !== 'expired' && <div className="ops-client-meter" aria-hidden="true"><i style={{ width: Math.min(100, days / 30 * 100) + '%' }} /></div>}
           <div className="ops-oc-panel-notes">
-            {!client.protection && <p>Protection starts when the proposal is sent.</p>}
+            {!client.protection && <p>{heldByOther ? 'Another agent holds this client, so protection can’t start for yours unless Franchising accepts a BOR.' : closedClient ? 'This request is closed, so protection won’t start.' : 'Protection starts when Franchising asks you for details or releases the proposal.'}</p>}
             {view.tone === 'held' && <p><b>Held — report under review.</b> Your protection is paused while the Head or Supervisor reviews your progress report. You will be notified of the decision.</p>}
             {view.tone === 'expired' && <p><b>Protection ended on {manilaDate(client.protection!.expiresAt)}.</b> Ask franchising if you want to protect this client again.</p>}
             {view.tone === 'warning' && <p>Protection ends soon. File a progress report to extend it by 30 days.</p>}
             {view.tone === 'urgent' && <><p><b>Protection ends in {days <= 0 ? 'less than a day' : days + ' day' + (days === 1 ? '' : 's')}.</b> File a progress report now.</p>{fileButton}</>}
-            <p className="ops-oc-muted">An approved report gives you 30 days from the approval date.</p>
+            {client.protection && <p className="ops-oc-muted">An approved report gives you 30 days from the approval date.</p>}
           </div>
         </section>
         <section className="ops-card ops-oc-proposal" aria-label="Proposal"><div className="ops-card-head"><h2>Proposal</h2></div><div className="ops-pad">
-          {client.hasSentProposal ? <><p>Sent {manilaDate(client.sentAt!)}</p><div className="ops-oc-proposal-actions"><a className="ops-btn primary" href={proposalHref} target="_blank" rel="noopener noreferrer">Open sent proposal<ArrowUpRight size={15} aria-hidden="true" /></a>{client.canRequestRevision && <button ref={revisionOpener} className="ops-btn" onClick={() => setRevisionOpen(true)}>Request a revision</button>}</div><small className="ops-oc-muted">Opens in a new tab</small>
+          {client.hasSentProposal ? <><p>Released {manilaDate(client.sentAt!)}</p><div className="ops-oc-proposal-actions"><a className="ops-btn primary" href={proposalHref} target="_blank" rel="noopener noreferrer">Open released proposal<ArrowUpRight size={15} aria-hidden="true" /></a>{client.canRequestRevision && <button ref={revisionOpener} className="ops-btn" onClick={() => setRevisionOpen(true)}>Request a revision</button>}</div><small className="ops-oc-muted">Opens in a new tab</small>
           {openRevision && client.status === 'Revision requested' && <p className="ops-oc-note amber" role="status">Revision requested {manilaDate(openRevision.at)}. You keep this proposal until the new one is released.</p>}</>
-            : <p>Your proposal isn’t ready yet. You’ll get a notification when it is sent.</p>}</div></section>
+            : <p>{heldByOther ? 'No proposal is prepared while another agent holds this client.' : closedClient ? 'No proposal: this request is closed.' : 'Your proposal isn’t ready yet. You’ll get a notification when it is released.'}</p>}</div></section>
         {client.revisionRequests.length > 0 && <section className="ops-card ops-oc-revisions" aria-label="Revision requests"><div className="ops-card-head"><h2>Revision requests <span className="ops-count">{client.revisionRequests.length}</span></h2></div><div className="ops-pad">
           <ul className="ops-revision-history">{client.revisionRequests.map(r => <li key={r.id}><b>{r.items.map(i => i.key === 'template' && r.template ? i.label + ': ' + r.template : i.label).join(', ')}</b><span>{r.note}</span>
             <small>{r.status === 'lapsed' ? 'Asked ' + manilaDate(r.at) + ' · not carried out, the client is no longer protected' : r.status === 'open' ? 'Open since ' + manilaDate(r.at) + ' · waiting for the new version' : r.status === 'closed' ? 'Asked ' + manilaDate(r.at) + ' · closed without changes ' + manilaDate(r.doneAt || r.at) : 'Asked ' + manilaDate(r.at) + ' · done ' + manilaDate(r.doneAt || r.at)}</small>{r.status === 'closed' && r.closedReason && <small className="ops-revision-closed">Franchising’s reason: {r.closedReason}</small>}</li>)}</ul></div></section>}

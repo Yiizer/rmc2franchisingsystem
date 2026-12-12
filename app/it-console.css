@@ -342,4 +342,13 @@
  .it-status-line .it-btn{margin-left:0}
  .it-problem-what{min-width:220px}
 }
+/* Phones: each service becomes a compact card (name and status, then what it means, then the 24-hour strip) instead of a table cut off at the right. */
+@media (max-width:600px){
+ .it-svc,.it-svc tbody{display:block}
+ .it-svc thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+ .it-svc tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:start;padding:12px 16px;border-top:1px solid var(--it-rule)}
+ .it-svc td,.it-svc :is(th,td):first-child,.it-svc :is(th,td):last-child{display:block;height:auto;padding:0;border:0;white-space:normal}
+ .it-svc td.it-svc-say{grid-column:1/-1;min-width:0}
+ .it-svc td:last-child{grid-column:1/-1;overflow-x:auto}
+}
 @media (prefers-reduced-motion:reduce){.it-spin{animation:none}}
