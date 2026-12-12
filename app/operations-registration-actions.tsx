@@ -63,7 +63,23 @@ export default function RegistrationActions({record,state,user,locked,lockedReas
 
   const decline=<div className="ops-resolution-option close-request"><span className="ops-resolution-icon"><Archive size={19}/></span><div><h3>Close this request</h3><p>Stop processing and move it to Archives.</p><button className="ops-btn danger" disabled={locked||busy} onClick={()=>open('decline')}><XCircle size={15}/>Decline request</button>{locked&&lockedReason&&<small className="ops-locked-reason">{lockedReason}</small>}</div></div>;
 
-  return <>{pending&&<section className="ops-transfer-request ops-pad"><h3>Agent change awaiting supervisor approval</h3><p>{pending.reference} · {pending.note}</p>{pending.attachment&&<a className="ops-btn" href={'/api/operations/file/'+record.id+'/pending-bor'}>View BOR document</a>}{supervisor&&<><label>Supervisor decision reason<textarea value={reason} onChange={e=>setReason(e.target.value)} minLength={10} required/></label><div className="ops-actions"><button className="ops-btn secondary" disabled={busy||locked||reason.trim().length<10} onClick={()=>decideTransfer('approve')}>Approve agent change</button><button className="ops-btn danger" disabled={busy||locked||reason.trim().length<10} onClick={()=>decideTransfer('reject')}>Reject agent change</button></div></>}{error&&<p role="alert">{error}</p>}</section>}{renderActions?(!pending&&renderActions([
+  return <>{pending&&<section className="ops-transfer-request">
+    <div className="ops-transfer-head">
+      <div>
+        <h3>Agent change awaiting supervisor approval</h3>
+        <p className="ops-transfer-meta"><strong>{pending.reference}</strong> · {pending.note}</p>
+      </div>
+      {pending.attachment&&<a className="ops-btn ops-transfer-doc" href={'/api/operations/file/'+record.id+'/pending-bor'} target="_blank" rel="noopener noreferrer"><FileCheck2 size={15} aria-hidden="true"/>View BOR document</a>}
+    </div>
+    {supervisor&&<div className="ops-transfer-decision">
+      <label className="ops-transfer-reason">Supervisor decision reason<textarea rows={3} placeholder="Explain why you are approving or rejecting this agent change (at least 10 characters)" value={reason} onChange={e=>setReason(e.target.value)} minLength={10} required/></label>
+      <div className="ops-transfer-footer">
+        <small className="ops-transfer-hint">{reason.trim().length<10?`Enter at least 10 characters (${reason.trim().length}/10).`:'Ready to record decision.'}</small>
+        <div className="ops-actions"><button type="button" className="ops-btn primary" disabled={busy||locked||reason.trim().length<10} onClick={()=>decideTransfer('approve')}>Approve agent change</button><button type="button" className="ops-btn danger" disabled={busy||locked||reason.trim().length<10} onClick={()=>decideTransfer('reject')}>Reject agent change</button></div>
+      </div>
+    </div>}
+    {error&&<p className="ops-client-error" role="alert">{error}</p>}
+  </section>}{renderActions?(!pending&&renderActions([
  {id:'decline',label:'Decline request',run:()=>{void open('decline');},tone:'danger',disabled:locked||busy},
  ...(state.matches.length===1&&!state.matches[0].sameAgent?[{id:'bor',label:'Transfer with BOR',run:()=>{void open('bor');},tone:'secondary' as const,disabled:locked||busy}]:[]),
  ...(state.matches.length===1&&state.matches[0].expired&&!state.matches[0].sameAgent&&!supervisor?[{id:'expiry',label:'Request new agent after expiry',run:()=>{void open('expiry');},tone:'primary' as const,disabled:locked||busy}]:[])
