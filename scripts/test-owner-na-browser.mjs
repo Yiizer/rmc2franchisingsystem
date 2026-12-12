@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { chromium } from 'playwright';
+import { chromium } from 'playwright-core';
 
 const base = process.env.RMC2_TEST_URL || 'http://127.0.0.1:5194';
 if (!/^http:\/\/(127\.0\.0\.1|localhost):(5190|5194|5195)$/.test(base)) {
@@ -54,7 +54,7 @@ try {
     'referenceName', 'referencePhone',
   ];
   for (const key of expectedKeys) {
-    const field = form.locator('.ops-entry-field').filter({ has: form.locator(`[name="${key}"]`) });
+    const field = form.locator('.ops-entry-field').filter({ has: page.locator(`[name="${key}"]`) });
     assert.equal(await field.count(), 1, 'field present: ' + key);
     assert.equal(await field.locator('.ops-entry-req').count(), 1, 'required asterisk shown for ' + key);
   }
@@ -67,7 +67,7 @@ try {
   assert.ok(payOpts.includes('N/A'), 'Payment schedule has N/A option: ' + payOpts.join(', '));
 
   // Agent name hint states N/A is not accepted.
-  const agentField = form.locator('.ops-entry-field').filter({ has: form.locator('[name="agentName"]') });
+  const agentField = form.locator('.ops-entry-field').filter({ has: page.locator('[name="agentName"]') });
   const agentHint = (await agentField.locator('small').first().textContent()) || '';
   assert.match(agentHint, /N\/A/i, 'Agent name hint mentions N/A rule: ' + agentHint);
 
@@ -114,9 +114,9 @@ try {
   await form.getByRole('button', { name: 'Submit inquiry' }).click();
 
   // Client email passes (no error); Dependents shows the error and receives focus.
-  const emailField = form.locator('.ops-entry-field').filter({ has: form.locator('[name="contactEmail"]') });
+  const emailField = form.locator('.ops-entry-field').filter({ has: page.locator('[name="contactEmail"]') });
   assert.equal(await emailField.locator('.ops-entry-error').count(), 0, 'Client email "N/A" passes validation');
-  const depField = form.locator('.ops-entry-field').filter({ has: form.locator('[name="dependents"]') });
+  const depField = form.locator('.ops-entry-field').filter({ has: page.locator('[name="dependents"]') });
   await depField.locator('.ops-entry-error').waitFor();
   const depErr = (await depField.locator('.ops-entry-error').textContent()) || '';
   assert.match(depErr, /Dependents/i, 'Dependents error names the field: ' + depErr);
@@ -137,9 +137,9 @@ try {
   staffPage.setDefaultTimeout(20000);
   staffPage.on('pageerror', e => errors.push('staff pageerror: ' + e.message));
 
-  await staffPage.goto(base + '/#inquiries');
+  await staffPage.goto(base + '/#inquiries/all');
   await staffPage.getByPlaceholder(/Search/i).fill(company);
-  await staffPage.getByText(company).first().click();
+  await staffPage.getByRole('link', { name: 'Open ' + company }).first().click();
   await staffPage.getByRole('heading', { name: company, level: 1 }).waitFor();
 
   // Key details card: Payment schedule shows "N/A" (not "Not set yet" / "Missing").
@@ -162,7 +162,7 @@ try {
     'Client contact email placeholder explains N/A'
   );
   await staffPage.screenshot({ path: path.join(out, 'staff-edit-na-1440.png') });
-  await editDialog.getByRole('button', { name: 'Close' }).click();
+  await editDialog.getByRole('button', { name: 'Close', exact: true }).click();
   pass('Staff workspace shows N/A on the review card and N/A placeholder in Edit details');
 
   // Start handling and open Request missing details.
