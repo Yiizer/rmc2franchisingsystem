@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdir, unlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import ExcelJS from 'exceljs';
@@ -16,7 +17,7 @@ async function moduleFrom(file, name) {
 try {
   const { previewWorkbook } = await moduleFrom('lib/operations/form-preview.ts', 'preview-module');
   const { suggestTemplates } = await moduleFrom('lib/operations/suggestions.ts', 'suggestions-module');
-  const original = await readFile('resources/private/franchise-form.xlsx'), sha = bytes => createHash('sha256').update(bytes).digest('hex');
+  const original = await readFile(path.join(process.env.RMC2_RESOURCES_DIR || 'resources/private', 'franchise-form.xlsx')), sha = bytes => createHash('sha256').update(bytes).digest('hex');
   const hash = sha(original), preview = await previewWorkbook(original), sheet = preview.sheets[0];
   assert.equal(sha(original), hash); pass('Preview does not mutate the original workbook bytes');
   assert.equal(sheet.cells.find(cell => cell.address === 'B10').value, 'BALUCUC NATIONAL HIGH SCHOOL');
@@ -35,7 +36,7 @@ try {
   assert.equal(sample.sheets[0].cells.filter(cell => cell.value === 'Merged account name').length, 1);
   assert.ok(sample.sheets[0].cells.find(cell => cell.address === 'A1').width > 200); pass('Multiple sheets and merged cells preserve their native layout');
 
-  const templates = JSON.parse(await readFile('resources/private/catalog.json', 'utf8'));
+  const templates = JSON.parse(await readFile(path.join(process.env.RMC2_RESOURCES_DIR || 'resources/private', 'catalog.json'), 'utf8'));
   const government = suggestTemplates({ sector: 'DepEd', requestedPlan: 'DepEd plan' }, templates);
   assert.ok(government.every(option => option.template.sector === 'Government'));
   assert.ok(government[0].reasons.some(reason => reason.includes('DepEd'))); pass('Government suggestions explain the matching form sector');
