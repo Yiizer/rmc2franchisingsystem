@@ -1,5 +1,9 @@
 /* Request missing details (staff) and the waiting panel. Tokens only. */
-.ops-reqd-body{display:grid;gap:14px;max-height:calc(100dvh - 190px);overflow:auto}
+/* The dialog is a column: title and buttons stay in view, only the list scrolls, at any window height (the old fixed body height pushed the buttons off-screen). */
+.ops-modal:has(.ops-reqd-body){display:flex;flex-direction:column;overflow:hidden}
+.ops-modal:has(.ops-reqd-body)>.ops-card-head{flex:none}
+.ops-modal:has(.ops-reqd-body)>form{display:flex;flex-direction:column;flex:1;min-height:0}
+.ops-reqd-body{display:grid;gap:14px;flex:1;min-height:0;overflow:auto;align-content:start}
 .ops-reqd-body p{margin:0}
 .ops-reqd-owner{font-size:14px}
 .ops-reqd-note{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border:1px solid var(--ops-line);border-radius:var(--ops-radius);background:var(--ops-new-tint);color:var(--ops-new);font-size:13px;line-height:1.5}
@@ -18,7 +22,7 @@
 .ops-reqd-notebox{display:grid;gap:6px;font-size:13px;font-weight:600}
 .ops-reqd-notebox textarea{width:100%;font-size:16px;font-weight:400}
 .ops-reqd-count{font-size:13px;font-weight:600;color:var(--ops-ink)}
-.ops-reqd-foot{padding-top:12px;border-top:1px solid var(--ops-line)}
+.ops-modal .ops-reqd-foot.ops-actions{flex:none;margin:0;padding:12px 24px 16px;border-top:1px solid var(--ops-line);background:var(--ops-surface)}
 .ops-reqd-none .ops-message{display:flex;gap:10px;align-items:flex-start;margin-bottom:16px}
 .ops-reqd-none .ops-message svg{flex:none;margin-top:2px}
 .ops-reqd-waiting{background:var(--ops-amber-tint)!important}

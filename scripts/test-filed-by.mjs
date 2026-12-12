@@ -68,6 +68,9 @@ ok('Details request notifies the filing Division Head / SOA',(await notices('soa
 ok('…and nobody else: not another Division Head',(await notices('division-head',record.id,'Details needed')).length===0);
 ok('…not staff',(await notices('emerson',record.id,'Details needed')).length===0&&(await notices('cryssa',record.id,'Details needed')).length===0);
 ok('…and no email to the agent on the form',!db.prepare("SELECT 1 FROM outbox WHERE inquiry_id=?").get(record.id));
+// Leaving the inquiry saves a paused draft; that must not move it back to "Preparing proposal" while the request is open (PO 2026-12-13).
+record=(await call('cryssa','inquiries/'+record.id+'/save',{revision:record.revision,fields:record.fields,templateId:record.templateId||'',notes:record.notes||'',email:record.email,emailOverrides:[],checkpoint:{step:0,paused:true}})).inquiry;
+ok('Saving or pausing the draft keeps "Waiting for agent details" while the request is open',record.status==='Waiting for agent details'&&row(record.id).status==='Waiting for agent details');
 
 // 4. An unlinked import shows Not linked and the request is refused until linked.
 const book=new ExcelJS.Workbook();await book.xlsx.load(await call('cryssa','sample-form'));const company='[TEST] Filed-by unlinked '+randomUUID();for(const cell of ['B10','D14','B21'])book.worksheets[0].getCell(cell).value=company;

@@ -17,6 +17,8 @@ export function detailLabel(key: string, unitMissing = false): string {
 export function openDetailsRequest(record: Pick<InquiryRecord, 'detailRequests'>): DetailRequest | undefined {
   return [...record.detailRequests].reverse().find(item => item.channel === 'app' && !item.answeredAt && !item.cancelledAt);
 }
+/** The status stays "Waiting for agent details" while a request is open: saving, preparing or attaching a draft meanwhile must not move it on (only the owner's answer does). */
+export const waitingForDetails = (record: Pick<InquiryRecord, 'detailRequests' | 'status'>) => record.status === 'Waiting for agent details' && !!openDetailsRequest(record);
 /** True while the owner may still answer: an open request on a record that is neither closed nor past the preparation stages. */
 export const detailsRequestAnswerable = (record: Pick<InquiryRecord, 'detailRequests' | 'closure' | 'status'>) => !record.closure && editableStatus(record.status) && !!openDetailsRequest(record);
 /** Withdraws the open app request when the record is closed or has left the editable stages (submitted, approved, declined, transferred ...). Idempotent; persist() calls it on every save. */

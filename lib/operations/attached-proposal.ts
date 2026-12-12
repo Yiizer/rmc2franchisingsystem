@@ -8,6 +8,7 @@ import { assertClientReady } from './client-service';
 import { AppError, audit, catalog, inquiry, notify, persist, transaction } from './database';
 import { MIME, deleteQuietly, files } from './file-store';
 import { MAX_UPLOAD_BYTES } from './large-files';
+import { waitingForDetails } from './detail-items';
 // Shared with the browser (release confirmation); kept exported here for existing importers.
 export { ATTACHED_FIELDS_CHANGED, NO_TEXT_WARNING, attachedFieldsChanged } from './release-checks';
 import { canEditInquiry, canPrepareProposal } from './types';
@@ -252,7 +253,7 @@ export async function attachProposal(id: string, user: Staff, input: { revision:
         pdf: key, docx: '', filename: base, generatedAt: at, preparedBy: user.id, fingerprint: attachedFingerprint(pdf.sha, fresh.templateId),
         fields: { ...fresh.fields }, pageCount: pdf.pageCount, attached: { filename: base + '.pdf', size: pdf.bytes.length, sha256: pdf.sha, text: pdf.text },
       };
-      if (!fresh.supervisorEdit) fresh.status = 'Preparing proposal';
+      if (!fresh.supervisorEdit && !waitingForDetails(fresh)) fresh.status = 'Preparing proposal';
       drop = droppable(fresh, previous);
       const summary = base + '.pdf · ' + pdf.pageCount + (pdf.pageCount === 1 ? ' page' : ' pages') + (pdf.text === 'none' ? ' · no readable text' : '');
       audit(fresh, user, 'Attached proposal PDF ' + summary, [{ field: 'Proposal mode', before, after: 'Attached proposal' }]);

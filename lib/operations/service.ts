@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { AppError, allUsers, audit, catalog, db, inquiry, notify, persist, transaction } from './database';
 import { forUpdate, jsonMerge, jsonText } from './sql-dialect';
 import { lockRegistry, lockedInquiry, matchingInquiries, reviewFor } from './inquiry-index';
-import { DETAIL_ITEM_KEYS, detailLabel, openDetailsRequest } from './detail-items';
+import { DETAIL_ITEM_KEYS, detailLabel, openDetailsRequest, waitingForDetails } from './detail-items';
 import { isAppError } from './errors';
 import { MIME, deleteQuietly, files } from './file-store';
 import { templateBytes } from './template-source';
@@ -116,7 +116,7 @@ export async function saveDraft(id:string,user:Staff,input:unknown) {
     if(body.checkpoint)record.workProgress={...record.workProgress,[user.id]:{...body.checkpoint,at:new Date().toISOString()}};
     const automatic=await draftEmail(record,await chosen(record),user);
     record.email=Object.fromEntries((['to','subject','body'] as const).map(key=>[key,key!=='to'&&record.emailOverrides.includes(key)?body.email[key]:automatic[key]])) as MailDraft;
-    if(record.status==='New inquiry'||record.status==='Waiting for agent details')record.status='Preparing proposal';
+    if(record.status==='New inquiry'||(record.status==='Waiting for agent details'&&!waitingForDetails(record)))record.status='Preparing proposal';
     await updateClientReview(record,user);
     audit(record,user,body.checkpoint?.paused?'Paused preparation — draft saved':changes.length?'Updated inquiry details':'Started / saved proposal preparation',changes.length?changes:undefined);await persist(record,revision);await workReminder(record,user,!!body.checkpoint?.paused);return record;
   });
@@ -129,7 +129,7 @@ export async function generate(id:string,user:Staff,revision:number) {
   const template=await chosen(record);const issues=preparationIssues(record,template);if(issues.length)throw new AppError('Complete these before generating: '+issues.join('; '));
   const generated=await generatePackage(id,template!,record.fields,user.id,record.customization);
   // The package files are already stored under fresh keys; if the row cannot be committed they are removed again.
-  try{return await transaction(async()=>{const fresh=await inquiry(id);checkRevision(fresh,revision);await assertClientReady(fresh);if(!canEditInquiry(user,fresh))throw new AppError('This proposal was submitted while generation was running.',409);await requireInquiryHandler(id,user);if(isAttached(fresh.generated))throw new AppError(ATTACHED_IN_USE,409);fresh.generated=generated;if(!fresh.supervisorEdit)fresh.status='Preparing proposal';applyAutomatic(fresh.email,fresh.emailOverrides,await draftEmail(fresh,template,user));audit(fresh,user,'Generated '+(fresh.customization?'CUSTOMIZED ':'')+(proposalEmailOn()?'proposal PDF, Word document and agent email from ':'proposal PDF and Word document from ')+template!.sourceId);await persist(fresh,revision);return fresh;});}catch(error){await deleteQuietly(generated.docx,generated.pdf);throw error;}
+  try{return await transaction(async()=>{const fresh=await inquiry(id);checkRevision(fresh,revision);await assertClientReady(fresh);if(!canEditInquiry(user,fresh))throw new AppError('This proposal was submitted while generation was running.',409);await requireInquiryHandler(id,user);if(isAttached(fresh.generated))throw new AppError(ATTACHED_IN_USE,409);fresh.generated=generated;if(!fresh.supervisorEdit&&!waitingForDetails(fresh))fresh.status='Preparing proposal';applyAutomatic(fresh.email,fresh.emailOverrides,await draftEmail(fresh,template,user));audit(fresh,user,'Generated '+(fresh.customization?'CUSTOMIZED ':'')+(proposalEmailOn()?'proposal PDF, Word document and agent email from ':'proposal PDF and Word document from ')+template!.sourceId);await persist(fresh,revision);return fresh;});}catch(error){await deleteQuietly(generated.docx,generated.pdf);throw error;}
 }
 /** `selfRelease`: a Head / approving Supervisor releasing their own work right after (selfRelease below): no "awaiting approval" notice to the approvers. */
 export async function submit(id:string,user:Staff,revision:number,options:{selfRelease?:boolean}={}) {
