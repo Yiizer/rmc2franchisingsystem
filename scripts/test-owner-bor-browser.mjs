@@ -529,7 +529,7 @@ try {
     await login(emersonCtx, 'emerson@rmc2.local');
 
     const company = '[TEST] BOR Live Client ' + randomUUID().slice(0, 6);
-    await seedReleasedClient(cryssaCtx, emersonCtx, 'divisionhead', company);
+    await seedReleasedClient(cryssaCtx, emersonCtx, 'division-head', company);
 
     // 1. SOA submits the same client -> gets "This client is already protected." with Upload BOR letter
     await page.goto(base + '/#submit-inquiry');
