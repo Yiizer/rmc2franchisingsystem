@@ -2,8 +2,8 @@ import {navigate} from './revamp-navigation.mjs';
 import assert from 'node:assert/strict';
 import {readFile,writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright-core';
-const base='http://127.0.0.1:5192',root='test-results/directory-revamp',fixtures=JSON.parse(await readFile(root+'/directory-fixtures.json','utf8')),checks=[],errors=[];
-const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+const base=process.env.RMC2_TEST_URL||process.env.TEST_BASE_URL||'http://127.0.0.1:5192',root='test-results/directory-revamp',fixtures=JSON.parse(await readFile(root+'/directory-fixtures.json','utf8')),checks=[],errors=[];
+const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",headless:true});
 const pass=s=>{checks.push(s);console.log('PASS '+s)};
 async function open(page,id){await navigate(page,'Inquiries');await page.getByLabel('Search inquiries').fill(id);await page.locator('.ops-inq-table tbody tr').filter({hasText:id}).click();await page.locator('.ops-workspace-id').filter({hasText:id}).waitFor();await page.getByRole('navigation',{name:'Proposal workflow'}).getByRole('button',{name:'Review form',exact:true}).click();}
 try{

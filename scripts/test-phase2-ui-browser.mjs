@@ -7,9 +7,9 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from 'playwright-core';
 
-const base = 'http://127.0.0.1:5190', out = 'test-results/phase2-ui';
+const base = process.env.RMC2_TEST_URL || 'http://127.0.0.1:5190', out = 'test-results/phase2-ui';
 await mkdir(out, { recursive: true });
-const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
+const browser = await chromium.launch({ executablePath: process.env.RMC2_BROWSER_EXECUTABLE||"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", headless: true });
 const password = 'Rmc2Local!2026', errors = [];
 const pass = message => console.log('PASS ' + message);
 const api = path => base + '/api/operations/' + path;
@@ -36,7 +36,7 @@ try {
 
   // --- set up: link a Sent demo record with protection to the Division Head (once protected, only the Head or an approving supervisor may).
   // The seed has no sent proposal, so put one protected, delivered record in place directly in the isolated test database.
-  const db = new DatabaseSync(path.resolve(out, 'qa-data/rmc2.sqlite'));
+  const db = new DatabaseSync(path.join(process.env.RMC2_DATA_DIR || path.resolve(out, 'qa-data'), 'rmc2.sqlite'));
   const row = db.prepare('SELECT id,data FROM inquiries WHERE id=?').get('INQ-2026-00128');
   const seeded = JSON.parse(row.data), at = new Date(Date.now() - 10 * 86400000).toISOString();
   seeded.status = 'Sent';

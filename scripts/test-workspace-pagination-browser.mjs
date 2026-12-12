@@ -6,10 +6,10 @@ import {DatabaseSync} from 'node:sqlite';
 import {chromium} from 'playwright-core';
 
 // Only the separate QA server/database may be used for these fictional records.
-const base='http://127.0.0.1:5190',out='test-results/workspace-upgrade/pagination-browser';
+const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190',out='test-results/workspace-upgrade/pagination-browser';
 await mkdir(out,{recursive:true});
-const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
-const database=new DatabaseSync('test-results/workspace-upgrade/qa-data/rmc2.sqlite');
+const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",headless:true});
+const database=new DatabaseSync((process.env.RMC2_DATA_DIR||'test-results/workspace-upgrade/qa-data')+'/rmc2.sqlite');
 database.exec('PRAGMA busy_timeout=5000');
 const prefix='PAGING-'+Date.now(),created=[],notices=[],checks=[],errors=[],requests=[];
 const pass=name=>{checks.push(name);console.log('PASS '+name);};

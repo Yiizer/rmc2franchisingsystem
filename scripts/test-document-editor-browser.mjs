@@ -5,8 +5,8 @@ import { chromium } from 'playwright-core';
 import { mkdir,writeFile } from 'node:fs/promises';
 
 const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190';
-if(!base.includes(':5190'))throw new Error('Use the isolated 5190 test instance for editor tests.');
-const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+if(!/:(5190|5194|5195)\b/.test(base))throw new Error('Use an isolated 5190/5194/5195 test instance for editor tests.');
+const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||'/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',headless:true});
 const checks=[],errors=[];
 const pass=name=>{checks.push(name);console.log('PASS '+name);};
 await mkdir('test-results',{recursive:true});

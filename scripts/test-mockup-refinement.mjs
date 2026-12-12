@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright-core';
-const base=process.env.TEST_BASE_URL||'http://127.0.0.1:5194',root='test-results/mockup-refinement';await mkdir(root,{recursive:true});
-const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});const checks=[],errors=[];const pass=s=>{checks.push(s);console.log('PASS '+s);};
+const base=process.env.RMC2_TEST_URL||process.env.TEST_BASE_URL||'http://127.0.0.1:5194',root='test-results/mockup-refinement';await mkdir(root,{recursive:true});
+const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",headless:true});const checks=[],errors=[];const pass=s=>{checks.push(s);console.log('PASS '+s);};
 try{
 const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'});context.setDefaultTimeout(15000);
 assert.ok((await context.request.post(base+'/api/operations/login',{data:{email:'jefferson',password:'Rmc2Local!2026'}})).ok());

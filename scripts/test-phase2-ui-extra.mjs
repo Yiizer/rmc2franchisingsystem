@@ -10,9 +10,9 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from 'playwright-core';
 
-const base = 'http://127.0.0.1:5194', out = 'test-results/phase2-extra';
+const base = process.env.RMC2_TEST_URL || 'http://127.0.0.1:5194', out = 'test-results/phase2-extra';
 await mkdir(out, { recursive: true });
-const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
+const browser = await chromium.launch({ executablePath: process.env.RMC2_BROWSER_EXECUTABLE||"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", headless: true });
 const password = 'Rmc2Local!2026', errors = [];
 const pass = message => console.log('PASS ' + message);
 const api = p => base + '/api/operations/' + p;
@@ -29,7 +29,7 @@ async function open(ctx, hash = '') {
   page.on('console', m => { if (m.type() === 'error' && !/favicon|Failed to load resource/.test(m.text())) errors.push(m.text()); });
   await page.goto(base + '/' + hash); return page;
 }
-const db = () => new DatabaseSync(path.resolve(out, 'qa-data/rmc2.sqlite'));
+const db = () => new DatabaseSync(path.join(process.env.RMC2_DATA_DIR || path.resolve(out, 'qa-data'), 'rmc2.sqlite'));
 function editRecord(id, fn) { const d = db(); const row = d.prepare('SELECT data FROM inquiries WHERE id=?').get(id); const r = JSON.parse(row.data); fn(r); r.revision += 1; d.prepare('UPDATE inquiries SET revision=?,data=? WHERE id=?').run(r.revision, JSON.stringify(r), id); d.prepare('INSERT INTO inquiry_index_pending(id) VALUES (?) ON CONFLICT DO NOTHING').run(id); d.close(); return r; }
 const fileReport = (ctx, id, reference) => ctx.request.post(api('my-clients/' + id + '/progress-report'), { multipart: { summary: 'Met the HR officer and walked through the proposal with finance.', reference, requestId: randomUUID() } });
 
