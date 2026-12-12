@@ -53,6 +53,7 @@ export const ALLOWLIST = [
   { file: 'lib/operations/types.ts', phrase: 'Client contact email', reason: 'Client contact email address field label in FORM_GROUPS' },
   { file: 'lib/operations/types.ts', phrase: 'Valid agent email', reason: 'Contact email address format check in documentIssues' },
   { file: 'lib/operations/service.ts', phrase: 'agent email', reason: 'Contact email address validation label in saveDraft' },
+  { file: 'lib/operations/service.ts', phrase: 'Client email', reason: 'Client contact email address field label in owner Submit inquiry validation' },
   { file: 'lib/operations/service.ts', phrase: 'Enter a valid agent email address.', reason: 'Contact email address validation in intake and intakeFields' },
 
   // Owner progress-report reference hint (refers to the owner's own correspondence with their client)

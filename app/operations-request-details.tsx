@@ -2,7 +2,7 @@
 import { useId, useState } from 'react';
 import { CheckCircle2, Info, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
-import { DETAIL_ITEMS, UNIT_LABEL, detailLabel, openDetailsRequest } from '@/lib/operations/detail-items';
+import { DETAIL_ITEMS, UNIT_LABEL, detailLabel, isNotApplicable, missingDetailKeys, openDetailsRequest } from '@/lib/operations/detail-items';
 import { ageLabel, manilaTime } from '@/lib/operations/types';
 import type { ClientState, FormFields, InquiryRecord, Staff } from '@/lib/operations/types';
 import { Modal, staffName } from './operations-common';
@@ -13,7 +13,6 @@ import './operations-request-details.css';
 
 const ROLE = { DivisionHead: 'Division Head', SOA: 'SOA' } as Record<string, string>;
 const GROUPS = [...new Set(DETAIL_ITEMS.map(item => item.group))];
-const EMPTY = (fields: FormFields, key: string) => !(fields[key] || '').trim();
 
 export function RequestDetailsModal({ record, fields, state, users, editable, onClose, onLinkOwner, send }: {
   record: InquiryRecord; fields: FormFields; state: ClientState; users: Staff[]; editable: boolean;
@@ -25,7 +24,7 @@ export function RequestDetailsModal({ record, fields, state, users, editable, on
   const [picked, setPicked] = useState<string[]>(() => [...new Set([...(open?.items || []), ...(unit ? ['company'] : [])])]);
   const [note, setNote] = useState(open?.note || ''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const countId = useId(), unitHint = useId(), noteHint = useId();
-  const missing = DETAIL_ITEMS.filter(item => EMPTY(fields, item.key) && !picked.includes(item.key)).map(item => item.key);
+  const missing = missingDetailKeys(record, fields, picked);
   const toggle = (key: string, on: boolean) => setPicked(previous => on ? [...new Set([...previous, key])] : previous.filter(item => item !== key));
   const items = DETAIL_ITEMS.filter(item => picked.includes(item.key)).map(item => item.key);
   async function submit(event: React.FormEvent) {
@@ -53,11 +52,11 @@ export function RequestDetailsModal({ record, fields, state, users, editable, on
         {missing.length > 0 && <button type="button" className="ops-link ops-reqd-all" onClick={() => setPicked(previous => [...new Set([...previous, ...missing])])}>Tick all missing</button>}
         {GROUPS.map(group => <fieldset className="ops-reqd-group" key={group}><legend>{group}</legend>
           <div className="ops-reqd-grid">{DETAIL_ITEMS.filter(item => item.group === group).map(item => {
-            const value = (fields[item.key] || '').trim(), locked = item.key === 'company' && unit, label = locked ? UNIT_LABEL : item.label;
+            const value = (fields[item.key] || '').trim(), na = isNotApplicable(record, fields, item.key), locked = item.key === 'company' && unit, label = locked ? UNIT_LABEL : item.label;
             return <label className="ops-check ops-reqd-item" key={item.key}>
               <input type="checkbox" checked={picked.includes(item.key)} disabled={locked || busy || !editable} aria-describedby={locked ? unitHint : undefined} onChange={e => toggle(item.key, e.target.checked)} />
               <span><span className="ops-reqd-label">{label}</span>
-                {value ? <small title={value}>Now: {value}</small> : <small>Not supplied <span className="ops-review-missing">Missing</span></small>}
+                {value ? <small title={value}>Now: {value}</small> : na ? <small title="N/A from the Division Head or SOA">N/A from the Division Head or SOA</small> : <small>Not supplied <span className="ops-review-missing">Missing</span></small>}
                 {locked && <small id={unitHint}>Needed to clear Unit not specified.</small>}</span>
             </label>;
           })}</div></fieldset>)}

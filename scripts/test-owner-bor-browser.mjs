@@ -245,7 +245,32 @@ async function exerciseModalValidation(page) {
 async function fillOwnerSubmitForm(page, company) {
   const form = page.locator('.ops-entry-form');
   await form.locator('input[name="company"]').fill(company);
+  await form.locator('select[name="sector"]').selectOption('Private');
+  await form.locator('input[name="industry"]').fill('Services');
+  const branchSelect = form.locator('select[name="branch"]');
+  if (await branchSelect.count()) await branchSelect.selectOption({ index: 1 });
+  else {
+    const branchInput = form.locator('input[name="branch"]');
+    if (!(await branchInput.getAttribute('readonly'))) await branchInput.fill('Antipolo');
+  }
+  await form.locator('input[name="address"]').fill('123 Test St, Antipolo City');
   await form.locator('input[name="agentName"]').fill('Agent BOR Test');
+  await form.locator('input[name="agentPhone"]').fill('09175551111');
+  await form.locator('input[name="contactName"]').fill('Contact ' + company);
+  await form.locator('input[name="contactEmail"]').fill('contact@example.test');
+  await form.locator('input[name="contactPhone"]').fill('09175552222');
+  await form.locator('input[name="contactPosition"]').fill('HR Manager');
+  await form.locator('input[name="addressee"]').fill('Contact ' + company);
+  await form.locator('input[name="addresseePosition"]').fill('HR Manager');
+  await form.locator('input[name="requestedPlan"]').fill('Group Plan');
+  await form.locator('input[name="existingProvider"]').fill('None');
+  await form.locator('select[name="payment"]').selectOption('Annual');
+  await form.locator('input[name="employees"]').fill('20');
+  await form.locator('input[name="dependents"]').fill('0');
+  await form.locator('input[name="employeeAges"]').fill('22-55');
+  await form.locator('input[name="dependentAges"]').fill('N/A');
+  await form.locator('input[name="hospitals"]').fill('St. Luke’s');
+  await form.locator('input[name="dental"]').fill('Smile Dental');
   await form.locator('input[name="referenceName"]').fill('Maria Santos');
   await form.locator('input[name="referencePhone"]').fill('09175551234');
   await form.getByRole('button', { name: 'Submit inquiry' }).click();

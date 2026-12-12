@@ -2,6 +2,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import { philippinePhone } from '@/lib/operations/proposal-fields';
+import { isStrictEmail } from '@/lib/operations/types';
 import { api } from './operations-common';
 import { OwnerTemplatePicker, useOwnerTemplates } from './operations-owner-template-picker';
 import './operations-inquiry-entry.css';
@@ -27,6 +28,8 @@ const GROUPS: { title: string; fields: Spec[] }[] = [
 ];
 const manilaToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const isNaText = (value: string) => /^n\/a$/i.test(value.trim());
+const NO_NA = new Set(['company', 'sector', 'branch', 'requestDate', 'agentName']);
 // Only what is needed to create the inquiry. Everything else is optional here; the review step flags what is still missing.
 const uuid = (): string => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -47,14 +50,31 @@ export default function InquiryEntry({ variant, emailOn = false, upload, onCreat
   const [key] = useState(uuid); // once per time the form is opened: a double click or a retry replays the same inquiry
   const base = useId(), form = useRef<HTMLFormElement>(null), owner = variant === 'owner';
   const locked = branch?.locked, picks = branch?.options?.length ? branch.options : undefined;
-  const groups = useMemo(() => GROUPS.map(g => ({ ...g, fields: g.fields.filter(f => !(owner && f.key === 'agentEmail')).map(f => f.key === 'agentEmail' ? { ...f, label: emailOn ? 'Agent email (replies go here)' : 'Agent email' } : f.key === 'branch' && picks ? { ...f, kind: 'select' as const, options: picks } : owner && f.key === 'agentName' ? { ...f, hint: 'The agent who found this client.' } : f) })), [owner, picks, emailOn]);
-  const required = (spec: Spec) => spec.key === 'company' || spec.key === 'agentName' || (spec.key === 'branch' && !!picks) || (!owner && spec.key === 'agentEmail'); // agent name: required for owners too (PO 2026-12-11); their mobile stays optional
+  const groups = useMemo(() => GROUPS.map(g => ({ ...g, fields: g.fields.filter(f => !(owner && f.key === 'agentEmail')).map(f => f.key === 'agentEmail' ? { ...f, label: emailOn ? 'Agent email (replies go here)' : 'Agent email' } : f.key === 'branch' && picks ? { ...f, kind: 'select' as const, options: picks } : owner && f.key === 'agentName' ? { ...f, hint: 'The agent who found this client. A real name is required (N/A is not accepted).' } : owner && f.key === 'payment' ? { ...f, options: ['Annual', 'Semiannual', 'N/A'] } : f) })), [owner, picks, emailOn]);
+  const required = (spec: Spec) => spec.key === 'company' || spec.key === 'agentName' || owner || (spec.key === 'branch' && !!picks) || spec.key === 'agentEmail'; // owner form: every field is required (PO 2026-12-13); agentName cannot be N/A (PO 2026-12-11)
   const problem = (spec: Spec): string => {
     const value = (values[spec.key] || '').trim();
-    if (!value) return required(spec) ? (spec.kind === 'select' ? 'Choose a value.' : 'Required.') : '';
-    if (spec.kind === 'email' && !EMAIL.test(value)) return 'Enter a full email address.';
+    if (!value) {
+      if (!required(spec)) return '';
+      if (owner && !NO_NA.has(spec.key)) {
+        return spec.kind === 'select'
+          ? `Choose ${spec.label.toLowerCase()}, or choose N/A if there is none.`
+          : `Fill in ${spec.label}, or type N/A if there is none.`;
+      }
+      return spec.kind === 'select' ? 'Choose a value.' : 'Required.';
+    }
+    if (owner && isNaText(value)) {
+      if (spec.key === 'agentName') return 'Enter the name of the agent who found this client.';
+      if (spec.key === 'company') return 'Enter the account name.';
+      if (spec.key === 'branch') return 'Fill in Branch.';
+      if (spec.key === 'sector') return 'Choose a value.';
+      if (spec.key === 'requestDate') return 'Enter a valid date.';
+      return '';
+    }
+    if (spec.kind === 'email' && !(owner ? isStrictEmail(value) : EMAIL.test(value))) return 'Enter a full email address.';
     if (spec.kind === 'tel' && !philippinePhone(value).valid) return 'Check the Philippine mobile number.';
     if (spec.kind === 'numeric' && !/^\d{1,6}$/.test(value)) return 'Use digits only.';
+    if (owner && spec.kind === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return 'Enter a valid date.';
     return '';
   };
   // Division Head / SOA only: a required character reference (staff-only, never on the proposal) and an optional preferred template.
@@ -98,7 +118,9 @@ export default function InquiryEntry({ variant, emailOn = false, upload, onCreat
     {upload && <div id={base + '-panel-upload'} role="tabpanel" aria-labelledby={base + '-tab-upload'} hidden={tab !== 'upload'}>{upload}</div>}
     <div id={base + '-panel-fill'} {...(upload ? { role: 'tabpanel', 'aria-labelledby': base + '-tab-fill' } : {})} hidden={!!upload && tab !== 'fill'}>
       <form ref={form} noValidate onSubmit={submit} className="ops-entry-form" aria-busy={busy}>
-        <p className="ops-entry-note">Type the details from the agent’s request. <span aria-hidden="true">*</span><span className="sr-only">Fields marked required</span> Only the fields marked with an asterisk are needed now; the review step flags anything else that is missing.</p>
+        {owner
+          ? <p className="ops-entry-note">Fill in every field. If something doesn’t apply or you don’t know it, type N/A.</p>
+          : <p className="ops-entry-note">Type the details from the agent’s request. <span aria-hidden="true">*</span><span className="sr-only">Fields marked required</span> Only the fields marked with an asterisk are needed now; the review step flags anything else that is missing.</p>}
         {groups.map(group => <fieldset key={group.title} className="ops-entry-group"><legend>{group.title}</legend><div className="ops-entry-grid">{group.fields.map(spec => {
           const id = base + '-' + spec.key, message = shown ? errors[spec.key] : '', req = required(spec), describedBy = [message && id + '-err', spec.hint && id + '-hint'].filter(Boolean).join(' ') || undefined;
           return <div key={spec.key} className={'ops-entry-field' + (spec.wide ? ' wide' : '') + (message ? ' invalid' : '')}>

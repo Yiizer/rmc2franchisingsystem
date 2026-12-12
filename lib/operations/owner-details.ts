@@ -65,6 +65,11 @@ export async function answerDetails(user: Staff, input: unknown) {
     const at = new Date().toISOString(), revision = record.revision, handled = [...record.handledBy];
     const changes = items.map(key => ({ field: LABELS[key] || key, before: record.fields[key] || '', after: answers[key] }));
     record.fields = { ...record.fields, ...answers };
+    if (record.notApplicable?.length) {
+      const remaining = record.notApplicable.filter(key => !(key in answers) && !(record.fields[key] || '').trim());
+      if (remaining.length) record.notApplicable = remaining;
+      else delete record.notApplicable;
+    }
     Object.assign(open, { answeredAt: at, answeredBy: user.id, answers });
     if (record.status === 'Waiting for agent details') record.status = 'Preparing proposal';
     const onBehalf = record.ownerId !== user.id ? ' on behalf of ' + (record.ownerAgent?.name || 'the SOA') : '';

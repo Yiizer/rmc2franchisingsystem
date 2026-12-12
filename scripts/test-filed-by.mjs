@@ -16,7 +16,7 @@ const source=file=>readFileSync(path.resolve(file),'utf8');
 const AGENT_NAME='Enter the name of the agent who found this client.';
 const REF={referenceName:'[TEST] Filed-by Reference',referencePhone:'0917 555 7788'};
 let n=0;
-const fields=(company,extra={})=>({company,sector:'Private',industry:'Services',address:'Antipolo City',branch:'Antipolo',requestDate:'2026-12-11',agentName:'[TEST] Agent Finder',agentPhone:'0917'+String(4000000+ ++n*7919).slice(-7),contactName:'Contact '+company,addressee:'Addressee '+company,...extra});
+const fields=(company,extra={})=>({company,sector:'Private',industry:'Services',address:'Antipolo City',branch:'Antipolo',requestDate:'2026-12-11',agentName:'[TEST] Agent Finder',agentPhone:'0917'+String(4000000+ ++n*7919).slice(-7),contactName:'Contact '+company,contactEmail:'contact@example.test',contactPhone:'09985550001',contactPosition:'HR',addressee:'Addressee '+company,addresseePosition:'HR',requestedPlan:'Group Plan',existingProvider:'None',payment:'Annual',employees:'20',dependents:'0',employeeAges:'22-55',dependentAges:'N/A',hospitals:'St. Luke’s',dental:'Smile Dental',...extra});
 
 for(const [id,email] of [['cryssa','cryssa@rmc2.local'],['emerson','emerson@rmc2.local'],['soa','soa@rmc2.local'],['division-head','divisionhead@rmc2.local']])await call(id,'login',{email,password:'Rmc2Local!2026'});
 const db=new DatabaseSync(path.join(data,'rmc2.sqlite'));db.exec('PRAGMA busy_timeout=5000');
@@ -31,9 +31,10 @@ for(const [label,agentName] of [['missing',undefined],['blank','   ']]){
   ok('Owner submit without agent name → 400 ('+label+')',refused.error===AGENT_NAME);
 }
 {
-  const body={fields:fields('[TEST] Filed-by no mobile '+randomUUID()),idempotencyKey:randomUUID(),...REF};delete body.fields.agentPhone;
+  const body={fields:fields('[TEST] Filed-by no mobile '+randomUUID(),{agentPhone:'N/A'}),idempotencyKey:randomUUID(),...REF};
   const created=await call('soa','intake-fields',body,201);
-  ok('The agent mobile stays optional for owners',!!created.client?.id&&row(created.client.id).ownerId==='soa');
+  const rec=row(created.client.id);
+  ok('Agent mobile accepts N/A for owners (stored blank + notApplicable)',!!created.client?.id&&rec.ownerId==='soa'&&rec.fields.agentPhone===''&&rec.notApplicable?.includes('agentPhone'));
 }
 // Staff import keeps its own rules (agent name not newly enforced server side for staff).
 const staffIntake=await call('cryssa','intake-fields',{fields:fields('[TEST] Filed-by staff '+randomUUID(),{agentEmail:'staff.agent@example.com'}),idempotencyKey:randomUUID()},201);
