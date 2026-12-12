@@ -13,7 +13,8 @@ import { allUsers, AppError, audit, db, inquiry, lockInquiryRows, notify, persis
 import { deleteQuietly, files } from './file-store';
 
 import { clientIdentity, isRegistered, protectionFor, sameRegisteredAgent } from './client-rules';
-import { canApproveProposal, canPrepareProposal } from './permissions';
+import { canApproveProposal, canFileProgressReport, canPrepareProposal } from './permissions';
+import { visibleOwnerIds } from './owner-access';
 import { replyRecipient } from './reply-recipient';
 import { getOrganizationList } from './organization-list';
 import { mailConfig } from './mail-config';
@@ -120,27 +121,27 @@ export async function declineInquiry(id:string,user:Staff,input:unknown){
     throw new AppError(result.dryRun?'The dry run could not be recorded.':'The decline email was sent but the decline could not be recorded. Check the mailbox, then decline this request again without the email.',409);
   }
 }
+/** The BOR file from a form: a real PDF, PNG or JPEG (checked by its bytes, not its name), up to 7 MB. Shared by the staff transfer and the owner upload. */
+async function readBorFile(form:FormData){
+  const file=form.get('file');if(!(file instanceof File)||!file.size||file.size>7*1024*1024)throw new AppError('Attach the BOR as a PDF or image up to 7 MB.');
+  const bytes=Buffer.from(await file.arrayBuffer()),ext=path.extname(file.name).toLowerCase();
+  const pdf=ext==='.pdf'&&bytes.subarray(0,5).toString()==='%PDF-'&&bytes.subarray(-4096).toString('latin1').includes('%%EOF');
+  const png=ext==='.png'&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+  const jpg=['.jpg','.jpeg'].includes(ext)&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
+  if(!pdf&&!png&&!jpg)throw new AppError('The BOR must be a valid PDF, PNG or JPEG.');
+  return {bytes,ext,filename:path.basename(file.name),mime:pdf?'application/pdf':png?'image/png':'image/jpeg'};
+}
 export async function transferWithBor(id:string,user:Staff,form:FormData){
 
   const body=z.object({revision:z.coerce.number().int(),previousId:z.string().min(1),previousRevision:z.coerce.number().int(),reference:z.string().trim().min(3).max(300),note:z.string().trim().min(10).max(3000),verified:z.literal('true')}).parse(Object.fromEntries(form));
 
-  const file=form.get('file');if(!(file instanceof File)||!file.size||file.size>7*1024*1024)throw new AppError('Attach the verified BOR as a PDF or image up to 7 MB.');
-
-  const bytes=Buffer.from(await file.arrayBuffer()),ext=path.extname(file.name).toLowerCase();
-
-  const pdf=ext==='.pdf'&&bytes.subarray(0,5).toString()==='%PDF-'&&bytes.subarray(-4096).toString('latin1').includes('%%EOF');
-
-  const png=ext==='.png'&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
-
-  const jpg=['.jpg','.jpeg'].includes(ext)&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
-
-  if(!pdf&&!png&&!jpg)throw new AppError('The BOR must be a valid PDF, PNG or JPEG.');
+  const bor=await readBorFile(form),{bytes,ext}=bor;
 
   // Cheap read-only pre-check so a stale request uploads nothing; the transaction re-checks everything.
   const early=await inquiry(id),earlyPrevious=await inquiry(body.previousId);
   if(early.revision!==body.revision||earlyPrevious.revision!==body.previousRevision)throw new AppError('The registration changed. Reload both inquiries before transferring.',409);
 
-  const storage='bor/'+randomUUID()+ext,mime=pdf?'application/pdf':png?'image/png':'image/jpeg';let written=false,used=false;
+  const storage='bor/'+randomUUID()+ext,mime=bor.mime;let written=false,used=false;
 
   // File first (never inside transaction()), then the row; every committed path below references this key.
   try{await files().put(storage,bytes,{contentType:mime});written=true;const saved=await transaction(async()=>{
@@ -167,7 +168,7 @@ export async function transferWithBor(id:string,user:Staff,form:FormData){
 
       if(record.agentTransferRequest&&!record.agentTransferRequest.decision)throw new AppError('An agent change is already awaiting supervisor approval.',409);
 
-      record.agentTransferRequest={id:randomUUID(),at,by:user.id,previousId:previous.id,previousRevision:previous.revision,identity:transferIdentity(record),previousIdentity:transferIdentity(previous),reference:body.reference,note:body.note,attachment:{storage,filename:path.basename(file.name),mime:pdf?'application/pdf':png?'image/png':'image/jpeg'}};
+      record.agentTransferRequest={id:randomUUID(),at,by:user.id,previousId:previous.id,previousRevision:previous.revision,identity:transferIdentity(record),previousIdentity:transferIdentity(previous),reference:body.reference,note:body.note,attachment:{storage,filename:bor.filename,mime:bor.mime}};
 
       audit(record,user,'Requested supervisor approval for agent change with BOR '+body.reference);await persist(record,body.revision);
 
@@ -183,7 +184,7 @@ export async function transferWithBor(id:string,user:Staff,form:FormData){
 
     if(record.agentTransferRequest&&!record.agentTransferRequest.decision)record.agentTransferRequest.decision={by:user.id,at,action:'approve',note:body.note};
 
-    record.bor={fromInquiryId:previous.id,at,by:user.id,reference:body.reference,note:body.note,attachment:{storage,filename:path.basename(file.name),mime:pdf?'application/pdf':png?'image/png':'image/jpeg'}};
+    record.bor={fromInquiryId:previous.id,at,by:user.id,reference:body.reference,note:body.note,attachment:{storage,filename:bor.filename,mime:bor.mime}};
 
     record.clientReview=await reviewFor(record);
 
@@ -193,13 +194,56 @@ export async function transferWithBor(id:string,user:Staff,form:FormData){
 
     await db.run('DELETE FROM inquiry_activity WHERE inquiry_id IN (?,?)',id,previous.id);await db.run("DELETE FROM inquiry_handover WHERE inquiry_id IN (?,?)",id,previous.id);
 
-    await notify(record,'Client transferred by BOR',record.fields.agentName+' now holds the client registration. Verified by '+user.name+'.',(await allUsers()).filter(person=>person.active).map(person=>person.id));return record;
+    await notify(record,'Client transferred by BOR',record.fields.agentName+' now holds the client registration. Verified by '+user.name+'.',(await allUsers()).filter(person=>person.active).map(person=>person.id));
+    // Both Division Heads / SOAs are told in the app (PO 2026-12-13); the previous one is not told who the new agent is.
+    const company=record.fields.company||record.id;
+    if(record.ownerId)await notify(record,'BOR accepted: client transferred to you',`${company} is now registered to your agent${record.fields.agentName?' '+record.fields.agentName:''}. Franchising verified the BOR.`,[record.ownerId],true);
+    if(previous.ownerId&&previous.ownerId!==record.ownerId)await notify(previous,'Client transferred to another agent',`${company} moved to another agent after a verified BOR. Its protection for your agent has ended.`,[previous.ownerId],true);
+    return record;
 
   });used=true;return saved;}finally{if(written&&!used)await deleteQuietly(storage);}
 
 }
 
 
+
+const ownerBorSchema=z.object({reference:z.string().trim().min(3,'Enter the BOR reference or date (at least 3 characters).').max(300),note:z.string().trim().max(1000).optional()});
+const NOT_HELD='This client is not held by another agent.';
+/**
+ * A Division Head / SOA sends a BOR for a client another agent holds (PO 2026-12-13). Nothing is transferred: it becomes the same "agent change awaiting
+ * supervisor approval" request staff create, which Franchising checks and a Head or approving Supervisor decides. Same ownership rule as progress reports.
+ * The owner learns nothing about the other registration from any answer here.
+ */
+export async function requestBorFromOwner(id:string,user:Staff,form:FormData){
+  if(!canFileProgressReport(user))throw new AppError('Only the Division Head or SOA who filed this client can send a BOR.',403);
+  const text=(name:string)=>{const value=form.get(name);return typeof value==='string'&&value.trim()?value:undefined;};
+  const body=ownerBorSchema.parse({reference:text('reference')??'',note:text('note')});
+  const notFound=()=>new AppError('Not found',404);
+  const early=await inquiry(id).catch(()=>{throw notFound();});
+  if(!early.ownerId||!(await visibleOwnerIds(user)).has(early.ownerId))throw notFound();
+  if(early.agentTransferRequest&&!early.agentTransferRequest.decision)throw new AppError('A BOR is already waiting for Franchising.',409);
+  const bor=await readBorFile(form),storage='bor/'+randomUUID()+bor.ext;let written=false,used=false;
+  try{await files().put(storage,bor.bytes,{contentType:bor.mime});written=true;const saved=await transaction(async()=>{
+    const record=await lockedInquiry(id);
+    if(!record.ownerId||!(await visibleOwnerIds(user)).has(record.ownerId))throw notFound();
+    if(record.agentTransferRequest&&!record.agentTransferRequest.decision)throw new AppError('A BOR is already waiting for Franchising.',409);
+    if(record.closure||(await stateFor(record)).state==='archived')throw new AppError(NOT_HELD,409);
+    const matches=(await reviewFor(record)).matches;
+    if(matches.length!==1||matches[0].related||matches[0].sameAgent)throw new AppError(NOT_HELD,409);
+    if(matches[0].expired)throw new AppError('The other agent’s protection has ended, so no BOR is needed. Franchising will review the client.',409);
+    const previous=await inquiry(matches[0].inquiryId);
+    if(sameRegisteredAgent(record,previous))throw new AppError(NOT_HELD,409);
+    const at=new Date().toISOString(),revision=record.revision,handled=[...record.handledBy];
+    record.agentTransferRequest={id:randomUUID(),kind:'bor',source:'owner',at,by:user.id,previousId:previous.id,previousRevision:previous.revision,identity:transferIdentity(record),previousIdentity:transferIdentity(previous),reference:body.reference,note:body.note||'Sent by '+user.name+' in the portal.',attachment:{storage,filename:bor.filename,mime:bor.mime}};
+    audit(record,user,'BOR '+body.reference+' sent in the portal by '+user.name+' for Franchising to check');
+    record.handledBy=handled; // an owner never becomes one of the staff who handled the client
+    await persist(record,revision);
+    const company=record.fields.company||record.id;
+    await notify(record,'Agent change awaiting approval',`${company} · BOR from ${user.name} in the portal · ${body.reference}`,(await allUsers()).filter(person=>person.active&&canApproveProposal(person)).map(person=>person.id));
+    await notify(record,'BOR received',`${company} · Franchising will check the BOR and tell you the result here.`,[record.ownerId],true);
+    return record;
+  });used=true;return saved;}finally{if(written&&!used)await deleteQuietly(storage);}
+}
 
 export async function decideAgentTransfer(id:string,user:Staff,input:unknown){
 
@@ -213,7 +257,7 @@ export async function decideAgentTransfer(id:string,user:Staff,input:unknown){
 
   const previous=await inquiry(pending.previousId);
 
-  if(body.action==='reject')return await transaction(async()=>{const current=await inquiry(id);if(current.revision!==body.revision)throw new AppError('Reload this request.',409);await available(id,user);current.agentTransferRequest!.decision={by:user.id,at:new Date().toISOString(),action:'reject',note:body.note};audit(current,user,'Rejected agent change: '+body.note);await persist(current,body.revision);await notify(current,'Agent change rejected',body.note,[pending.by]);return current;});
+  if(body.action==='reject')return await transaction(async()=>{const current=await inquiry(id);if(current.revision!==body.revision)throw new AppError('Reload this request.',409);await available(id,user);current.agentTransferRequest!.decision={by:user.id,at:new Date().toISOString(),action:'reject',note:body.note};audit(current,user,'Rejected agent change: '+body.note);await persist(current,body.revision);await notify(current,'Agent change rejected',body.note,[pending.by]);if(pending.kind!=='expiry'&&current.ownerId)await notify(current,'BOR not accepted',`${current.fields.company||current.id} · ${body.note}`,[current.ownerId],true);return current;});
 
   if(transferIdentity(record)!==pending.identity||transferIdentity(previous)!==pending.previousIdentity||previous.revision!==pending.previousRevision)throw new AppError('Client details or the previous registration changed. Submit a fresh agent-change request.',409);
 

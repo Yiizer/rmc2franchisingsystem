@@ -10,7 +10,7 @@ import { getOrganizationList } from '@/lib/operations/organization-list';
 import { answerDetails } from '@/lib/operations/owner-details';
 import { requestRevision, closeRevisionWithoutChanges } from '@/lib/operations/revision-requests';
 import { excludeOrganization, linkOrganization, organizationSuggestions, readOrganizations, saveOrganizations, unlinkOrganization } from '@/lib/operations/organization-store';
-import { declineInquiry, transferWithBor, decideAgentTransfer, requestExpiredTransfer } from '@/lib/operations/registration-actions';
+import { declineInquiry, transferWithBor, decideAgentTransfer, requestExpiredTransfer, requestBorFromOwner } from '@/lib/operations/registration-actions';
 import { beginSupervisorEdit, cancelSupervisorEdit } from '@/lib/operations/supervisor-edit';
 import { stageTemplate, publishTemplate, setTemplateActive, templateStage } from '@/lib/operations/template-admin';
 import { monitoring } from '@/lib/operations/monitoring';
@@ -191,6 +191,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     assertOwnerScopedRoute(user,'POST',route);
     if(route[0]==='owner-details'&&route.length===1){const saved=await answerDetails(user,await json(request));return response({client:await ownerClient(user,saved.id)});}
     if(route[0]==='my-clients'&&route[2]==='revision-request')return response({client:await requestRevision(route[1],user,await json(request))},201);
+    if(route[0]==='my-clients'&&route[2]==='bor'&&route.length===3){await requestBorFromOwner(route[1],user,await resolveUploads(user,await request.formData()));return response({client:await ownerClient(user,route[1])},201);}
     if(route[0]==='my-clients'){const form=await resolveUploads(user,await request.formData()),file=form.get('file');const text=(name:string)=>{const value=form.get(name);return typeof value==='string'&&value.trim()?value:undefined;};await addProgressReport(route[1],user,{requestId:text('requestId'),sentAt:text('sentAt'),summary:form.get('summary'),reference:form.get('reference')},file instanceof File?file:undefined);return response({client:await ownerClient(user,route[1])},201);}
   }
   // Revision requests are for the owning Division Head / SOA only; staff roles are refused here.

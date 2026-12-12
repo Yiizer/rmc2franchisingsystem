@@ -22,6 +22,9 @@ export type OwnerClient = {
   /** Who owns (submitted) the client, and whether that is the signed-in user. A Division Head also sees their SOAs' clients (PO, 2026-11-19). */
   submittedBy:string; mine:boolean;
   protection:{ startedAt:string; expiresAt:string; daysLeft:number; held:boolean }|null;
+  /** A BOR for this client (sent by the owner or by Franchising): its status only, never the other agent or registration (PO 2026-12-13). */
+  bor:{ status:'pending'|'approved'|'rejected'; at:string; reference:string; reason:string|null; decidedAt:string|null }|null;
+  /** Held by another agent whose protection is still running, and no BOR is waiting: the owner may upload one. */ canUploadBor:boolean;
   progressReports:OwnerReport[]; hasSentProposal:boolean; sentAt:string|null; /** Template of the released proposal: marked "Current" and not selectable in a revision. */ currentTemplateId:string|null;
   /** The details franchising asked for in the app, still unanswered; null otherwise. `revision` is the inquiry revision `POST owner-details` expects. No staff name. */
   /** Newest first. */ revisionRequests:OwnerRevision[];
@@ -70,11 +73,22 @@ export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.n
     submittedBy:viewer&&record.ownerId!==viewer?record.ownerAgent?.name||'':'',mine:!!viewer&&record.ownerId===viewer,
     protection:protection?{startedAt:protection.startedAt,expiresAt:protection.expiresAt,daysLeft:protectionDaysLeft(protection,now),held:hasPendingReport(record)}:null,
     progressReports:(record.progressReports||[]).map(report=>({id:report.id,submittedAt:report.recordedAt,summary:report.summary,reference:report.reference,status:reportStatus(report),decidedAt:report.decidedAt||null,rejectReason:reportStatus(report)==='rejected'?report.rejectReason||null:null,hasAttachment:!!report.attachment})).sort((a,b)=>b.submittedAt.localeCompare(a.submittedAt)),
+    bor:ownerBor(record),canUploadBor:canUploadBor(record,state),
     hasSentProposal:!!sent,sentAt:sent?.delivery?.at||null,currentTemplateId:sent?.generated.templateId||null,
     revisionRequests:(record.revisionRequests||[]).map(item=>({id:item.id,at:item.at,items:item.items.map(key=>({key,label:REVISION_ITEMS.find(entry=>entry.key===key)?.label||key})),note:item.note,template:item.templateName||null,status:item.status==='open'?(state.state==='archived'||record.closure?'lapsed' as const:'open' as const):item.status==='cancelled'?'lapsed' as const:item.status==='closed'?'closed' as const:'done' as const,closedReason:item.status==='closed'?item.closedReason||null:null,doneAt:item.doneAt||(item.status==='closed'?item.closedAt:undefined)||null,fromVersion:item.fromVersion,doneVersion:item.doneVersion??null})).sort((a,b)=>b.at.localeCompare(a.at)),
     canRequestRevision:!revisionBlocked(record,now),
     detailsRequest:open?{revision:record.revision,askedAt:open.updatedAt||open.at,note:open.note||'',items:(open.items||[]).map(key=>({key,label:detailLabel(key,!!state.unit),value:record.fields[key]||''}))}:null,
   };
+}
+function ownerBor(record:InquiryRecord):OwnerClient['bor']{
+  const request=record.agentTransferRequest;
+  if(request&&request.kind!=='expiry')return {status:!request.decision?'pending':request.decision.action==='approve'?'approved':'rejected',at:request.at,reference:request.reference,reason:request.decision?.action==='reject'?request.decision.note:null,decidedAt:request.decision?.at||null};
+  if(record.bor)return {status:'approved',at:record.bor.at,reference:record.bor.reference,reason:null,decidedAt:record.bor.at}; // transferred directly by a Head / Supervisor
+  return null;
+}
+function canUploadBor(record:InquiryRecord,state:ClientState){
+  const match=state.matches.length===1?state.matches[0]:undefined;
+  return state.state==='duplicate'&&!record.closure&&!!match&&!match.related&&!match.sameAgent&&!match.expired&&!(record.agentTransferRequest&&!record.agentTransferRequest.decision);
 }
 /** The clients this Division Head / SOA may see: their own, plus (Division Head) their division's SOAs' clients. */
 async function owned(user:Staff):Promise<InquiryRecord[]>{

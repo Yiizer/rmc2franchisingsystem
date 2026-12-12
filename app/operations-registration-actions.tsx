@@ -67,12 +67,12 @@ export default function RegistrationActions({record,state,user,locked,lockedReas
     <div className="ops-transfer-head">
       <div>
         <h3>Agent change awaiting supervisor approval</h3>
-        <p className="ops-transfer-meta"><strong>{pending.reference}</strong> · {pending.note}</p>
+        <p className="ops-transfer-meta"><strong>{pending.reference}</strong> · {pending.note}</p>{pending.source==='owner'&&<p className="ops-transfer-meta" role="note">Sent by the Division Head or SOA in their portal. Check the BOR document before approving.</p>}
       </div>
       {pending.attachment&&<a className="ops-btn ops-transfer-doc" href={'/api/operations/file/'+record.id+'/pending-bor'} target="_blank" rel="noopener noreferrer"><FileCheck2 size={15} aria-hidden="true"/>View BOR document</a>}
     </div>
     {supervisor&&<div className="ops-transfer-decision">
-      <label className="ops-transfer-reason">Supervisor decision reason<textarea rows={3} placeholder="Explain why you are approving or rejecting this agent change (at least 10 characters)" value={reason} onChange={e=>setReason(e.target.value)} minLength={10} required/></label>
+      <label className="ops-transfer-reason">Supervisor decision reason<textarea rows={3} placeholder="Explain why you are approving or rejecting this agent change (at least 10 characters). If you reject it, the Division Head or SOA sees this reason." value={reason} onChange={e=>setReason(e.target.value)} minLength={10} required/></label>
       <div className="ops-transfer-footer">
         <small className="ops-transfer-hint">{reason.trim().length<10?`Enter at least 10 characters (${reason.trim().length}/10).`:'Ready to record decision.'}</small>
         <div className="ops-actions"><button type="button" className="ops-btn primary" disabled={busy||locked||reason.trim().length<10} onClick={()=>decideTransfer('approve')}>Approve agent change</button><button type="button" className="ops-btn danger" disabled={busy||locked||reason.trim().length<10} onClick={()=>decideTransfer('reject')}>Reject agent change</button></div>
