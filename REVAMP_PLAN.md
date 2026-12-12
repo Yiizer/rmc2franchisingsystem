@@ -373,7 +373,7 @@ Add a `NextAction` component in the right panel (and the sticky bottom bar on ph
 ## Phase 9 — QA, cleanup and handover
 
 1. **Update browser tests** that click by the old labels or hashes (`My Inquiries`, `History`, `Archives`, sidebar `Notifications`, `Settings`). Check them with: `grep -l "My Inquiries\|Archives\|History" scripts/test-*.mjs`.
-2. **Add `scripts/test-revamp.mjs`.** It logs in as employee, supervisor and admin on the QA server and checks:
+2. **Add the revamp browser suite** (since retired on 2026-12-13; see `scripts/retired/README.md` and `scripts/test-retired-coverage-browser.mjs`). It logs in as employee, supervisor and admin on the QA server and checks:
    - the sidebar items for each role
    - old-hash redirects
    - exactly one solid primary button in the workspace for each state

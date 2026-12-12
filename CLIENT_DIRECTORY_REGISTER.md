@@ -43,7 +43,7 @@ Completed on October 25 against isolated databases on ports 5192 and 5193:
 - Real-data integrity: all 3,577 historical source rows, all 12 existing inquiries and the historical review table are unchanged from the pre-change backup.
 - Results: `model-checks.json`, `directory-checks.json`, `conflict-checks.json`, `registration-checks.json`, `supplemental-browser-checks.json`, `design-browser/checks.json`, and `real-data-integrity.json` under the evaluation folder.
 
-See `test-results/directory-revamp/` for model, directory API/browser and conflict checks, screenshots and the rollback manifest. Relevant test scripts are `scripts/test-directory-model.mjs`, `scripts/test-directory-revamp.mjs`, `scripts/test-conflict-revamp.mjs`, `scripts/test-workspace-refinements.mjs` and `scripts/test-workspace-design-browser.mjs`. Test databases are isolated; old mutable QA databases should not be reused as a pristine baseline.
+See `test-results/directory-revamp/` for model, directory API/browser and conflict checks, screenshots and the rollback manifest. Relevant test scripts are `scripts/test-directory-model.mjs`, `scripts/test-directory-revamp.mjs`, `scripts/test-conflict-revamp.mjs`, `scripts/test-workspace-refinements.mjs` and `scripts/test-retired-coverage-browser.mjs` (see `scripts/retired/README.md` for retired pre-revamp browser scripts). Test databases are isolated; old mutable QA databases should not be reused as a pristine baseline.
 
 ---
 

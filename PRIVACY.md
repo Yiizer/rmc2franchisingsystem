@@ -60,7 +60,9 @@ Run a freshly built server on port 5190 with `RMC2_DATA_DIR` pointing to `test-r
 
 ```powershell
 node scripts/test-client-protection.mjs
-node scripts/test-client-protection-browser.mjs
+node scripts/test-retired-coverage-browser.mjs
+node scripts/test-report-review-browser.mjs
+node scripts/test-archives-tabs-browser.mjs
 ```
 
 The checks generate fictional workbooks and PDFs in the isolated QA directory. They cover exact expiry, agent conflicts, same-agent repeats, false matches, PDF identification, progress dates, idempotency, immutable sent data, archived access, simultaneous registrations and authenticated private downloads. No external email is sent.

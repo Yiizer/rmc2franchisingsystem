@@ -1067,17 +1067,14 @@ Some focused browser scripts use hardcoded port 5190 and scenario-specific data 
 | `test-custom-document-integrity.mjs` | Custom edit round-trips, untouched content/assets and invalid formatting |
 | `test-workflow.mjs` | Auth, intake, revisions, preparation, review, local delivery and frozen versions |
 | `test-exclusive-handling.mjs` | Claiming, viewing, ownership enforcement, expiry and recovery |
-| `test-form-viewer.mjs` / `test-form-viewer-browser.mjs` | Workbook processing and source viewing |
-| `test-document-editor-browser.mjs` | Fill controls, refresh and document rendering |
-| `test-pinned-proposal-sidebar.mjs` | Sidebar visibility and desktop viewport behavior |
-| `test-activity-scroll.mjs` | Handling behavior and independent document scrolling |
-| `test-customized-proposals.mjs` | Customized editing, correction, review and approval |
-| `test-proposal-help-browser.mjs` / `test-ai-notes-zoom.mjs` | Assistance presentation, selection and responsive document notes |
-| `test-submitted-pdf.mjs` / `test-document-approval.mjs` | Saved submission rendering and approval-package consistency |
+| `test-form-viewer.mjs` | Workbook processing and source viewing |
+| `test-workspace-refinements-editor.mjs` | Short-screen editor layout, independent PDF scrolling and mobile stacking |
+| `test-retired-coverage-browser.mjs` | Live browser coverage retained from the 15 retired pre-revamp suites (Excel/PDF form viewer, document editor, template cards/modal, draft resume, approval/supervisor-edit cycle, shell nav, protection timers & duplicate decline; see `scripts/retired/README.md`) |
+| `test-customized-proposals.mjs` | Legacy customized-draft server rules and 410 enforcement |
+| `test-document-approval.mjs` | Saved submission rendering and approval-package consistency |
 | `test-controls.mjs` | Existing-account role and last-approver safeguards |
-| `test-franchising-final-smoke.mjs` | Broader current-interface checks |
 | `test-client-protection.mjs` | Exact expiry, sender/date rules, duplicate holds, report retries, private access and simultaneous registrations |
-| `test-client-protection-browser.mjs` | Countdown, duplicate warnings, Archives and desktop/mobile presentation |
+| `test-archives-tabs-browser.mjs` / `test-report-review-browser.mjs` | Archives tabs, expired badges and progress-report review panel |
 | `test-template-updates.mjs` | Replaced-source guards, archived customized drafts, new variant, approval and exact attachment identity |
 
 ### Recent verified behavior

@@ -132,7 +132,7 @@ All paths are under `/api/operations`. Business changes use POST; access control
 
 ## Validation
 
-Use a separate server on port 5190 with `RMC2_DATA_DIR=test-results/workspace-upgrade/qa-data` for `scripts/test-workspace-upgrade.mjs` and `scripts/test-workspace-upgrade-browser.mjs`. These checks create fictional records, update only the QA catalog/database, and never send external mail. Generated results and screenshots are under `test-results/workspace-upgrade/` and excluded from Git.
+Use a separate server on port 5194 with `RMC2_DATA_DIR=test-results/workspace-upgrade/qa-data` for `scripts/test-workspace-upgrade.mjs` and `scripts/test-retired-coverage-browser.mjs` (the earlier pre-revamp upgrade browser script was retired; see `scripts/retired/README.md`). These checks create fictional records, update only the QA catalog/database, and never send external mail. Generated results and screenshots are under `test-results/workspace-upgrade/` and excluded from Git.
 
 The checks cover role restrictions, current-password verification, session revocation, rate limits, duplicate expiry rejection, decline/archive, BOR transfer/private evidence, source replacement and history, supervisor edits across a template update, immutable prior submissions, exact delivered PDF bytes, document fitting and browser controls.
 

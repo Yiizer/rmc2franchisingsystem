@@ -54,7 +54,7 @@ Final regression results are recorded below. Per-phase builds, browser results a
 
 - `test-results/revamp/final/`: final role, list, workspace, notification, settings and monitoring screenshots at 1440×900, 1366×768 and 390×844.
 - `test-results/revamp/final-build/workflow/`: original-form, duplicate, template cards and proposal-check screenshots.
-- `scripts/test-revamp.mjs`: role navigation, legacy hashes, counts, workspace actions, mobile focus and notification checks.
+- `scripts/test-retired-coverage-browser.mjs` (replaces the retired revamp browser script; see `scripts/retired/README.md`): role navigation, legacy hashes, counts, workspace actions, mobile focus and notification checks.
 - `scripts/test-workflow.mjs`: complete local proposal lifecycle and active-template conversions; configurable isolated URL.
 - `scripts/revamp-navigation.mjs`: shared navigation helper for the updated browser tests.
 

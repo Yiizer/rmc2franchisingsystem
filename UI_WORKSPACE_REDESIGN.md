@@ -59,7 +59,8 @@ Before this revision, all non-ignored source, including existing uncommitted and
 To undo only this revision, first inspect any subsequent edits. From `D:\Codes\coverdesk`, restore these files:
 
 ```powershell
-git restore --source=local-workspace-advisors-baseline-2026-10-18 --worktree -- app/operations-workspace-templates.tsx app/operations-workspace.tsx app/operations-workspace.css app/operations-activity.tsx app/operations-activity.css app/operations-document-editor.tsx app/operations-proposal-checks.tsx app/operations-proposal-checks.css app/operations-saved-pdf.tsx lib/operations/suggestions.ts lib/operations/types.ts scripts/test-workspace-design-browser.mjs scripts/test-workspace-upgrade-browser.mjs scripts/test-workspace-cards-browser.mjs scripts/test-workspace-compact-browser.mjs UI_WORKSPACE_REDESIGN.md
+git restore --source=local-workspace-advisors-baseline-2026-10-18 --worktree -- app/operations-workspace-templates.tsx app/operations-workspace.tsx app/operations-workspace.css app/operations-activity.tsx app/operations-activity.css app/operations-document-editor.tsx app/operations-proposal-checks.tsx app/operations-proposal-checks.css app/operations-saved-pdf.tsx lib/operations/suggestions.ts lib/operations/types.ts UI_WORKSPACE_REDESIGN.md
+# Note: the four pre-revamp browser suites from this milestone were retired (see scripts/retired/README.md) and replaced by scripts/test-retired-coverage-browser.mjs.
 node node_modules/next/dist/bin/next build --webpack
 ```
 
@@ -82,15 +83,12 @@ Browser checks use a separate SQLite backup and private-file copy under `test-re
 
 ```powershell
 node scripts/test-workspace-advisors.mjs
-node scripts/test-workspace-design-browser.mjs
-node scripts/test-workspace-upgrade-browser.mjs
-node scripts/test-workspace-cards-browser.mjs
-node scripts/test-workspace-compact-browser.mjs
+node scripts/test-retired-coverage-browser.mjs
 node node_modules/typescript/bin/tsc --noEmit
 node node_modules/next/dist/bin/next build --webpack
 ```
 
-Run the upgrade suite before the compact suite: the latter reads the former's submitted-version fixture. Fixtures use unique client names to avoid accidentally triggering the real duplicate-client rule.
+The four earlier pre-revamp browser scripts from this milestone were retired on 2026-12-13 (see `scripts/retired/README.md`); their still-live checks now run in `scripts/test-retired-coverage-browser.mjs`, `scripts/test-conflict-revamp.mjs`, `scripts/test-workspace-refinements-editor.mjs` and `scripts/test-exclusive-handling.mjs`. Fixtures use unique client names to avoid accidentally triggering the real duplicate-client rule.
 
 Evidence is stored under `test-results/workspace-advisors/`:
 
@@ -158,7 +156,7 @@ Source-only rollback can leave the additive historical tables and private source
 - Repeated import retained 3,577 rows and existing reviews.
 - All **12 pre-existing local inquiry records were verified byte-for-byte unchanged** after import. Tests used a separate database/files on port 5190; no test inquiries were added to the normal database.
 
-Commands: `node scripts/test-workspace-refinements.mjs`, `node scripts/test-workspace-refinements-editor.mjs`, `node scripts/test-workspace-upgrade-browser.mjs`, `node scripts/test-workspace-advisors.mjs`, and `node node_modules/next/dist/bin/next build --webpack`. Browser tests require the isolated server on port 5190. The historical importer defaults to dry-run and requires explicit `--apply` to write to the selected data directory.
+Commands: `node scripts/test-workspace-refinements.mjs`, `node scripts/test-workspace-refinements-editor.mjs`, `node scripts/test-retired-coverage-browser.mjs`, `node scripts/test-workspace-advisors.mjs`, and `node node_modules/next/dist/bin/next build --webpack`. Browser tests require an isolated QA server (see `scripts/retired/README.md` for the retired pre-revamp browser scripts). The historical importer defaults to dry-run and requires explicit `--apply` to write to the selected data directory.
 
 ## Client Directory register — 21 October 2026
 
