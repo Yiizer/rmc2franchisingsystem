@@ -170,9 +170,10 @@ const proposalKey=await sentProposal(clientA.id);
 const protectedA=await get(clientA.id);
 assert.equal(protectedA.protection.ownerId,dhA.id);assert.equal(protectedA.protection.agentEmail,dhA.email,'protection belongs to the owner account');
 // duplicate by DH B
-const dup=await service.intake(dhBUser,await formFor('Alpha Trading Corp','Agent Smith','Baguio'),'x@example.com',{extras:OWN});
+// DH B names a different agent: owners now see their own inquiry's agent (PO 2026-12-13), so the check is that the EXISTING agent never shows.
+const dup=await service.intake(dhBUser,await formFor('Alpha Trading Corp','Agent Jones','Baguio'),'x@example.com',{extras:OWN});
 const dupResult=await ownerView.ownerIntakeResult(dup);
-assert.equal(dupResult.alreadyProtected,true);assert.equal(dupResult.message,'This client is already protected.');
+assert.equal(dupResult.alreadyProtected,true);assert.equal(dupResult.message,'This client is already protected.');assert.equal(dupResult.client.agentName,'Agent Jones','the owner sees the agent they named');
 const leak=JSON.stringify(dupResult);
 for(const secret of [clientA.id,dhA.id,dhA.email,dhA.name,'Agent Smith','matches'])assert.equal(leak.includes(secret),false,'duplicate response must not mention '+secret);
 assert.equal((await get(dup.id)).clientReview.state,'duplicate','staff still get the duplicate hold');
@@ -207,7 +208,7 @@ pass('A duplicate submission by another Division Head returns only alreadyProtec
   assert.ok(soaClient,"the Division Head sees their SOA's client");assert.equal(soaClient.mine,false);assert.equal(soaClient.submittedBy,soa.name);
   assert.equal((await ownerView.listOwnerClients(soa)).find(c=>c.id===manual.id).submittedBy,'',"no owner name on the viewer's own client");
   const dto=await ownerView.ownerClient(dhA,clientA.id);
-  const allowedKeys=['id','client','status','createdAt','lastActivityAt','division','branch','protection','progressReports','hasSentProposal','sentAt','submittedBy','mine','detailsRequest','revisionRequests','canRequestRevision','currentTemplateId','bor','canUploadBor'];
+  const allowedKeys=['id','client','status','createdAt','lastActivityAt','division','branch','protection','progressReports','hasSentProposal','sentAt','submittedBy','mine','detailsRequest','revisionRequests','canRequestRevision','currentTemplateId','bor','canUploadBor','agentName'];
   assert.deepEqual(Object.keys(dto).sort(),allowedKeys.sort(),'DTO has exactly the agreed fields');
   assert.deepEqual(Object.keys(dto.protection).sort(),['daysLeft','expiresAt','held','startedAt']);
   /* the owner-facing label for a delivered proposal is 'Released' since the 2026-12-10 round (was 'Enrolled') (owner-view.ts ownerStatusLabel) */

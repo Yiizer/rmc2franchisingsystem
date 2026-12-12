@@ -25,6 +25,7 @@ export type OwnerClient = {
   /** A BOR for this client (sent by the owner or by Franchising): its status only, never the other agent or registration (PO 2026-12-13). */
   bor:{ status:'pending'|'approved'|'rejected'; at:string; reference:string; reason:string|null; decidedAt:string|null }|null;
   /** Held by another agent whose protection is still running, and no BOR is waiting: the owner may upload one. */ canUploadBor:boolean;
+  /** The agent named on the inquiry (typed by the Division Head / SOA): who the client belongs to (PO 2026-12-13). */ agentName:string;
   progressReports:OwnerReport[]; hasSentProposal:boolean; sentAt:string|null; /** Template of the released proposal: marked "Current" and not selectable in a revision. */ currentTemplateId:string|null;
   /** The details franchising asked for in the app, still unanswered; null otherwise. `revision` is the inquiry revision `POST owner-details` expects. No staff name. */
   /** Newest first. */ revisionRequests:OwnerRevision[];
@@ -73,7 +74,7 @@ export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.n
     submittedBy:viewer&&record.ownerId!==viewer?record.ownerAgent?.name||'':'',mine:!!viewer&&record.ownerId===viewer,
     protection:protection?{startedAt:protection.startedAt,expiresAt:protection.expiresAt,daysLeft:protectionDaysLeft(protection,now),held:hasPendingReport(record)}:null,
     progressReports:(record.progressReports||[]).map(report=>({id:report.id,submittedAt:report.recordedAt,summary:report.summary,reference:report.reference,status:reportStatus(report),decidedAt:report.decidedAt||null,rejectReason:reportStatus(report)==='rejected'?report.rejectReason||null:null,hasAttachment:!!report.attachment})).sort((a,b)=>b.submittedAt.localeCompare(a.submittedAt)),
-    bor:ownerBor(record),canUploadBor:canUploadBor(record,state),
+    bor:ownerBor(record),canUploadBor:canUploadBor(record,state),agentName:record.fields.agentName||'',
     hasSentProposal:!!sent,sentAt:sent?.delivery?.at||null,currentTemplateId:sent?.generated.templateId||null,
     revisionRequests:(record.revisionRequests||[]).map(item=>({id:item.id,at:item.at,items:item.items.map(key=>({key,label:REVISION_ITEMS.find(entry=>entry.key===key)?.label||key})),note:item.note,template:item.templateName||null,status:item.status==='open'?(state.state==='archived'||record.closure?'lapsed' as const:'open' as const):item.status==='cancelled'?'lapsed' as const:item.status==='closed'?'closed' as const:'done' as const,closedReason:item.status==='closed'?item.closedReason||null:null,doneAt:item.doneAt||(item.status==='closed'?item.closedAt:undefined)||null,fromVersion:item.fromVersion,doneVersion:item.doneVersion??null})).sort((a,b)=>b.at.localeCompare(a.at)),
     canRequestRevision:!revisionBlocked(record,now),

@@ -41,7 +41,7 @@ export default function MyClients({ division = false, clients, loading, error, o
   const counts = useMemo(() => Object.fromEntries((Object.keys(MATCH) as Filter[]).map(k => [k, list.filter(c => MATCH[k](c, now)).length])) as Record<Filter, number>, [list, now]);
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const rows = list.filter(c => (!q || c.client.toLowerCase().includes(q)) && MATCH[filter](c, now));
+    const rows = list.filter(c => (!q || c.client.toLowerCase().includes(q) || c.agentName.toLowerCase().includes(q)) && MATCH[filter](c, now));
     const key = (c: OwnerClient) => c.protection && !c.protection.held ? Date.parse(c.protection.expiresAt) : Infinity;
     if (sort === 'name') rows.sort((a, b) => a.client.localeCompare(b.client));
     else if (sort === 'ending') rows.sort((a, b) => key(a) - key(b) || a.client.localeCompare(b.client));
@@ -60,7 +60,7 @@ export default function MyClients({ division = false, clients, loading, error, o
     {counts.details > 0 && filter !== 'details' && <p className="ops-message amber ops-oc-need-banner" role="status"><TriangleAlert size={16} aria-hidden="true" /><span>{counts.details} {counts.details === 1 ? 'client needs' : 'clients need'} details from you.</span> <button className="ops-btn" onClick={() => { setFilter('details'); setPage(1); }}>Show them</button></p>}
     <section className="ops-card ops-oc-register" aria-busy={loading} aria-label="My clients">
       <div className="ops-oc-toolbar">
-        <label className="ops-oc-search"><Search size={17} aria-hidden="true" /><input aria-label="Search my clients" placeholder="Search by client name…" value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} /></label>
+        <label className="ops-oc-search"><Search size={17} aria-hidden="true" /><input aria-label="Search my clients" placeholder="Search by client or agent…" value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} /></label>
         <label className="ops-oc-sort"><span className="sr-only">Sort clients</span><select aria-label="Sort" value={sort} onChange={e => { setSort(e.target.value as Sort); setPage(1); }}><option value="activity">Sort: Latest activity</option><option value="ending">Protection ending soonest</option><option value="name">Client A–Z</option></select></label>
         {division && all.length > 0 && <>
           <label className="ops-oc-filter"><span className="sr-only">Submitted by</span><select aria-label="Submitted by" value={by} onChange={e => { setBy(e.target.value); setPage(1); }}><option value="">Submitted by: everyone</option>{people.map(p => <option key={p} value={p}>{p}</option>)}</select></label>
@@ -74,9 +74,10 @@ export default function MyClients({ division = false, clients, loading, error, o
         : !all.length ? <div className="ops-oc-empty"><Users size={28} aria-hidden="true" /><h3>No clients yet</h3><p>When you submit an inquiry, the client will show up here with its protection dates.</p><button className="ops-btn primary" onClick={onSubmit}><Upload size={16} />Submit inquiry</button></div>
         : !shown.length ? <div className="ops-oc-empty"><Search size={28} aria-hidden="true" /><h3>No clients match</h3><p>Try a different name or clear the filters.</p><button className="ops-btn" onClick={clear}>Clear filters</button></div>
         : <div className={error ? 'ops-oc-dim' : ''}>
-          <div className="ops-table-scroll ops-oc-table-wrap"><table className="ops-table ops-inquiry-table ops-oc-inq-table"><thead><tr><th>Inquiry</th>{division && <><th>Submitted by</th><th>Branch</th></>}<th>Status</th><th>Received</th><th>Updated</th></tr></thead>
+          <div className="ops-table-scroll ops-oc-table-wrap"><table className="ops-table ops-inquiry-table ops-oc-inq-table"><thead><tr><th>Inquiry</th><th>Agent</th>{division && <><th>Submitted by</th><th>Branch</th></>}<th>Status</th><th>Received</th><th>Updated</th></tr></thead>
             <tbody>{slice.map(c => <tr key={c.id} tabIndex={0} role="link" aria-label={'Open ' + c.client + (c.detailsRequest ? ', details needed' : '') + (hasPendingBor(c) ? ', BOR under review' : '')} onClick={() => onOpen(c.id)} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(c.id); } }}>
               <td data-label="Account"><b className="ops-account">{c.client}</b><small>{sub(c)}</small><small>{(t => /^Protection\b/.test(t) ? t : 'Protection: ' + t)(protectionView(c, now).text)}</small></td>
+              <td data-label="Agent">{c.agentName || '—'}</td>
               {division && <><td data-label="Submitted by">{c.mine ? 'You' : c.submittedBy || '—'}</td><td data-label="Branch">{c.branch || '—'}</td></>}
               <td data-label="Status"><div className="ops-oc-status-badges"><OwnerStatus value={c.status} />{c.detailsRequest && <NeedBadge />}{hasPendingBor(c) && <BorPendingBadge />}</div>{hasPendingReport(c) && <small>Progress report under review</small>}</td>
               <td data-label="Received">{manilaTime(c.createdAt)}<small>{ageLabel(c.createdAt, now)}</small></td>
@@ -84,6 +85,7 @@ export default function MyClients({ division = false, clients, loading, error, o
           <ul className="ops-oc-cards">{slice.map(c => <li key={c.id}><a className="ops-client-card" href={'#my-clients/' + c.id} aria-label={'Open ' + c.client + (c.detailsRequest ? ', details needed' : '') + (hasPendingBor(c) ? ', BOR under review' : '')}>
             <span className="ops-client-card-head"><b>{c.client}</b><OwnerStatus value={c.status} /></span>
             <span className="ops-client-card-meta"><ClientProtectionChip client={c} now={now} />{c.detailsRequest && <NeedBadge />}{hasPendingBor(c) && <BorPendingBadge />}</span>
+            <small className="ops-oc-agent">Agent: {c.agentName || '—'}</small>
             {division && <small className="ops-oc-by">{c.mine ? 'You' : c.submittedBy || '—'} · {c.branch || 'No branch'}</small>}
             <small>Received {manilaTime(c.createdAt)} · Updated {ageLabel(c.lastActivityAt, now)}</small></a></li>)}</ul>
         </div>}
