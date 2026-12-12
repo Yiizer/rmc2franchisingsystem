@@ -43,13 +43,13 @@ Follows `RMC2_Client_Directory___Revamp.pdf`, with the grouped sidebar from roun
 - Files that originally used Windows line endings (CRLF) are written back with CRLF again. This includes files from round 2 that had been changed to LF, so git diffs show only real changes.
 
 **Tests**
-- `test-revamp.mjs`: Start handling is now looked for in the banner; the bar's main action must be disabled until handling starts.
+- Revamp browser check (retired on 2026-12-13; see `scripts/retired/README.md` and `scripts/test-retired-coverage-browser.mjs`): Start handling was looked for in the banner; the bar's main action must be disabled until handling starts.
 - Other browser tests: text updated to "Handling: you" and "Release to queue".
 
 ## Verification (separate copy, QA data only)
 
 - TypeScript and the production build passed.
-- `scripts/test-revamp.mjs` passed all 8 groups, including no horizontal overflow at 1440, 1366 and 390 wide, and no browser errors.
+- The revamp browser suite (retired on 2026-12-13; see `scripts/retired/README.md` and `scripts/test-retired-coverage-browser.mjs`) passed all 8 groups, including no horizontal overflow at 1440, 1366 and 390 wide, and no browser errors.
 - Screenshots were checked at desktop and phone sizes for employee and supervisor.
 - **Lint:** `operations-workspace.tsx` gains React-compiler warnings of the same kind it already had ("refs during render"); they don't affect the build.
 - **Not run here:** the other browser tests (they need your isolated 5190 server and fixtures).

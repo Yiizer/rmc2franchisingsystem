@@ -177,7 +177,7 @@
 - Create: `app/it-console-overview.tsx` (`ItOverviewScreen({ onGo })`: renders `ItOverview`; auto-refresh every 60 s while `document.visibilityState==='visible'`)
 - Create: `app/it-console.css` (tokens mapped from `app/operations-tokens.css`; dark theme via the existing `operations-theme-dark.css` mechanism)
 - Modify: `app/operations-app.tsx` (after sign-in, `session` returns `{scoped, console}`; when `console` render `<ItConsoleApp/>` instead of the operations shell); `app/api/operations/[[...path]]/route.ts` (`session` adds `console: canSeeItConsole(user)`)
-- Test: `scripts/test-it-console-browser.mjs` (follow `scripts/test-browser.mjs` for starting the app and signing in)
+- Test: `scripts/test-it-console-browser.mjs` (follow `scripts/test-workspace-pagination-browser.mjs` for starting the app and signing in; see `scripts/retired/README.md` for the retired pre-revamp browser script)
 
 **Interfaces:**
 - Consumes: `ItOverview`, `ItScreen`, `itBootstrap` shape (Task 4).

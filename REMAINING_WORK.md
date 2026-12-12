@@ -107,7 +107,7 @@ production must be fully working by Tuesday 24 Nov.
 - Approval status panel shows Filed by; Settings shows email templates only while proposal email is on.
 - Alignment clean-up across the Division Head / SOA screens and the staff Inquiries / Archives lists (before/after screenshots in the Antigravity worktree `test-results/owner-layout/`), guarded by `scripts/test-owner-layout-browser.mjs`.
 - No migration needed. Local: typecheck, lint (0 errors), build (0 warnings), 19 in-process and 12 HTTP/browser suites pass. Smoke (read-only): home 200, workspace and bootstrap 401 without a session.
-- Legacy browser scripts still on the old email-era UI (need a rewrite, not run): `test-workspace-upgrade-browser.mjs`, `test-browser.mjs`, `test-submitted-pdf.mjs`, `test-franchising-ux-browser.mjs`, `test-pinned-proposal-sidebar.mjs`.
+- Legacy pre-revamp browser scripts (15 total, including the email-era ones) were retired on 2026-12-13 into `scripts/retired/` with full behaviour mapping in `scripts/retired/README.md`; all live coverage gaps were closed in `scripts/test-retired-coverage-browser.mjs`.
 
 ## Portal round, PO feedback 2026-12-11 afternoon (up to commit `9beac5d` on branch `portal-round`, live on deployment `rmc2-preview-ib9u6wrk6`, aliased to rmc2-test)
 
@@ -1127,7 +1127,7 @@ The three layout fixes apply only at phone width (760px and below). The desktop 
     - Refresh `renderNow` whenever the record changes.
     - Cap `protectionDaysLeft` at `CLIENT_PROTECTION_DAYS`, so a small difference between the phone's clock and the server's can never show 31 either.
     - Add a unit test: protection started 1 minute after "now" shows 30.
-- [ ] Update `scripts/test-workspace-compact-browser.mjs`. It clicks the checker inside `.ops-saved-pdf-toolbar`, which this change moves.
+- [x] Retired the pre-revamp compact browser suite into `scripts/retired/` (2026-12-13; see `scripts/retired/README.md`); the moved submitted-version checker is now covered in `scripts/test-retired-coverage-browser.mjs`.
 
 ## 6. Demo prep (2026-11-04, client demo on 2026-11-05)
 

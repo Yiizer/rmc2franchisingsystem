@@ -69,7 +69,7 @@ Implements `REVAMP_ROUND2_PLAN.md`: orange is back as the main action color, the
 - **Renamed button:** "Done for now" → "Save & release".
 - **New text:** "Handling: you" → "You're handling this inquiry".
 - **New selectors:** list rows use `.ops-inq-table`, and the `revamp-navigation.mjs` tab helper looks in `.dir-status-filters`.
-- **Main-action check:** `test-revamp.mjs` now checks `.ops-next-main` (exactly one main action) rather than the orange class, because Start handling is blue by design.
+- **Main-action check:** the revamp browser suite (retired on 2026-12-13; see `scripts/retired/README.md` and `scripts/test-retired-coverage-browser.mjs`) checked `.ops-next-main` (exactly one main action) rather than the orange class, because Start handling is blue by design.
 
 ## Not changed
 
@@ -78,9 +78,9 @@ Implements `REVAMP_ROUND2_PLAN.md`: orange is back as the main action color, the
 ## Verification (in a separate copy, QA data only)
 
 - TypeScript and the production build passed. There were no new lint errors in the changed files.
-- `scripts/test-revamp.mjs` passed all 8 groups against the new build: role navigation and default tabs, legacy hashes, Closed filters, mobile drawer focus, per-state main actions (including employee/supervisor/admin and phone), notifications, no browser errors, and no horizontal overflow at 1440, 1366 and 390 wide.
+- The revamp browser suite (now retired; see `scripts/retired/README.md` and `scripts/test-retired-coverage-browser.mjs`) passed all 8 groups against that build: role navigation and default tabs, legacy hashes, Closed filters, mobile drawer focus, per-state main actions (including employee/supervisor/admin and phone), notifications, no browser errors, and no horizontal overflow at 1440, 1366 and 390 wide.
 - Screenshots were checked at 1440×900, 1366×768 and 390×844 for employee, supervisor and admin. They are in `test-results/revamp-round2/screens/`.
-- **Not run here** (they need the 5190 isolated server and fixtures on your PC): the other updated browser tests (`test-exclusive-handling`, `test-workspace-*`, `test-activity-scroll`, `test-conflict-revamp`). Run them before relying on this build.
+- **Not run here** (they needed the 5190 isolated server and fixtures on your PC): the other updated browser tests (`test-exclusive-handling`, `test-workspace-*`, `test-conflict-revamp`, and the scroll suite now covered by `scripts/test-retired-coverage-browser.mjs` — see `scripts/retired/README.md`). Run them before relying on this build.
 
 ## Rollback
 
