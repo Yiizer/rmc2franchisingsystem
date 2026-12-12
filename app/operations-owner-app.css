@@ -190,6 +190,7 @@
  .ops-oc-dash .ops-oc-stats .ops-stat:last-child{grid-column:2/4;border-right:0}
 }
 @media(max-width:760px){
+ .ops-oc-grid{grid-template-columns:minmax(0,1fr)}
  .ops-oc-dash .ops-stats.ops-oc-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
  .ops-oc-dash .ops-oc-stats .ops-stat{min-height:90px;padding:16px;border-right:1px solid var(--dk-line-dce4ef,#dce4ef);border-bottom:1px solid var(--dk-line-dce4ef,#dce4ef)}
  .ops-oc-dash .ops-oc-stats .ops-stat:nth-child(3){border-right:1px solid var(--dk-line-dce4ef,#dce4ef)}
@@ -272,3 +273,27 @@
 .ops-oc-picker-state{display:flex;flex-wrap:wrap;align-items:center;gap:10px;color:var(--ops-muted);font-size:var(--ops-text-sm)}
 .ops-oc-picker-state p{margin:0}
 @media (max-width:640px){.ops-oc-picker-grid{grid-template-columns:1fr}.ops-oc-picker-chip{min-height:40px}}
+
+/* BOR upload and status (PO 2026-12-13). */
+.ops-oc-status-badges{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.ops-oc-status-badges .ops-oc-need,.ops-client-card-meta .ops-oc-need{margin-top:0;flex:none}
+.ops-oc-main>.ops-message{margin-bottom:0}
+.ops-oc-result .ops-actions{justify-content:flex-start;margin-top:12px}
+.ops-oc-bor.held{border-color:var(--ops-amber-line)}
+.ops-oc-bor.held>.ops-card-head{background:var(--ops-amber-tint);border-bottom:1px solid var(--ops-amber-line)}
+.ops-oc-bor.held h2{color:var(--ops-hold)}
+.ops-oc-bor.pending>.ops-card-head{background:var(--ops-review-tint);border-bottom:1px solid var(--ops-line)}
+.ops-oc-bor.pending h2{color:var(--ops-review)}
+.ops-oc-bor.rejected{border-color:var(--ops-amber-line)}
+.ops-oc-bor.rejected>.ops-card-head{background:var(--ops-error-tint);border-bottom:1px solid var(--ops-line)}
+.ops-oc-bor.rejected h2{color:var(--ops-error)}
+.ops-oc-bor h2{display:flex;align-items:flex-start;gap:10px;font-size:var(--ops-text-lg);line-height:1.4}
+.ops-oc-bor h2 svg{flex:none;margin-top:3px}
+.ops-oc-bor .ops-pad{display:grid;gap:12px;justify-items:start}
+.ops-oc-bor .ops-pad>p{margin:0}
+.ops-oc-bor-meta{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:var(--ops-text-sm);color:var(--ops-muted);overflow-wrap:anywhere}
+.ops-oc-bor-meta b{color:var(--ops-ink);font-weight:600}
+.ops-oc-bor-reason{width:100%}
+.ops-oc-bor-approved{align-items:center}
+.ops-bor-form .ops-file-row{margin:4px 0}
+@media(max-width:760px){.ops-oc-bor .ops-pad{justify-items:stretch}.ops-oc-bor .ops-btn{width:100%;justify-content:center;min-height:44px}}
