@@ -54,7 +54,13 @@ export default function ItConsoleApp({ onSignedOut, environment = 'local' }: { o
   }, [boot.data, limited, loadCounts, itApi]);
 
   useEffect(() => {
-    const change = () => setTarget({ screen: screenFromHash(window.location.hash) });
+    // Read the address from the event, not window.location: go() records the screen with history.replaceState, which Next.js syncs a moment later
+    // and can write the older address back over a hash a link has just set. Re-record the new hash the same way so the router's sync follows it.
+    const change = (event: HashChangeEvent) => {
+      const hash = new URL(event.newURL).hash;
+      if (window.location.hash !== hash) window.history.replaceState(null, '', hash || '#it/overview');
+      setTarget({ screen: screenFromHash(hash) });
+    };
     window.addEventListener('hashchange', change);
     return () => window.removeEventListener('hashchange', change);
   }, []);
@@ -72,7 +78,7 @@ export default function ItConsoleApp({ onSignedOut, environment = 'local' }: { o
   function leave() { window.history.replaceState(null, '', window.location.pathname + window.location.search); onSignedOut(); }
 
   if (!boot.data) return <div className="it-app it-booting">
-    <Toaster position="top-right" theme={theme} />
+    <Toaster position="top-right" theme={theme} mobileOffset={{ top: 64 }} />
     <aside className="it-side" aria-hidden="true"><span className="it-brand"><span className="it-sk it-sk-logo" /></span>{Array.from({ length: 6 }, (_, i) => <span key={i} className="it-nav"><span className="it-sk" style={{ width: [110, 80, 54, 64, 70, 96][i], height: 12 }} /></span>)}</aside>
     <div className="it-frame"><header className="it-top" /><main className="it-main">{boot.error
       ? <div className="it-load-error" role="alert"><p>Couldn&apos;t open the IT console. {boot.error}</p><button type="button" className="it-btn" onClick={() => void loadBoot()}>Retry</button><button type="button" className="it-btn" onClick={() => void signOut()}>Sign out</button></div>
@@ -85,7 +91,7 @@ export default function ItConsoleApp({ onSignedOut, environment = 'local' }: { o
   // chips keep the list (and its open row) on screen: they change the filter only.
   const section = sectionOf(screen), key = (section === 'problems' ? section : screen) + ':' + (ref || '');
   return <ItApiContext.Provider value={itApi}>
-    <Toaster position="top-right" theme={theme} />
+    <Toaster position="top-right" theme={theme} mobileOffset={{ top: 64 }} />
     <ItConsoleShell user={user} screen={screen} counts={counts} onGo={go} mail={mail} environment={environment} limited={limited}>
       {section === 'overview' && <ItOverviewScreen onGo={go} />}
       {section === 'problems' && <ItProblemsScreen key={key} screen={screen} focus={ref} users={users} onGo={go} onChanged={() => void loadCounts()} />}

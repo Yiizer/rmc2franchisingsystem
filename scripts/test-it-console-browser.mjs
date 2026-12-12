@@ -96,7 +96,8 @@ try {
   assert.ok(!(await page.locator('.it-main').innerText()).includes('@'), 'Email shows no email address');
   pass('Email: the two status lines, the list without addresses, and the 24-hour inbox strip');
   // An app error logged the way the crash reporter does, then found with Cmd/Ctrl+K (the search sits on Problems).
-  const message = 'Browser test error ' + Date.now();
+  // Letters only: the app masks long digit runs in stored error text (they could be phone or account numbers), so a Date.now() marker would not match.
+  const message = 'Browser test error ' + Math.random().toString(36).replace(/[^a-z]/g, '').slice(0, 10);
   const errorId = await page.evaluate(async text => {
     const sent = await fetch('/api/operations/problem-reports', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'error', source: 'error', message: text, stack: 'Error: ' + text + '\n    at test (it-console-browser.mjs:1:1)', page: 'IT console · test?q=secret#x' }) });
     if (!sent.ok) throw new Error('could not log a test error: ' + sent.status);

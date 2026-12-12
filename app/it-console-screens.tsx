@@ -271,7 +271,7 @@ export function ItSettingsScreen({ screen, user, mail, limited, onSignedOut, onS
   return <div className="it-screen it-settings">
     <ScreenHead title="Settings"><button type="button" className="it-btn" onClick={onSignOut}><LogOut aria-hidden="true" />Sign out</button></ScreenHead>
     <Card title="Your account" hint="profile, password and phone notifications" className="it-account-card">
-      <div className="ops-app it-embed"><AccountSettings user={user} onSignedOut={onSignedOut} /></div>
+      <div className="ops-app it-embed"><AccountSettings embedded user={user} onSignedOut={onSignedOut} /></div>
     </Card>
     {!limited && <EmailConnection mail={mail} focus={screen === 'integrations'} />}
   </div>;

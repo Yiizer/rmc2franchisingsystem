@@ -26,7 +26,7 @@ function tabsFor(user: Staff, emailOn: boolean): Tab[] {
   ];
 }
 
-export function AccountSettings({ user, emailOn = false, onSignedOut }: { user: Staff; emailOn?: boolean; onSignedOut: () => void }) {
+export function AccountSettings({ user, emailOn = false, onSignedOut, embedded = false }: { user: Staff; emailOn?: boolean; onSignedOut: () => void; /** Inside a screen that already has its own "Settings" heading (the IT console): no second page heading. */ embedded?: boolean }) {
   const tabs = tabsFor(user, emailOn);
   const [active, setActive] = useState<TabId>(() => {
     try { const saved = sessionStorage.getItem(TAB_KEY); if (tabs.some(t => t.id === saved)) return saved as TabId; } catch { /* storage blocked */ }
@@ -44,10 +44,10 @@ export function AccountSettings({ user, emailOn = false, onSignedOut }: { user: 
     choose(tabs[j].id); buttons.current[j]?.focus();
   }
   return <div className="ops-settings">
-    <div className="ops-settings-head">
+    {!embedded && <div className="ops-settings-head">
       <h1>Settings</h1>
       <p>Manage your account, how you sign in and how the workspace reaches you.</p>
-    </div>
+    </div>}
     <div className="ops-settings-layout">
       <div className="ops-settings-nav" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onKey}>
         {tabs.map(({ id, label, hint, Icon }, i) => <button key={id} ref={el => { buttons.current[i] = el; }} role="tab" id={'ops-set-tab-' + id} aria-controls={'ops-set-panel-' + id} aria-selected={id === current.id} tabIndex={id === current.id ? 0 : -1} onClick={() => choose(id)}>
