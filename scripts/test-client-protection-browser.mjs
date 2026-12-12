@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 
-const base='http://127.0.0.1:5190',out='test-results/client-protection';
+const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190',out='test-results/client-protection';
 const fixture=JSON.parse(await readFile(out+'/checks.json','utf8'));
-const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||'/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',headless:true});
 const context=await browser.newContext({viewport:{width:1510,height:1000}}),page=await context.newPage();
 page.setDefaultTimeout(30000);
 const errors=[],checks=[];

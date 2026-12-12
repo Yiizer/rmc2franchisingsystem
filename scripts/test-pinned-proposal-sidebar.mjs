@@ -3,8 +3,8 @@ import {navigate} from './revamp-navigation.mjs';
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright-core';
-const base='http://127.0.0.1:5190',out='test-results/sidebar-fix';await mkdir(out,{recursive:true});
-const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190',out='test-results/sidebar-fix';await mkdir(out,{recursive:true});
+const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",headless:true});
 const checks=[],errors=[];let activePage;const pass=name=>{checks.push(name);console.log('PASS '+name);};
 async function login(context,who){const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(base);await page.getByLabel('Staff account').selectOption(who+'@rmc2.local');await page.getByLabel('Password',{exact:true}).fill('Rmc2Local!2026');await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.getByRole('heading',{name:'Dashboard',exact:true}).waitFor();return page;}
 async function state(context){return (await context.request.get(base+'/api/operations/bootstrap')).json();}

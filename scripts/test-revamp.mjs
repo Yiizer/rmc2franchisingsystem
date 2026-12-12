@@ -5,10 +5,10 @@ import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
 import {chromium} from 'playwright-core';
 import {navigate} from './revamp-navigation.mjs';
-const base='http://127.0.0.1:5194',root='test-results/revamp/final';
+const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5194',root='test-results/revamp/final';
 await mkdir(root,{recursive:true});
 const checks=[],errors=[],pass=s=>{checks.push(s);console.log('PASS '+s);};
-const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",headless:true});
 const contexts={};
 async function login(user){const c=await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce'});assert.ok((await c.request.post(base+'/api/operations/login',{data:{email:user,password:'Rmc2Local!2026'}})).ok());contexts[user]=c;return c;}
 async function data(c,route='workspace?view=Dashboard'){const r=await c.request.get(base+'/api/operations/'+route);assert.ok(r.ok(),route);return r.json();}
@@ -36,7 +36,7 @@ try{
   await p.close();
  }
  // Only this isolated database is modified. Keep fixtures separate from real records.
- const db=new DatabaseSync('test-results/revamp/qa-data/rmc2.sqlite');db.exec('PRAGMA busy_timeout=10000');const wf=JSON.parse(await readFile('test-results/workflow.json','utf8'));const original=JSON.parse(db.prepare('SELECT data FROM inquiries WHERE id=?').get(wf.workflowInquiry).data);const uid=randomUUID().slice(0,8);
+ const db=new DatabaseSync((process.env.RMC2_DATA_DIR||'test-results/revamp/qa-data')+'/rmc2.sqlite');db.exec('PRAGMA busy_timeout=10000');const wf=JSON.parse(await readFile('test-results/workflow.json','utf8'));const original=JSON.parse(db.prepare('SELECT data FROM inquiries WHERE id=?').get(wf.workflowInquiry).data);const uid=randomUUID().slice(0,8);
  function seed(state,extra={}){const r=structuredClone(original);r.id='REVAMP-'+uid+'-'+state.replaceAll(' ','-');r.revision=1;r.status=state;r.fields.company='[TEST] '+r.id;r.fields.contactName=r.id+' contact';r.fields.addressee=r.id+' contact';r.source.fields={...r.fields};r.source.sourceHash=randomUUID();r.handledBy=[];r.workProgress={};r.history=[];for(const k of ['closure','protection','clientReview','supervisorEdit','bor','agentTransferRequest','progressReports'])delete r[k];if(!['Awaiting approval','Sent'].includes(state)){r.submissions=[];delete r.generated;r.templateId='';}else if(state==='Awaiting approval'){r.submissions=[r.submissions.at(-1)];r.submissions[0].version=1;delete r.submissions[0].decision;delete r.submissions[0].delivery;}Object.assign(r,extra);db.prepare('INSERT INTO inquiries VALUES (?,?,?)').run(r.id,r.revision,JSON.stringify(r));return r;}
  const fresh=seed('New inquiry'),preparing=seed('Preparing proposal'),awaiting=seed('Awaiting approval'),sent=seed('Sent'),archived=seed('Declined',{closure:{kind:'declined',at:new Date().toISOString(),by:'jefferson',reason:'QA archived fixture'}});db.close();
  const ep=await contexts.jefferson.newPage(),sp=await contexts.emerson.newPage();ep.on('pageerror',e=>errors.push(e.message));sp.on('pageerror',e=>errors.push(e.message));await ep.goto(base);await sp.goto(base);

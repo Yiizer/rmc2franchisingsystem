@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 
-const base = (process.env.BASE_URL || 'http://127.0.0.1:5195').replace(/\/$/, '');
+const base = (process.env.RMC2_TEST_URL || process.env.BASE_URL || 'http://127.0.0.1:5195').replace(/\/$/, '');
 assert.ok(!/:5173\b/.test(base), 'Do not run this against port 5173.');
 const out = 'test-results/no-ai-text';
 await mkdir(out, { recursive: true });
@@ -15,10 +15,10 @@ const password = process.env.LOCAL_PASSWORD || 'Rmc2Local!2026'; // database.LOC
 const BAD = /\b(AI|Won)\b/;
 const roles = [
   { who: 'Head', logins: ['emerson@rmc2.local', 'emerson'] }, { who: 'Supervisor', logins: ['zeo@rmc2.local', 'zeo'] },
-  { who: 'Employee', logins: ['cryssa@rmc2.local', 'cryssa'] }, { who: 'Admin', logins: ['admin@rmc2.local', 'admin'] },
+  { who: 'Employee', logins: ['cryssa@rmc2.local', 'cryssa'] }, { who: 'Admin', logins: ['admin@rmc2.local', 'admin'], console: true },
   { who: 'Division Head', logins: ['divisionhead@rmc2.local', 'division-head'], owner: true }, { who: 'SOA', logins: ['soa@rmc2.local', 'soa'], owner: true },
 ];
-const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
+const browser = await chromium.launch({ executablePath: process.env.RMC2_BROWSER_EXECUTABLE || process.env.BROWSER_PATH || "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", headless: true });
 const failures = [], visited = [], errors = [];
 
 async function login(ctx, logins) {
@@ -53,6 +53,21 @@ try {
     const page = await ctx.newPage();
     page.on('pageerror', e => errors.push(role.who + ': ' + e.message));
     await page.goto(base + '/');
+    if (role.console) {
+      await page.locator('.it-side nav a.it-nav').first().waitFor();
+      await check(page, role.who + ' / System health');
+      const items = (await page.locator('.it-side nav a.it-nav > span:not(.it-count)').allInnerTexts()).map(t => t.trim()).filter(Boolean);
+      for (const item of items) {
+        await page.locator('.it-side nav a.it-nav').filter({ hasText: item }).first().click();
+        await page.waitForTimeout(700);
+        await check(page, role.who + ' / ' + item);
+      }
+      await page.locator('.it-account').click();
+      await page.waitForTimeout(700);
+      await check(page, role.who + ' / Settings');
+      await ctx.close();
+      continue;
+    }
     await page.locator('.ops-shell-sidebar nav button').first().waitFor();
     await check(page, role.who + ' / home');
     // Every sidebar item (open the collapsed Admin group first when there is one).

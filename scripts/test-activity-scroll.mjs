@@ -4,9 +4,9 @@ import {DatabaseSync} from 'node:sqlite';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {chromium} from 'playwright-core';
-const base='http://127.0.0.1:5190',out='test-results/activity-scroll';
+const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190',out='test-results/activity-scroll';
 await mkdir(out,{recursive:true});
-const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",headless:true});
 const checks=[],errors=[];let page;
 const pass=message=>{checks.push(message);console.log('PASS '+message);};
 async function login(who){const context=await browser.newContext({viewport:{width:1540,height:1000}});context.setDefaultTimeout(45000);assert.ok((await context.request.post(base+'/api/operations/login',{data:{email:who+'@rmc2.local',password:'Rmc2Local!2026'}})).ok());return context;}
@@ -51,7 +51,7 @@ try{
   await activity(cryssa,initial.id,secondTab,'leave');await activity(cryssa,initial.id,secondTab,'heartbeat');assert.equal((await state(cryssa)).activity.length,0);
   pass('Presence is authenticated, scoped to each tab/session, and late heartbeats cannot resurrect a released tab');
   await activity(cryssa,initial.id,tab,'start');
-  const database=new DatabaseSync(path.resolve(out,'qa-data/rmc2.sqlite'));
+  const database=new DatabaseSync(path.join(process.env.RMC2_DATA_DIR||path.resolve(out,'qa-data'),'rmc2.sqlite'));
   database.prepare('UPDATE inquiry_activity SET seen_at=? WHERE tab=?').run(new Date(Date.now()-185000).toISOString(),tab);
   assert.equal((await state(cryssa)).activity.length,0);database.close();pass('Disconnected activity expires after 90 seconds');
   await page.getByRole('link',{name:'Open '+initial.fields.company,exact:true}).click();await page.getByRole('button',{name:/Choose template/}).click();await page.getByLabel('Proposal template',{exact:true}).selectOption('d024');

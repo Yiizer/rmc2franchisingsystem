@@ -6,10 +6,10 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 
 const base=process.env.RMC2_TEST_URL;
-assert.ok(base?.includes(':5190'), 'Use the isolated QA server on port 5190. This check creates test inquiries.');
+assert.ok(/:(5190|5194|5195)\b/.test(base||''), 'Use an isolated QA server on port 5190, 5194 or 5195. This check creates test inquiries.');
 const fixture=JSON.parse(await readFile('test-results/workflow.json','utf8')).generated[0];
 const original=await readFile('.data/'+fixture.pdf),sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||'/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',headless:true});
 const checks=[],errors=[],pass=name=>{checks.push(name);console.log('PASS '+name);};await mkdir('test-results',{recursive:true});
 async function account(id){const context=await browser.newContext({viewport:{width:1540,height:1000}});assert.ok((await context.request.post(base+'/api/operations/login',{data:{email:id+'@rmc2.local',password:'Rmc2Local!2026'}})).ok());const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));await page.goto(base);await page.getByRole('heading',{name:'Dashboard',exact:true}).waitFor();return {context,page};}
 try{

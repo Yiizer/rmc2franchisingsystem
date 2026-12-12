@@ -7,9 +7,9 @@ import {chromium} from 'playwright-core';
 import ExcelJS from 'exceljs';
 
 // Never target the working server: requests create records only in the isolated QA database.
-const base='http://127.0.0.1:5190',out='test-results/workspace-advisors/controls';
+const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190',out='test-results/workspace-advisors/controls';
 await mkdir(out,{recursive:true});
-const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",headless:true});
 const checks=[],errors=[],external=[];
 const pass=name=>{checks.push(name);console.log('PASS '+name);};
 async function login(name){const context=await browser.newContext({viewport:{width:1800,height:1000},reducedMotion:'reduce'});context.setDefaultTimeout(45000);assert.ok((await context.request.post(base+'/api/operations/login',{data:{email:name,password:'Rmc2Local!2026'}})).ok());return context;}

@@ -10,9 +10,9 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from 'playwright-core';
 
-const base = 'http://127.0.0.1:5194', out = 'test-results/phase2-extra';
+const base = process.env.RMC2_TEST_URL || 'http://127.0.0.1:5194', out = 'test-results/phase2-extra';
 await mkdir(out, { recursive: true });
-const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
+const browser = await chromium.launch({ executablePath: process.env.RMC2_BROWSER_EXECUTABLE||"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", headless: true });
 const password = 'Rmc2Local!2026', errors = [];
 const pass = message => console.log('PASS ' + message);
 const api = p => base + '/api/operations/' + p;
@@ -29,7 +29,7 @@ async function open(ctx, hash = '') {
   page.on('console', m => { if (m.type() === 'error' && !/favicon|Failed to load resource/.test(m.text())) errors.push(m.text()); });
   await page.goto(base + '/' + hash); return page;
 }
-const db = () => new DatabaseSync(path.resolve(out, 'qa-data/rmc2.sqlite'));
+const db = () => new DatabaseSync(path.join(process.env.RMC2_DATA_DIR || path.resolve(out, 'qa-data'), 'rmc2.sqlite'));
 function editRecord(id, fn) { const d = db(); const row = d.prepare('SELECT data FROM inquiries WHERE id=?').get(id); const r = JSON.parse(row.data); fn(r); r.revision += 1; d.prepare('UPDATE inquiries SET revision=?,data=? WHERE id=?').run(r.revision, JSON.stringify(r), id); d.prepare('INSERT INTO inquiry_index_pending(id) VALUES (?) ON CONFLICT DO NOTHING').run(id); d.close(); return r; }
 const fileReport = (ctx, id, reference) => ctx.request.post(api('my-clients/' + id + '/progress-report'), { multipart: { summary: 'Met the HR officer and walked through the proposal with finance.', reference, requestId: randomUUID() } });
 
@@ -44,32 +44,39 @@ try {
   const company = seeded.fields.company;
 
   const skip=Number(process.env.SKIP||0);
-  // 1. Approve from inside the inquiry (workspace protection card).
+  // 1. Approve from inside the inquiry (protection card opens the report review panel).
 if(skip<1){
   assert.equal((await fileReport(dh, id, 'Call 1')).status(), 201);
   page = await open(zeo, '#inquiries/all');
   await page.getByRole('link', { name: 'Open ' + company, exact: true }).first().click();
   // The protection card sits on the first step; the 'days left' link in the summary jumps there.
   await page.locator('.ops-protection-link').first().click();
-  await page.getByRole('button', { name: /^Approve/ }).first().waitFor();
-  await page.getByRole('button', { name: /^Approve/ }).first().click();
-  await page.getByRole('button', { name: /Approve report/ }).click();
+  const reviewBtn = page.getByRole('button', { name: /^(View|Review) report/ }).first();
+  await reviewBtn.scrollIntoViewIfNeeded();
+  await reviewBtn.click();
+  const panel = page.getByRole('dialog', { name: 'Progress report · ' + company });
+  await panel.waitFor();
+  await panel.getByRole('button', { name: 'Approve', exact: true }).click();
+  await panel.getByRole('button', { name: 'Approve report', exact: true }).click();
   await page.getByText(/Report approved/).first().waitFor();
   let mine = (await (await dh.request.get(api('my-clients'))).json()).clients[0];
   assert.equal(mine.progressReports.at(-1).status, 'approved'); assert.equal(mine.protection.daysLeft, 30);
   await page.screenshot({ path: out + '/approve-in-inquiry.png' });
-  pass('Approve from inside the inquiry (protection card → confirm) renews protection to 30 days');
+  pass('Approve from inside the inquiry (protection card → review panel → confirm) renews protection to 30 days');
 }
 
-  // 2. "Already decided": Zeo has the queue open, Emerson decides first, then Zeo clicks Approve.
+  // 2. "Already decided": Zeo has the review panel open, Emerson decides first, then Zeo clicks Approve.
 if(skip<2){
   assert.equal((await fileReport(dh, id, 'Call 2')).status(), 201);
   page = await open(zeo, '#approval-queue/progress-reports');
-  await page.getByRole('button', { name: /^Approve/ }).first().waitFor();
+  const card = page.locator('.ops-report-card', { hasText: company });
+  await card.getByRole('button', { name: 'Review report for ' + company }).click();
+  const panel = page.getByRole('dialog', { name: 'Progress report · ' + company });
+  await panel.waitFor();
   const pending = (await (await emerson.request.get(api('workspace?view=Inquiries&search=&filter=All+statuses&division=&page=1&noticePage=1&selected='))).json()).pendingProgressReports.find(p => p.inquiryId === id);
   assert.equal((await emerson.request.post(api('inquiries/' + id + '/progress-report/' + pending.reportId + '/decision'), { data: { action: 'approve' } })).status(), 200);
-  await page.getByRole('button', { name: /^Approve/ }).first().click();
-  await page.getByRole('button', { name: /Approve report/ }).click();
+  await panel.getByRole('button', { name: 'Approve', exact: true }).click();
+  await panel.getByRole('button', { name: 'Approve report', exact: true }).click();
   await page.getByText(/already decided/i).first().waitFor();
   await page.screenshot({ path: out + '/already-decided.png' });
   pass('A second decider sees "already decided" and no second decision is recorded');
@@ -105,8 +112,8 @@ if(skip<2){
   await page.getByText('Judy Villaruel').first().waitFor();
   const row = page.locator('.ops-user-row').filter({ hasText: 'Judy Villaruel' });
   await row.getByRole('button', { name: /Reset password/ }).click();
-  await page.getByLabel(/password/i).last().fill(password);
-  await page.getByRole('button', { name: /^Reset password$/ }).last().click();
+  await page.getByRole('dialog').locator('input[type="password"]').fill(password);
+  await page.getByRole('dialog').getByRole('button', { name: /^Reset password$/ }).click();
   await page.getByText(/temporary password/i).first().waitFor();
   await page.screenshot({ path: out + '/reset-password.png' });
   pass('Reset password window: confirm with the Head password, a one-time temporary password is shown');

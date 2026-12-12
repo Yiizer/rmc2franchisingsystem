@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFile,writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright-core';
-const base='http://127.0.0.1:5190';
-const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});const context=await browser.newContext({viewport:{width:1440,height:900}});context.setDefaultTimeout(60000);
+const base=process.env.RMC2_TEST_URL||'http://127.0.0.1:5190';
+const browser=await chromium.launch({executablePath:process.env.RMC2_BROWSER_EXECUTABLE||"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",headless:true});const context=await browser.newContext({viewport:{width:1440,height:900}});context.setDefaultTimeout(60000);
 try{
   const page=await context.newPage();await page.goto(base);await page.getByLabel('Staff account').selectOption('judy@rmc2.local');await page.getByLabel('Password',{exact:true}).fill('Rmc2Local!2026');await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.getByRole('heading',{name:'Dashboard',exact:true}).waitFor();
   const sample=await(await context.request.get(base+'/api/operations/sample-form')).body();const result=await context.request.post(base+'/api/operations/intake',{multipart:{sender:'final.smoke@example.com',file:{name:'final-smoke.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:sample}}});assert.equal(result.status(),201);let record=(await result.json()).inquiry;
