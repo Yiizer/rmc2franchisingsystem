@@ -80,6 +80,15 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## Portal round, full check and fixes 2026-12-13 (branch `portal-round`, live on rmc2-test)
+
+- Full check (PO request, split with Antigravity): 74/74 static, in-process and HTTP suites; 8/8 Postgres (local Postgres 17) and online suites (security read-only on TEST, storage self-cleaning on the TEST bucket); 15 browser suites plus a 25-feature walk-through across all five roles, 0 JS errors. Not run: 4 browser suites that need the real historical directory (kept off this PC). 15 older browser suites still target the pre-revamp / email-era screens and need retiring or rewriting (PO to decide).
+- Fixed from it: IT console hash links snapping back (Next.js replaceState), duplicate Settings heading in the IT console, phone toasts covering the top bar (all apps).
+- Fixed from PO screenshots: status stays "Waiting for agent details" while a request is open; Request missing details keeps its buttons on screen.
+- My Clients shows the agent each client belongs to (column, phone line, search).
+- Submit inquiry: every field required for Division Heads / SOAs; N/A means "answered, none" (stored blank with the key in `notApplicable`, never printed, never matched, shown to staff as N/A).
+- Follow-ups: IT console Services table is cut off at phone width; owner wording "Protection starts when the proposal is sent" on held clients.
+
 ## Portal round, BOR in the portal 2026-12-13 (up to commit `ad3f889` on branch `portal-round`, live on deployment `rmc2-preview-cms4kzoj1`, aliased to rmc2-test)
 
 - Division Heads / SOAs upload a BOR letter (PDF / PNG / JPEG up to 7 MB, checked by content) from the held client's page or straight from the "already protected" Submit result. It becomes the usual "agent change awaiting supervisor approval" request; a Head / approving Supervisor decides. The owner never sees who holds the client.
