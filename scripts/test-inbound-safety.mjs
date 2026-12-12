@@ -2,6 +2,7 @@
 // before any Excel file is opened. SQLite, throwaway data dir, no mailbox.   node scripts/test-inbound-safety.mjs
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import PizZip from 'pizzip';
 import { setup } from './feedback-harness.mjs';
 
@@ -37,7 +38,7 @@ t.pass('Stuck imports (older than 10 minutes, or from before this change) are re
 for (const key of ['RMC2_INBOX_IMPORT', 'RMC2_MAIL_MODE', 'RMC2_SMTP_USER', 'RMC2_SMTP_APP_PASSWORD', 'RMC2_IMAP_HOST', 'RMC2_IMAP_PORT']) delete process.env[key];
 
 // 4. Workbook safety check before ExcelJS opens anything.
-const sample = await readFile('resources/franchise-form.xlsx').catch(() => null) || await readFile('test-results/Franchise-Form-Mabini-Integrated-School.xlsx');
+const sample = await readFile(path.join(process.env.RMC2_RESOURCES_DIR || 'resources/private', 'franchise-form.xlsx')).catch(() => null) || await readFile('resources/franchise-form.xlsx').catch(() => null) || await readFile('test-results/Franchise-Form-Mabini-Integrated-School.xlsx');
 forms.assertSafeWorkbook(sample);
 assert.throws(() => forms.assertSafeWorkbook(Buffer.from('%PDF-1.4 not a workbook')), /not an \.xlsx/);
 const bomb = new PizZip(); bomb.file('xl/huge.xml', Buffer.alloc(45 * 1024 * 1024, 0x41)); const bombBytes = bomb.generate({ type: 'nodebuffer', compression: 'DEFLATE' });

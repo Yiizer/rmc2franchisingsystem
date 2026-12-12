@@ -21,7 +21,7 @@ console.log('PASS Philippine phone formats, professional titles, and form discre
 assert.equal(proposalFields({addressee:'DR. Maria Santos'},{addressee:'DR. Maria Santos'}).addresseeTitle,'Dr.');
 assert.equal(proposalFields({addressee:'Maria Santos'},{addressee:'Maria Santos',contactName:'Engr. Maria Santos'}).addresseeTitle,'Engr.');
 const suggestionSource=await readFile('lib/operations/suggestions.ts','utf8');await writeFile(path.join(folder,'suggestions.mjs'),ts.transpileModule(suggestionSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText);
-const {suggestTemplates}=await import(pathToFileURL(path.join(folder,'suggestions.mjs'))),catalog=JSON.parse(await readFile('resources/private/catalog.json','utf8'));
+const {suggestTemplates}=await import(pathToFileURL(path.join(folder,'suggestions.mjs'))),catalog=JSON.parse(await readFile(path.join(process.env.RMC2_RESOURCES_DIR||'resources/private','catalog.json'),'utf8'));
 assert.ok(suggestTemplates({sector:'DepEd',payment:'Annual',dependents:'5'},catalog).every(option=>option.template.sourceId!=='D023'));
 assert.ok(suggestTemplates({sector:'Private',payment:'Semiannual',dependents:'0'},catalog).every(option=>option.template.sector!=='Government'&&!option.template.annualOnly));
 console.log('PASS Case-insensitive titles, contact-title inheritance, and source constraints on suggestions');
