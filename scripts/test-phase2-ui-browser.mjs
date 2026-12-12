@@ -58,9 +58,10 @@ try {
   let page = await open(dh);
   await page.getByRole('heading', { name: 'My Clients', level: 1 }).waitFor();
   const navNames = (await page.locator('.ops-shell-sidebar nav button').allInnerTexts()).map(t => t.trim()).filter(Boolean);
-  assert.deepEqual(navNames, ['My Clients', 'Submit inquiry'], 'nav: ' + navNames.join(','));
+  assert.deepEqual(navNames, ['My Clients', 'Submit inquiry', 'My team'], 'nav: ' + navNames.join(','));
   assert.equal(await page.getByRole('button', { name: 'Dashboard' }).count(), 0);
-  pass('Division Head sees only My Clients and Submit inquiry (' + navNames.join(' | ') + ')');
+  assert.equal(await page.getByRole('button', { name: 'Templates' }).count(), 0);
+  pass('Division Head sees My Clients, Submit inquiry and My team without Dashboard or Templates (' + navNames.join(' | ') + ')');
   await page.getByRole('link', { name: 'Open ' + company }).first().waitFor();
   await page.getByLabel('Search my clients').fill('zzzz-none');
   await page.getByRole('heading', { name: 'No clients match' }).waitFor();
@@ -72,26 +73,23 @@ try {
   await page.goto(base + '/#dashboard'); await page.getByRole('heading', { name: 'My Clients', level: 1 }).waitFor();
   pass('A disallowed hash (#dashboard) shows My Clients');
 
-  // --- Submit inquiry with the sample form
-  const sample = await (await cryssa.request.get(api('sample-form'))).body();
+  // --- Submit inquiry via fill-in details (PO 2026-11-09: owners fill details; file upload is staff-only)
   await page.getByRole('button', { name: 'Submit inquiry' }).first().click();
   await page.getByRole('heading', { name: 'Submit inquiry', level: 1 }).waitFor();
-  await page.locator('input[type=file]').setInputFiles({ name: 'sample-form.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: sample });
+  // Validation: blank submit flags required Account name, Agent name, and character reference
+  await page.getByRole('button', { name: 'Submit inquiry', exact: true }).last().click();
+  await page.getByText('Required.').first().waitFor();
+  await page.getByLabel('Account name').fill('[TEST] Phase2 Submitted Corp ' + Date.now());
+  await page.getByLabel('Agent name').fill('Test Agent One');
+  const branchSelect = page.locator('select[name="branch"]');
+  if (await branchSelect.count()) await branchSelect.selectOption({ index: 1 });
+  await page.getByLabel('Reference name').fill('Maria Reference');
+  await page.getByLabel('Reference mobile').fill('09171234567');
   await page.getByRole('button', { name: 'Submit inquiry', exact: true }).last().click();
   const submitted = await Promise.race([page.getByText('Inquiry submitted').waitFor().then(() => 'ok'), page.getByText('This client is already protected.').waitFor().then(() => 'dup'), page.getByText(/We couldn.t (read|submit)/).waitFor().then(() => 'fail')]);
   await page.screenshot({ path: out + '/dh-submit-result.png' });
   assert.notEqual(submitted, 'fail');
-  pass('Submit inquiry with the sample form shows: ' + (submitted === 'ok' ? 'Inquiry submitted' : 'This client is already protected.'));
-  await page.setInputFiles('input[type=file]', []).catch(() => {});
-
-  // bad type and size
-  await page.goto(base + '/#submit-inquiry');
-  await page.reload();
-  await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
-  await page.getByText('Please choose an Excel or PDF file.').waitFor();
-  await page.locator('input[type=file]').setInputFiles({ name: 'big.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(8 * 1024 * 1024) });
-  await page.getByText(/This file is 8\.0 MB\. The limit is 7 MB\./).waitFor();
-  pass('Submit inquiry rejects a wrong type and an 8 MB file with the specified messages');
+  pass('Submit inquiry validates required fields and submits cleanly: ' + (submitted === 'ok' ? 'Inquiry submitted' : 'This client is already protected.'));
 
   // --- Client page and the progress report
   await page.goto(base + '/#my-clients'); await page.reload();
@@ -133,13 +131,15 @@ try {
   await card.waitFor();
   await card.getByText('Re: Plan presentation, week 1').waitFor();
   await zp.screenshot({ path: out + '/supervisor-progress-reports.png' });
-  await card.getByRole('button', { name: 'Approve' }).click();
-  const approve = zp.getByRole('dialog', { name: 'Approve progress report?' });
-  await approve.getByText(/will run 30 days from today, until/).waitFor();
-  await approve.getByRole('button', { name: 'Approve report' }).click();
+  await card.getByRole('button', { name: 'Review report for ' + company }).click();
+  const panel1 = zp.getByRole('dialog', { name: 'Progress report · ' + company });
+  await panel1.waitFor();
+  await panel1.getByRole('button', { name: 'Approve', exact: true }).click();
+  await panel1.getByText(/will run 30 days from today, until/).waitFor();
+  await panel1.getByRole('button', { name: 'Approve report', exact: true }).click();
   await zp.getByText(/Report approved\. Protection runs until/).first().waitFor();
   await zp.locator('.ops-report-card', { hasText: company }).waitFor({ state: 'detached' });
-  pass('Supervisor sees the Progress reports tab, approves with the confirm modal; the card leaves the queue');
+  pass('Supervisor sees the Progress reports tab, approves in the review panel; the card leaves the queue');
 
   // --- Division Head sees Approved and 30 days
   await page.reload();
@@ -158,11 +158,13 @@ try {
   await zp.locator('.ops-shell-sidebar').getByRole('button', { name: /^Approval Queue/ }).click();
   await zp.getByRole('button', { name: /^Progress reports/ }).click();
   const card2 = zp.locator('.ops-report-card', { hasText: 'Re: Budget call' });
-  await card2.getByRole('button', { name: 'Reject' }).click();
-  const reject = zp.getByRole('dialog', { name: 'Reject progress report' });
-  assert.equal(await reject.getByRole('button', { name: 'Reject report' }).isDisabled(), true);
-  await reject.getByLabel(/^Reason/).fill('Please attach the budget email.');
-  await reject.getByRole('button', { name: 'Reject report' }).click();
+  await card2.getByRole('button', { name: 'Review report for ' + company }).click();
+  const panel2 = zp.getByRole('dialog', { name: 'Progress report · ' + company });
+  await panel2.waitFor();
+  await panel2.getByRole('button', { name: 'Reject', exact: true }).click();
+  assert.equal(await panel2.getByRole('button', { name: 'Reject report', exact: true }).isDisabled(), true);
+  await panel2.getByLabel(/^Reason/).fill('Please attach the budget email.');
+  await panel2.getByRole('button', { name: 'Reject report', exact: true }).click();
   await zp.getByText(/Report rejected\./).first().waitFor();
   await page.reload();
   await page.getByText('Reason: Please attach the budget email.').waitFor();
@@ -199,7 +201,7 @@ try {
   await ep.screenshot({ path: out + '/employee-owner-picker.png' });
   await picker.press('Enter');
   await ep.getByText('Owner linked').first().waitFor();
-  await ep.getByText(/Only the Head or an approving supervisor can change the owner/).waitFor();
+  await edit.getByRole('combobox', { name: 'Filed by (Division Head / SOA)' }).waitFor({ state: 'detached' });
   const linkedNow = (await (await cryssa.request.get(api('bootstrap'))).json()).inquiries.find(r => r.id === unlinked.id);
   assert.ok(linkedNow.ownerId, 'owner saved on the record');
   pass('Owner picker (combobox): Not linked first, Division Head / SOA options, Up/Down + Enter links the owner for an Employee');
@@ -221,26 +223,26 @@ try {
   await hp.screenshot({ path: out + '/head-users-roles.png' });
   pass('Head: Users & Roles has Division select for Division Head/SOA, no Admin role, no "Can approve", phone field');
   await hp.keyboard.press('Escape');
-  // monitoring AI usage only
+  // Monitoring (Proposal Dashboard for Supervisor/Head; no service cards or AI wording)
   await zp.locator('.ops-shell-sidebar').getByRole('button', { name: 'Monitoring', exact: true }).click();
   await zp.getByRole('heading', { name: 'Monitoring' }).waitFor();
-  await zp.getByRole('heading', { name: 'AI usage' }).waitFor();
   assert.equal(await zp.locator('.ops-health-card').count(), 0);
   assert.equal(await zp.getByText('Run connectivity checks').count(), 0);
-  pass('Supervisor Monitoring shows AI usage only (no service cards, no connectivity checks)');
+  pass('Supervisor Monitoring opens without service cards or connectivity checks');
 
-  // --- Admin: reset-only
+  // --- Admin: IT Console People -> Reset a password (reset-only)
   let ap = await open(admin);
-  await ap.locator('.ops-admin-nav summary').click();
-  await ap.locator('.ops-shell-sidebar').getByRole('button', { name: 'Users & Roles' }).click();
-  await ap.getByText('Reset a password or unlock an account in an emergency. Role changes are made by the Head.').waitFor();
-  assert.ok(await ap.getByRole('button', { name: /Reset password for/ }).count() > 0);
+  await ap.getByRole('heading', { name: 'System health', exact: true }).waitFor();
+  await ap.locator('.it-nav').filter({ hasText: /^People/ }).click();
+  await ap.locator('.it-tabs a').filter({ hasText: /^Reset a password$/ }).click();
+  await ap.getByText('The Head is told about every password reset.', { exact: true }).waitFor();
+  assert.ok(await ap.getByRole('button', { name: /Reset/ }).count() > 0);
   assert.equal(await ap.locator('select[aria-label^="Role for"]').count(), 0);
   assert.equal(await ap.getByRole('button', { name: 'Create account' }).count(), 0);
   await ap.screenshot({ path: out + '/admin-users-roles.png' });
-  const adminNav = (await ap.locator('.ops-shell-sidebar nav button').allInnerTexts()).map(t => t.trim());
+  const adminNav = (await ap.locator('.it-side nav .it-nav > span:not(.it-count)').allInnerTexts()).map(t => t.trim());
   assert.ok(!adminNav.includes('Proposal Templates'));
-  pass('Admin: Users & Roles is a read-only list with Reset password / Unlock only; no role selects, no Create account, no Proposal Templates');
+  pass('Admin: IT Console People → Reset a password has reset-only controls; no role selects, no Create account, no Proposal Templates');
 
   // --- Phone, 375px
   const phone = await context('division-head', { width: 375, height: 812 });
