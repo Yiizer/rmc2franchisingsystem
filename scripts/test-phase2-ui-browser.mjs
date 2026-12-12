@@ -76,13 +76,33 @@ try {
   // --- Submit inquiry via fill-in details (PO 2026-11-09: owners fill details; file upload is staff-only)
   await page.getByRole('button', { name: 'Submit inquiry' }).first().click();
   await page.getByRole('heading', { name: 'Submit inquiry', level: 1 }).waitFor();
-  // Validation: blank submit flags required Account name, Agent name, and character reference
+  // Validation: blank submit flags required fields
   await page.getByRole('button', { name: 'Submit inquiry', exact: true }).last().click();
   await page.getByText('Required.').first().waitFor();
   await page.getByLabel('Account name').fill('[TEST] Phase2 Submitted Corp ' + Date.now());
-  await page.getByLabel('Agent name').fill('Test Agent One');
+  await page.locator('select[name="sector"]').selectOption('Private');
+  await page.locator('input[name="industry"]').fill('Services');
   const branchSelect = page.locator('select[name="branch"]');
   if (await branchSelect.count()) await branchSelect.selectOption({ index: 1 });
+  else await page.locator('input[name="branch"]').fill('Antipolo');
+  await page.locator('input[name="address"]').fill('Antipolo City');
+  await page.getByLabel('Agent name').fill('Test Agent One');
+  await page.locator('input[name="agentPhone"]').fill('09175551111');
+  await page.locator('input[name="contactName"]').fill('Test Contact');
+  await page.locator('input[name="contactEmail"]').fill('contact@example.test');
+  await page.locator('input[name="contactPhone"]').fill('09175552222');
+  await page.locator('input[name="contactPosition"]').fill('HR');
+  await page.locator('input[name="addressee"]').fill('Test Contact');
+  await page.locator('input[name="addresseePosition"]').fill('HR');
+  await page.locator('input[name="requestedPlan"]').fill('Group Plan');
+  await page.locator('input[name="existingProvider"]').fill('None');
+  await page.locator('select[name="payment"]').selectOption('Annual');
+  await page.locator('input[name="employees"]').fill('20');
+  await page.locator('input[name="dependents"]').fill('0');
+  await page.locator('input[name="employeeAges"]').fill('22-55');
+  await page.locator('input[name="dependentAges"]').fill('N/A');
+  await page.locator('input[name="hospitals"]').fill('St. Luke’s');
+  await page.locator('input[name="dental"]').fill('Smile Dental');
   await page.getByLabel('Reference name').fill('Maria Reference');
   await page.getByLabel('Reference mobile').fill('09171234567');
   await page.getByRole('button', { name: 'Submit inquiry', exact: true }).last().click();

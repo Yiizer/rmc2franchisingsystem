@@ -11,7 +11,7 @@ const PW = t.PASSWORD, db = t.db, DAY = 86400000;
 const head = t.user('emerson'), dhA = t.user('division-head'), soaSeed = t.user('soa');
 const fresh = async id => (await t.database.allUsers()).find(u => u.id === id);
 const patch = async (id, fn) => { const r = await t.get(id); fn(r); r.revision++; await db.run('UPDATE inquiries SET revision=?,data=? WHERE id=?', r.revision, JSON.stringify(r), id); return r; };
-const typed = (company, branch = 'Taytay') => ({ fields: { company, sector: 'Private', branch, agentName: 'Typed Agent' }, idempotencyKey: randomUUID(), referenceName: '[TEST] Reference Person', referencePhone: '09175557788' });
+const typed = (company, branch = 'Taytay') => ({ fields: { company, sector: 'Private', industry: 'Services', branch, address: 'Antipolo City', requestDate: '2026-12-13', agentName: 'Typed Agent', agentPhone: '09175550001', contactName: 'Contact ' + company, contactEmail: 'c@example.test', contactPhone: '09175550002', contactPosition: 'HR', addressee: 'Contact ' + company, addresseePosition: 'HR', requestedPlan: 'Group Plan', existingProvider: 'None', payment: 'Annual', employees: '20', dependents: '0', employeeAges: '22-55', dependentAges: 'N/A', hospitals: 'St. Luke’s', dental: 'Smile Dental' }, idempotencyKey: randomUUID(), referenceName: '[TEST] Reference Person', referencePhone: '09175557788' });
 
 // Another division: a Division Head and an SOA in Division 2.
 const dhB = await fresh((await accounts.createAccount(head, { name: 'Division Head Two', username: 'dh.two', email: 'dh.two@rmc2.local', role: 'DivisionHead', position: 'Division Head', canApprove: false, division: 'Division 2', currentPassword: PW })).user.id);

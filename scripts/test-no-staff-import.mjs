@@ -51,10 +51,14 @@ const sampleFields = (company, extra = {}) => ({
   addressee: 'Contact ' + company,
   addresseePosition: 'HR',
   requestedPlan: 'Group',
+  existingProvider: 'None',
   payment: 'Annual',
   employees: '25',
   dependents: '0',
   employeeAges: '22-50',
+  dependentAges: 'N/A',
+  hospitals: 'St. Luke’s',
+  dental: 'Smile Dental',
   ...extra,
 });
 

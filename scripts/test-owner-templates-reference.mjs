@@ -17,7 +17,7 @@ assert.ok(active.length >= 2, 'the catalog has templates to choose from');
 const [first, second] = active;
 const REF = { referenceName: '[TEST] Maria Reference', referencePhone: '0917 555 7788' };
 let n = 0;
-const values = (company, extra = {}) => ({ company, sector: 'Private', industry: 'Services', address: 'Antipolo City', branch: 'Antipolo', requestDate: '2026-12-10', agentName: 'Agent', agentPhone: '0917000' + String(3000 + ++n), contactName: 'Contact ' + company, contactEmail: 'c@example.test', contactPhone: '09175550002', contactPosition: 'Owner', addressee: 'Addressee ' + company, addresseePosition: 'Manager', ...extra });
+const values = (company, extra = {}) => ({ company, sector: 'Private', industry: 'Services', address: 'Antipolo City', branch: 'Antipolo', requestDate: '2026-12-10', agentName: 'Agent', agentPhone: '0917000' + String(3000 + ++n), contactName: 'Contact ' + company, contactEmail: 'c@example.test', contactPhone: '09175550002', contactPosition: 'Owner', addressee: 'Addressee ' + company, addresseePosition: 'Manager', requestedPlan: 'Group Plan', existingProvider: 'None', payment: 'Annual', employees: '20', dependents: '0', employeeAges: '22-55', dependentAges: 'N/A', hospitals: 'St. Luke’s', dental: 'Smile Dental', ...extra });
 const submit = (who, company, over = {}, extra = {}) => service.intakeFields(who, { fields: values(company, extra), idempotencyKey: randomUUID(), ...REF, ...over });
 
 // ---------- 1. Owner sees names and descriptions only ----------

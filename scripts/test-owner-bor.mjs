@@ -33,7 +33,7 @@ async function heldPair(label){
   held=(await call('cryssa','inquiries/'+held.id+'/save',{revision:held.revision,fields:{...held.fields,employeeAges:'25–58',dependents:'0',payment:'Annual'},templateId:'d024',notes:'',email:held.email,emailOverrides:[]})).inquiry;
   held=(await call('cryssa','inquiries/'+held.id+'/generate',{revision:held.revision})).inquiry;held=(await call('cryssa','inquiries/'+held.id+'/submit',{revision:held.revision})).inquiry;
   held=(await call('emerson','inquiries/'+held.id+'/decision',{revision:held.revision,version:1,action:'approve',note:'',flags:[]})).inquiry;
-  const submitted=await call('soa','intake-fields',{fields:{company,sector:'Private',industry:'Services',address:'Antipolo City',branch:'Antipolo',requestDate:'2026-12-13',agentName:'[TEST] Agent Beta',agentPhone:'09170000222',contactName:'Contact '+company},idempotencyKey:randomUUID(),referenceName:'[TEST] Reference',referencePhone:'0917 555 7788'},201);
+  const submitted=await call('soa','intake-fields',{fields:{company,sector:'Private',industry:'Services',address:'Antipolo City',branch:'Antipolo',requestDate:'2026-12-13',agentName:'[TEST] Agent Beta',agentPhone:'09170000222',contactName:'Contact '+company,contactEmail:'contact@example.test',contactPhone:'09985550002',contactPosition:'HR',addressee:'Contact '+company,addresseePosition:'HR',requestedPlan:'Group Plan',existingProvider:'None',payment:'Annual',employees:'20',dependents:'0',employeeAges:'22-55',dependentAges:'N/A',hospitals:'St. Luke’s',dental:'Smile Dental'},idempotencyKey:randomUUID(),referenceName:'[TEST] Reference',referencePhone:'0917 555 7788'},201);
   return {held,incoming:submitted.client,result:submitted,company};
 }
 
