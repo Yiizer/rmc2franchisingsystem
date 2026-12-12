@@ -360,7 +360,9 @@ await check('saveDraft: a customization whose master changed underneath is a 409
   const now = new Date().toISOString();
   await database.db.run('INSERT INTO sessions VALUES (?,?,?)', 's-draft', employee.id, new Date(Date.now() + 3600000).toISOString());
   await database.db.run('INSERT INTO inquiry_activity(session,tab,inquiry_id,user_id,started_at,seen_at) VALUES (?,?,?,?,?,?)', 's-draft', 't1', record.id, employee.id, now, now);
-  record = await svc.customize(record.id, employee, { revision: record.revision, templateId: template.id });
+  // Customize was retired (PO 2026-12-10); a copy made before then still exists on old inquiries, so write one directly, as test-customized-proposals does.
+  { const legacy = await database.inquiry(record.id); legacy.customization = { id: randomUUID(), templateId: template.id, sourceHash: template.sourceHash, edits: {}, createdAt: now, createdBy: employee.id, updatedAt: now, updatedBy: employee.id }; legacy.templateId = template.id; legacy.revision++;
+    await database.db.run('UPDATE inquiries SET revision=?,data=? WHERE id=?', legacy.revision, JSON.stringify(legacy), legacy.id); record = await database.inquiry(record.id); }
   assert.ok(record.customization);
   const draft = () => ({ customization: { id: record.customization.id, edits: {} }, revision: record.revision, fields: Object.fromEntries(Object.entries(record.fields).filter(([k, v]) => k in LABELS && typeof v === 'string')), templateId: template.id, notes: '', email: record.email, emailOverrides: [] });
   const saved = await svc.saveDraft(record.id, employee, draft());
