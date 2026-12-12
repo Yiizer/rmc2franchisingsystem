@@ -19,7 +19,7 @@ import { DETAIL_ITEM_KEYS, detailLabel, openDetailsRequest, waitingForDetails } 
 import { isAppError } from './errors';
 import { MIME, deleteQuietly, files } from './file-store';
 import { templateBytes } from './template-source';
-import { canEditInquiry, canPrepareProposal, documentIssues, defaultEmail, LABELS, closeRevisionRequest } from './types';
+import { canEditInquiry, canPrepareProposal, documentIssues, defaultEmail, isStrictEmail, LABELS, closeRevisionRequest } from './types';
 import { canApproveProposal, canConfirmDelivery, canImportInquiry, isOwnerScoped } from './permissions';
 import { applyOwner } from './client-rules';
 import type { CatalogTemplate, InquiryRecord, MailDraft, Notice, Staff, Submission } from './types';
@@ -112,7 +112,9 @@ export async function saveDraft(id:string,user:Staff,input:unknown) {
     if(record.templateId!==body.templateId)changes.push({field:'Proposal template',before:record.templateId,after:body.templateId});
     if(record.notes!==body.notes)changes.push({field:'Internal notes',before:record.notes,after:body.notes});
     for(const key of ['to','subject','body'] as const)if(record.email[key]!==body.email[key]&&body.emailOverrides.includes(key))changes.push({field:'Email '+key,before:record.email[key],after:body.email[key]});
-    record.fields=proposalFields(body.fields,record.source.fields);if(record.preferredTemplateId&&(body.templateId!==record.preferredTemplateId||(body.checkpoint?.step??0)>=2))delete record.preferredTemplateId; /* staff chose another template or moved on to preparing: the owner's preference is settled */record.templateId=body.templateId;record.notes=body.notes;record.emailOverrides=[...new Set(body.emailOverrides)];
+    record.fields=proposalFields(body.fields,record.source.fields);
+    if(record.notApplicable?.length){const remaining=record.notApplicable.filter(key=>!(record.fields[key]||'').trim());if(remaining.length)record.notApplicable=remaining;else delete record.notApplicable;}
+    if(record.preferredTemplateId&&(body.templateId!==record.preferredTemplateId||(body.checkpoint?.step??0)>=2))delete record.preferredTemplateId; /* staff chose another template or moved on to preparing: the owner's preference is settled */record.templateId=body.templateId;record.notes=body.notes;record.emailOverrides=[...new Set(body.emailOverrides)];
     if(body.checkpoint)record.workProgress={...record.workProgress,[user.id]:{...body.checkpoint,at:new Date().toISOString()}};
     const automatic=await draftEmail(record,await chosen(record),user);
     record.email=Object.fromEntries((['to','subject','body'] as const).map(key=>[key,key!=='to'&&record.emailOverrides.includes(key)?body.email[key]:automatic[key]])) as MailDraft;
@@ -424,7 +426,7 @@ export async function ownerExtras(user:Staff,input:OwnerExtrasInput):Promise<{re
 /** Inquiries a Division Head / SOA may submit in 24 hours. */
 const OWNER_DAILY_INTAKE=20;
 /** `origin` says how the form arrived (stored on the source; item 9). `idempotencyKey` is a settings key: a repeat within 24 h returns the first inquiry (item 7). */
-export async function intake(user:Staff,file:File,sender:string,options:{ownerId?:string|null;origin?:'email'|'upload'|'manual';idempotencyKey?:string;fromAddress?:string;extras?:OwnerExtrasInput}={}) {
+export async function intake(user:Staff,file:File,sender:string,options:{ownerId?:string|null;origin?:'email'|'upload'|'manual';idempotencyKey?:string;fromAddress?:string;extras?:OwnerExtrasInput;notApplicable?:string[]}={}) {
   // A Division Head / SOA submits their own client: it goes through the same intake and duplicate checks and is owned by them.
   const scoped=isOwnerScoped(user);
   if(!scoped&&!staffImportOn())throw new AppError(STAFF_IMPORT_OFF,403);
@@ -456,9 +458,10 @@ export async function intake(user:Staff,file:File,sender:string,options:{ownerId
   try{const created=await transaction(async()=>{
     if(options.idempotencyKey){await db.lock('intake-key:'+options.idempotencyKey);reused=await replayedIntake(options.idempotencyKey);if(reused)return reused;} // a double click that raced past the first check
     if(scoped){await db.lock('intake-cap:'+user.id);await checkCap();}
-    // Every owner path (typed form, file upload, large-file upload): the parsed form must name the agent. Inside the try, so the stored original is removed.
-    if(scoped&&!(source.fields.agentName||'').trim())throw new AppError(AGENT_NAME_MESSAGE,400);
-    const at=new Date().toISOString();const record:InquiryRecord={id:'INQ-'+manilaYear()+'-'+'00000',revision:1,status:'New inquiry',createdAt:at,updatedAt:at,fields:{...source.fields},source,email:defaultEmail(source.fields),emailOverrides:[],templateId:'',submissions:[],handledBy:[],history:[{id:randomUUID(),at,actorId:user.id,actor:user.name,action:scoped?'Submitted by '+user.name+' (own client). All active staff notified.':(proposalEmailOn()?'Imported agent email form. All active staff notified.':'Imported agent form. All active staff notified.')+(owner?' Linked to '+owner.name+'.':'')}],chat:[],notes:'',returnNote:'',returnFlags:[],detailRequests:[]};
+    // Every owner path (typed form, file upload, large-file upload): the parsed form must name the agent (never N/A). Inside the try, so the stored original is removed.
+    if(scoped&&(!(source.fields.agentName||'').trim()||isNaValue(source.fields.agentName||'')))throw new AppError(AGENT_NAME_MESSAGE,400);
+    const na=scoped&&options.notApplicable?.length?[...new Set(options.notApplicable.filter(key=>key in LABELS&&!(source.fields[key]||'').trim()))]:[];
+    const at=new Date().toISOString();const record:InquiryRecord={id:'INQ-'+manilaYear()+'-'+'00000',revision:1,status:'New inquiry',createdAt:at,updatedAt:at,fields:{...source.fields},...(na.length?{notApplicable:na}:{}),source,email:defaultEmail(source.fields),emailOverrides:[],templateId:'',submissions:[],handledBy:[],history:[{id:randomUUID(),at,actorId:user.id,actor:user.name,action:scoped?'Submitted by '+user.name+' (own client). All active staff notified.':(proposalEmailOn()?'Imported agent email form. All active staff notified.':'Imported agent form. All active staff notified.')+(owner?' Linked to '+owner.name+'.':'')}],chat:[],notes:'',returnNote:'',returnFlags:[],detailRequests:[]};
     if(owner)applyOwner(record,owner);
     // Owner-only extras from Submit inquiry. The reference stays OUT of `fields` (staff-only: never on the proposal, in a details request or in client matching).
     if(preferredTemplate){record.templateId=record.preferredTemplateId=preferredTemplate.id;record.history.push({id:randomUUID(),at,actorId:user.id,actor:user.name,action:'Owner prefers template '+preferredTemplate.name});}
@@ -509,8 +512,50 @@ const manualFieldsSchema=z.object({
   referencePhone:z.string().max(2000).optional(),
 }).strict();
 const REFERENCE_PHONE_MESSAGE="Enter the reference's Philippine mobile number.";
-/** Owner Submit inquiry: the agent who found the client is required (PO 2026-12-11); their mobile stays optional. */
+/** Owner Submit inquiry: the agent who found the client is required with a real name (PO 2026-12-11, 2026-12-13). */
 export const AGENT_NAME_MESSAGE='Enter the name of the agent who found this client.';
+/** Exact case-insensitive "N/A" (trimmed) means "answered: nothing to fill" on owner Submit inquiry (PO 2026-12-13). */
+const isNaValue=(value:string)=>/^n\/a$/i.test(value.trim());
+type OwnerFieldKind='company'|'sector'|'branch'|'date'|'agentName'|'payment'|'email'|'tel'|'numeric'|'text';
+const OWNER_FORM_FIELDS:readonly {key:string;label:string;kind:OwnerFieldKind}[]=[
+  {key:'company',label:'Account name',kind:'company'},{key:'sector',label:'Sector',kind:'sector'},
+  {key:'industry',label:'Nature of business',kind:'text'},{key:'branch',label:'Branch',kind:'branch'},
+  {key:'address',label:'Address',kind:'text'},{key:'requestDate',label:'Request date',kind:'date'},
+  {key:'agentName',label:'Agent name',kind:'agentName'},{key:'agentPhone',label:'Agent mobile',kind:'tel'},
+  {key:'contactName',label:'Client contact',kind:'text'},{key:'contactEmail',label:'Client email',kind:'email'},
+  {key:'contactPhone',label:'Client mobile',kind:'tel'},{key:'contactPosition',label:'Client position',kind:'text'},
+  {key:'addressee',label:'Proposal addressee',kind:'text'},{key:'addresseePosition',label:'Addressee position',kind:'text'},
+  {key:'requestedPlan',label:'Requested plan',kind:'text'},{key:'existingProvider',label:'Existing provider',kind:'text'},
+  {key:'payment',label:'Payment schedule',kind:'payment'},{key:'employees',label:'Regular employees',kind:'numeric'},
+  {key:'dependents',label:'Dependents',kind:'numeric'},{key:'employeeAges',label:'Employee age range',kind:'text'},
+  {key:'dependentAges',label:'Dependent age range',kind:'text'},{key:'hospitals',label:'Preferred hospitals / clinics',kind:'text'},
+  {key:'dental',label:'Preferred dental clinics',kind:'text'},
+];
+/** Validates every field on the Division Head / SOA Submit inquiry form, replacing exact "N/A" with "" and listing those keys in notApplicable. */
+function validateOwnerFields(cells:Record<string,string>):{cleaned:Record<string,string>;notApplicable:string[]}{
+  const cleaned:Record<string,string>={},notApplicable:string[]=[];
+  for(const spec of OWNER_FORM_FIELDS){
+    const raw=(cells[spec.key]||'').trim();
+    if(spec.kind==='company'){if(!raw||isNaValue(raw))throw new AppError('Enter the account name.',400);cleaned.company=raw;continue;}
+    if(spec.kind==='sector'){if(!raw||!['Private','DepEd','Government'].includes(raw))throw new AppError('Choose Sector (Private, DepEd or Government).',400);cleaned.sector=raw;continue;}
+    if(spec.kind==='branch'){if(!raw||isNaValue(raw))throw new AppError('Fill in Branch.',400);cleaned.branch=raw;continue;}
+    if(spec.kind==='date'){if(!raw||isNaValue(raw)||!/^\d{4}-\d{2}-\d{2}$/.test(raw))throw new AppError('Enter a valid Request date.',400);cleaned.requestDate=raw;continue;}
+    if(spec.kind==='agentName'){if(!raw||isNaValue(raw))throw new AppError(AGENT_NAME_MESSAGE,400);cleaned.agentName=raw;continue;}
+    if(spec.kind==='payment'){
+      if(!raw)throw new AppError('Choose a Payment schedule, or choose N/A if there is none.',400);
+      if(isNaValue(raw)){cleaned.payment='';notApplicable.push('payment');continue;}
+      if(!['Annual','Semiannual'].includes(raw))throw new AppError('Payment schedule must be Annual, Semiannual or N/A.',400);
+      cleaned.payment=raw;continue;
+    }
+    if(!raw)throw new AppError(`Fill in ${spec.label}, or type N/A if there is none.`,400);
+    if(isNaValue(raw)){cleaned[spec.key]='';notApplicable.push(spec.key);continue;}
+    if(spec.kind==='email'&&!isStrictEmail(raw))throw new AppError(`Enter a full ${spec.label}, or type N/A if there is none.`,400);
+    if(spec.kind==='tel'&&!philippinePhone(raw).valid)throw new AppError(`Check the Philippine mobile number for ${spec.label}, or type N/A if there is none.`,400);
+    if(spec.kind==='numeric'&&!/^\d{1,6}$/.test(raw))throw new AppError(`Use digits only for ${spec.label}, or type N/A if there is none.`,400);
+    cleaned[spec.key]=raw;
+  }
+  return {cleaned,notApplicable};
+}
 /**
  * Manual entry (item 7): typed fields become a real franchise-form workbook (sampleForm) that goes through the UNCHANGED intake(), so parsing,
  * duplicate checks, division fill, the owner daily cap and notifications are identical to an imported form. The reply address is fields.agentEmail
@@ -526,11 +571,11 @@ export async function intakeFields(user:Staff,input:unknown,fromEmail?:{fromAddr
   if(!scoped&&!canImportInquiry(user))throw new AppError('Use an employee account to import an inquiry.',403);
   const extras={referenceName:body.referenceName,referencePhone:body.referencePhone,preferredTemplateId:body.preferredTemplateId};
   if(!scoped&&!isSafeEmail((agentEmail||'').trim()))throw new AppError(proposalEmailOn()?'Enter a valid agent email: replies go to this address.':'Enter a valid agent email address.',400);
-  if(scoped&&!(cells.agentName||'').trim())throw new AppError(AGENT_NAME_MESSAGE,400); // cheap refusal before the workbook is built; intake() checks the parsed form again
-  const company=cells.company.trim().replace(/[\\/:*?"<>|\r\n]+/g,' ').slice(0,80).replace(/[\s.]+$/,'').trim()||'Account';
-  const bytes=await sampleForm({...cells,sector:cells.sector||'Private'});
+  const {cleaned,notApplicable}=scoped?validateOwnerFields(cells):{cleaned:cells,notApplicable:[]};
+  const company=cleaned.company.trim().replace(/[\\/:*?"<>|\r\n]+/g,' ').slice(0,80).replace(/[\s.]+$/,'').trim()||'Account';
+  const bytes=await sampleForm({...cleaned,sector:cleaned.sector||'Private'});
   const file=new File([new Uint8Array(bytes)],'Manual entry – '+company+'.xlsx',{type:MIME.xlsx});
-  return await intake(user,file,(agentEmail||'').trim(),{ownerId:body.ownerId,origin:fromEmail?'email':'manual',extras,...(fromEmail?{fromAddress:fromEmail.fromAddress}:{}),idempotencyKey:'intake_key:'+user.id+':'+body.idempotencyKey});
+  return await intake(user,file,(agentEmail||'').trim(),{ownerId:body.ownerId,origin:fromEmail?'email':'manual',extras,...(notApplicable.length?{notApplicable}:{}),...(fromEmail?{fromAddress:fromEmail.fromAddress}:{}),idempotencyKey:'intake_key:'+user.id+':'+body.idempotencyKey});
 }
 
 /**

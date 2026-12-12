@@ -1,5 +1,5 @@
 import { FORM_GROUPS, editableStatus } from './types';
-import type { DetailRequest, InquiryRecord } from './types';
+import type { DetailRequest, FormFields, InquiryRecord } from './types';
 
 // What staff may ask a Division Head / SOA for in the app (PO 2026-12-10). Pure and client-safe.
 // Not requestable: the agent's own details and the division and branch come from the owner's account, and the request date is the
@@ -8,6 +8,14 @@ const NOT_REQUESTABLE = new Set(['agentName', 'agentEmail', 'agentPhone', 'divis
 export const DETAIL_ITEMS: readonly { key: string; label: string; group: string }[] = FORM_GROUPS.flatMap(group => group.fields.filter(([key]) => !NOT_REQUESTABLE.has(key)).map(([key, label]) => ({ key, label, group: group.title })));
 export const DETAIL_ITEM_KEYS: readonly string[] = DETAIL_ITEMS.map(item => item.key);
 export const UNIT_LABEL = 'Account name with unit or office (e.g. DOST Region IV-A)';
+/** True when a blank field was explicitly answered "N/A" by the Division Head / SOA on Submit inquiry (PO 2026-12-13). */
+export function isNotApplicable(record: Pick<InquiryRecord, 'notApplicable'>, fields: FormFields, key: string): boolean {
+  return !(fields[key] || '').trim() && !!record.notApplicable?.includes(key);
+}
+/** Requestable detail keys that are genuinely missing (blank and NOT answered "N/A"), excluding any already-picked keys. */
+export function missingDetailKeys(record: Pick<InquiryRecord, 'notApplicable'>, fields: FormFields, excluded: readonly string[] = []): string[] {
+  return DETAIL_ITEMS.filter(item => !(fields[item.key] || '').trim() && !record.notApplicable?.includes(item.key) && !excluded.includes(item.key)).map(item => item.key);
+}
 /** The label of one requested item; `company` asks for the unit when the client review says the unit is missing. */
 export function detailLabel(key: string, unitMissing = false): string {
   if (key === 'company' && unitMissing) return UNIT_LABEL;
