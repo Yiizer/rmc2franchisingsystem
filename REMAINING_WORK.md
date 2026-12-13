@@ -80,6 +80,23 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## MOA, Stage D: release to the owner portal and MOA revisions 2026-12-14 (commits `50cc62c`..`00db584` on branch `portal-round`, live on deployment `rmc2-preview-8w0uj8ipw`, aliased to rmc2-test)
+
+- **Built jointly by Claude and Antigravity, each reviewing the other's work:**
+  - **Task 7, release (Antigravity):** a released MOA gets a running number (`RMC2 - MOA - <client> - 0001.pdf`). The owner downloads the latest released PDF from the portal; drafts, unapproved versions and the Word file are never served to owners.
+  - **Task 8, revisions (Antigravity):** after release the owner can request an MOA revision (what to change, a note, optionally a different template). Franchising prepares the new version with the same number plus `REV001`, `REV002`…; the old version stays downloadable until the new one is released. The Head or an approving Supervisor can close a revision without changes, with a reason the owner sees. A BOR transfer cancels an open revision and returns to the released MOA.
+  - **Task 9b, screens (Claude):** the owner's MOA card shows the release date, Download MOA, View MOA, Request an MOA revision and the revision history. Staff get a Close revision action in the MOA panel. When the MOA is released, the Proposal card reads "The proposal is final now that the MOA is released."
+- **Fixed after review:** an open revision stays "open" to the owner after protection ends (work continues to release); a second request gets "already open"; the staff notice names who asked; notices go only to active preparers; dialogs lock while sending.
+- **Database:** no migration. MOA numbers use the existing `counters` table.
+- **Checked locally:** `test-moa-revisions` 31, `test-moa-release` 19, `test-moa-owner-release-browser` 11 (Brave, 390px and 1280px), `test-moa-owner-browser` 15, `test-moa-staff-browser` 18, `test-moa-requests` 59, `test-moa-lists` 51, `test-moa-rules` 8, `test-revision-requests` 62, `test-roles-scoping` 30, `test-app-alerts` 9, no-email wording, typecheck, lint, theme check and build. The code reviews and the security review found nothing Critical, High or Medium.
+- **Online read-only smoke check (signed out):** home 200, manifest 200; bootstrap, owner MOA download (inline and `?download=1`), POST moa-revision and POST close-revision return 401.
+- [ ] PO decisions from the Stage D security review:
+  - (1) The MOA number counter has only been tested on SQLite. Checking it on Postgres needs your OK to run `test-pg-concurrency` against the TEST database.
+  - (2) At go-live, `move-to-production` copies `counters`, so production MOA numbers would continue after the TEST numbers. Reset the MOA counter at go-live?
+  - (3) A revision can switch the MOA to a template of another plan family (the approver gets a plan-mismatch warning). Allowed, or limit it to the proposal's family?
+  - (4) After a BOR transfer the previous owner can still download the released MOA of the closed record (the proposal PDF behaves the same). Keep?
+  - (5) There is no cooldown on request → close → request loops (in-app only).
+
 ## MOA, Stage C: franchising prepares and approves the MOA 2026-12-14 (commits `87dad10`..`9c54ab8` on branch `portal-round`, live on deployment `rmc2-preview-4kahx42k1`, aliased to rmc2-test)
 
 - **Built jointly by Claude and Antigravity, each reviewing the other's work:**
@@ -104,7 +121,7 @@ production must be fully working by Tuesday 24 Nov.
   - typecheck, lint, theme check and build.
   - The security review found nothing Critical, High or Medium; its three Low items were fixed.
 - **Online read-only smoke check (signed out):** home 200, manifest 200; bootstrap, workspace, moa/word, moa/file and POST moa/save return 401.
-- **Owners can't download the MOA yet:** that is Stage D. On TEST an approved MOA shows as released.
+- **Owners can download the MOA from Stage D onwards** (see above).
 - [ ] PO questions from the security review:
   - (1) If protection expires and another agent registers the same client while an MOA is still being prepared on the old record, the MOA still releases to the old owner. Is that right?
   - (2) Changing a protected client's owner mid-MOA sends the release to the new owner (existing behaviour).
