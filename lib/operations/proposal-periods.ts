@@ -92,3 +92,24 @@ export function manilaDayStart(value: string): number {
   return w.getUTCFullYear() === y && w.getUTCMonth() === m - 1 && w.getUTCDate() === d ? start : NaN;
 }
 export const MONTH_NAMES = MONTHS;
+
+/** Plain words for a duration: "Under a minute" · "2 min" · "3 hr 5 min" · "1 day" · "2 days 4 hr". "—" when there is no finite duration. */
+export function formatDurationWords(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
+  const minutes = Math.floor(ms / 60000);
+  if (minutes < 1) return 'Under a minute';
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 1440) {
+    const hours = Math.floor(minutes / 60), rest = minutes % 60;
+    return rest ? `${hours} hr ${rest} min` : `${hours} hr`;
+  }
+  const days = Math.floor(minutes / 1440), hours = Math.floor((minutes % 1440) / 60);
+  const dayText = `${days} ${days === 1 ? 'day' : 'days'}`;
+  return hours ? `${dayText} ${hours} hr` : dayText;
+}
+/** "Under a minute later" · "2 min later". */
+export const stepGapText = (ms: number): string => (formatDurationWords(ms) === 'Under a minute' ? 'Under a minute later' : formatDurationWords(ms) + ' later');
+/** "Took 2 min to prepare" · "Took under a minute to prepare". */
+export const prepareText = (ms: number): string => 'Took ' + formatDurationWords(ms).replace(/^Under/, 'under') + ' to prepare';
+/** "2 min from start to sent". */
+export const startToSentText = (ms: number): string => formatDurationWords(ms) + ' from start to sent';
