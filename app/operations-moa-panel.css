@@ -52,3 +52,6 @@
   .ops-moa-meta dt{margin-top:4px}
   .ops-moa-actions .ops-btn,.ops-moa-path>.ops-btn{flex:1 1 100%;justify-content:center}
 }
+.ops-moa-revision{display:grid;gap:var(--ops-space-2);padding:var(--ops-space-3);border:1px solid var(--ops-amber-line);border-radius:var(--ops-card-radius);background:var(--ops-amber-tint);min-width:0}
+.ops-moa-revision h3{display:flex;align-items:flex-start;gap:8px;margin:0;font-size:var(--ops-text-sm);font-weight:600;color:var(--ops-hold);overflow-wrap:anywhere}
+.ops-moa-revision h3 svg{flex:none;margin-top:2px}

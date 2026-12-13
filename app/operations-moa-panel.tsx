@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import { CircleAlert, Download, Eye, FileText, MessageSquare, Paperclip, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { canApproveProposal, canPrepareProposal } from '@/lib/operations/permissions';
@@ -74,7 +74,7 @@ export function useMoaWork({ record, user, users, proposalTemplates, handle, edi
   const moa = record.moa, state = moaStatus(record), on = state !== 'Not requested', active = hasActiveMoa(record);
   const catalog = useMoaTemplates(on);
   const [fields, setFields] = useState<MoaFields>(() => ({ ...BLANK, ...moa?.fields })), [templateId, setTemplateId] = useState(moa?.templateId || ''), [notes, setNotes] = useState(moa?.notes || '');
-  const [dirty, setDirty] = useState(false), [conflict, setConflict] = useState(false), [busy, setBusy] = useState(''), [dialog, setDialog] = useState<'' | 'release' | 'return' | 'close'>('');
+  const [dirty, setDirty] = useState(false), [conflict, setConflict] = useState(false), [busy, setBusy] = useState(''), [dialog, setDialog] = useState<'' | 'release' | 'return' | 'close' | 'close-revision'>('');
   const [month] = useState(manilaMonth);
   const key = moaDraftKey(user.id, record.id);
   const load = (next: InquiryRecord) => { setFields({ ...BLANK, ...next.moa?.fields }); setTemplateId(next.moa?.templateId || ''); setNotes(next.moa?.notes || ''); };
@@ -118,9 +118,12 @@ export function useMoaWork({ record, user, users, proposalTemplates, handle, edi
   const openRequest = moa?.requests?.find(item => item.status === 'open');
   const approver = canApproveProposal(user), preparer = canPrepareProposal(user);
   const latest = moa?.submissions.at(-1), awaiting = state === 'MOA awaiting approval';
+  const openRevision = moa?.revisionRequests?.find(item => item.status === 'open');
   // A dialog belongs to the state it was opened in: when a refresh moves the MOA on, it closes (during render) and does not come back later.
   const workableNow = active && !awaiting;
-  if (dialog && !(dialog === 'release' && workableNow || dialog === 'close' && workableNow && !!openRequest || dialog === 'return' && awaiting && !!latest)) setDialog('');
+  // Closing an MOA revision without changes: only while the released version is still the latest one (no v2 submitted or returned), as the server checks.
+  const canCloseRevision = approver && workableNow && !!openRevision && !!latest?.delivery;
+  if (dialog && !(dialog === 'release' && workableNow || dialog === 'close' && workableNow && !!openRequest || dialog === 'close-revision' && canCloseRevision || dialog === 'return' && awaiting && !!latest)) setDialog('');
 
   function change(name: keyof MoaFields, value: string) { if (!editable) return; setFields(previous => ({ ...previous, [name]: value })); setDirty(true); }
   function choose(id: string) { if (!editable) return; setTemplateId(id); setDirty(true); }
@@ -181,9 +184,10 @@ export function useMoaWork({ record, user, users, proposalTemplates, handle, edi
   const approve = () => run('Approving', async current => { const result = await moaAct('decision', current, { version: latest!.version, action: 'approve', note: '', flags: [] }); toast.success('MOA approved and released in the owner portal'); return result; });
   async function returnMoa(note: string, flags: string[]) { const result = await run('Returning', async current => { const next = await moaAct('decision', current, { version: latest!.version, action: 'return', note, flags }); toast.success('MOA returned for correction. The preparer is told in the app.'); return next; }); if (result) setDialog(''); }
   async function closeRequest(reason: string) { const result = await run('Closing', async current => { const next = await moaAct('close-request', current, { reason }); toast.success('MOA request closed. The Division Head or SOA sees your reason in the app.'); return next; }); if (result) setDialog(''); }
+  async function closeRevision(reason: string) { const result = await run('Closing', async current => { const next = await moaAct('close-revision', current, { reason }); toast.success('MOA revision closed. The released MOA stays; the Division Head or SOA sees your reason in the app.'); return next; }); if (result) setDialog(''); }
   function reload() { load(record); setDirty(false); setConflict(false); try { sessionStorage.removeItem(key); } catch { /* not stored */ } toast.success('Latest MOA loaded'); }
 
-  // The action bar while the MOA is shown: the main step on the right, Close request / Return in the More menu on phones.
+  // The action bar while the MOA is shown: the main step on the right, Close request / Close revision / Return in the More menu on phones.
   let barAction: PrimaryAction | undefined, barReason = '';
   if (awaiting) {
     if (approver && latest) barAction = { label: busy === 'Approving' ? 'Approving…' : 'Approve & release', disabled: !!busy, onClick: approve };
@@ -212,14 +216,15 @@ export function useMoaWork({ record, user, users, proposalTemplates, handle, edi
   }
   const barRight: ReactNode = awaiting && approver && latest
     ? <button className="ops-btn secondary" disabled={!!busy} onClick={() => setDialog('return')}>Return for correction</button>
-    : active && approver && openRequest ? <button className="ops-btn secondary" disabled={!!busy} onClick={() => setDialog('close')}>Close request</button> : undefined;
+    : active && approver && openRequest ? <button className="ops-btn secondary" disabled={!!busy} onClick={() => setDialog('close')}>Close request</button>
+      : canCloseRevision ? <button className="ops-btn secondary" disabled={!!busy} onClick={() => setDialog('close-revision')}>Close revision</button> : undefined;
   const saveControl = dirty && editable ? <button className="ops-btn ops-save-changes" disabled={!!busy || conflict} onClick={() => void run('Saving', () => save())}>Save draft</button> : null;
   const draft: MoaDraft = { handle, editable, dirty, conflict, busy: !!busy, key, payload, saved: take };
 
   return {
     on, active, state, record, user, users, catalog, fields, templateId, notes, dirty, conflict, busy, dialog, setDialog, editable, handle,
-    template, templateGone, suggested, generated, attached, stale, ready, missing, checks, proposal, openRequest, approver, latest, owner, delivered,
-    change, choose, changeNotes, generate, attach, removeAttachment, downloadWord, selfRelease, returnMoa, closeRequest, reload,
+    template, templateGone, suggested, generated, attached, stale, ready, missing, checks, proposal, openRequest, openRevision, canCloseRevision, approver, latest, owner, delivered,
+    change, choose, changeNotes, generate, attach, removeAttachment, downloadWord, selfRelease, returnMoa, closeRequest, closeRevision, reload,
     barAction, barReason, barRight, saveControl, draft,
   };
 }
@@ -258,10 +263,9 @@ function SubmittedVersion({ work, version }: { work: MoaWork; version: MoaSubmis
 
 /** The MOA section of the inquiry workspace (also Supervisor Review of an MOA). Shown while moaStatus is not 'Not requested'. */
 export default function MoaPanel({ work }: { work: MoaWork }) {
-  const { record, users, state, editable, busy, conflict, fields, proposal, generated, attached, stale, catalog, templateId, suggested, openRequest, latest, owner, delivered } = work;
+  const { record, users, state, editable, busy, conflict, fields, proposal, generated, attached, stale, catalog, templateId, suggested, openRequest, openRevision: revision, latest, owner, delivered } = work;
   const moa = record.moa!, lock = !editable || !!busy || conflict;
   const preparedBy = delivered?.submittedBy;
-  const revision = moa.revisionRequests?.find(item => item.status === 'open');
   const workable = work.active && state !== 'MOA awaiting approval';
   const releasedVersion = state === 'MOA released' ? [...moa.submissions].reverse().find(item => item.delivery) : undefined;
   const subtitle = state === 'MOA awaiting approval' ? 'Review the submitted MOA, then approve and release it or return it for correction.' : state === 'MOA released' ? 'Released to the Division Head / SOA in their portal.' : 'Prepare the MOA from the released proposal. Signatures, witness lines and the notary block stay blank; they are signed in person.';
@@ -277,7 +281,15 @@ export default function MoaPanel({ work }: { work: MoaWork }) {
       </dl>}
       {conflict && <div className="ops-message amber"><CircleAlert size={19} /><div><b>A colleague updated this MOA.</b><p>Your edits are still here. Reload before saving.</p></div><button className="ops-btn" onClick={work.reload}>Reload latest</button></div>}
       {state === 'MOA needs correction' && moa.returnNote && <div className="ops-message amber" role="note"><MessageSquare size={19} /><div><b>Supervisor correction note</b><p>{moa.returnNote}</p>{moa.returnFlags.length > 0 && <small>Flagged: {moa.returnFlags.join(', ')}</small>}</div></div>}
-      {revision && work.active && <div className="ops-message amber" role="note"><MessageSquare size={19} /><div><b>MOA revision requested by {staffName(users, revision.by)}</b><ul>{revision.items.map(item => <li key={item}>{MOA_REVISION_ITEMS.find(entry => entry.key === item)?.label || item}</li>)}</ul>{revision.note && <p>{revision.note}</p>}</div></div>}
+      {revision && work.active && <section className="ops-moa-revision" role="region" aria-label="Open MOA revision">
+        <h3><MessageSquare size={16} aria-hidden="true" />MOA revision requested · version {revision.fromVersion} stays released until the new one is approved</h3>
+        <dl className="ops-moa-meta">
+          <div><dt>Requested by</dt><dd>{staffName(users, revision.by)} · {manilaTime(revision.at)}{owner && owner.id === revision.by ? <small>{filedByDetail(owner)}</small> : null}</dd></div>
+          <div><dt>To change</dt><dd>{MOA_REVISION_ITEMS.filter(entry => revision.items.includes(entry.key)).map(entry => entry.label).join(', ')}</dd></div>
+          {revision.items.includes('template') && <div><dt>Owner’s template pick</dt><dd>{revision.templateName || 'Not recorded'}</dd></div>}
+          <div><dt>Note</dt><dd className="ops-moa-pre">{revision.note}</dd></div>
+        </dl>
+      </section>}
 
       {workable && <>
         {!work.handle && <p className="ops-readonly-explanation">{canPrepareProposal(work.user) ? 'View only.' : 'View only. Employees and supervisors prepare MOAs.'}</p>}
@@ -331,10 +343,10 @@ export default function MoaPanel({ work }: { work: MoaWork }) {
 }
 
 function MoaDialogs({ work }: { work: MoaWork }) {
-  const { dialog, setDialog, busy, record, owner, template, attached, fields, checks, latest, state, active, openRequest } = work;
+  const { dialog, setDialog, busy, record, owner, template, attached, fields, checks, latest, state, active, openRequest, canCloseRevision } = work;
   // A dialog only makes sense in the state it was opened for: a refresh (another reviewer, the owner cancelling, a partial release) closes it.
   const workable = active && state !== 'MOA awaiting approval';
-  const [note, setNote] = useState(''), [flags, setFlags] = useState<string[]>([]), [reason, setReason] = useState('');
+  const [note, setNote] = useState(''), [flags, setFlags] = useState<string[]>([]), [reason, setReason] = useState(''), countId = useId();
   const close = () => { if (!busy) setDialog(''); };
   if (dialog === 'release' && workable) {
     const preparerId = record.moa?.generated?.preparedBy && record.moa.generated.preparedBy !== work.user.id
@@ -362,6 +374,15 @@ function MoaDialogs({ work }: { work: MoaWork }) {
       <label>Reason<textarea rows={4} maxLength={500} required value={reason} onChange={event => setReason(event.target.value)} placeholder="For example: the client chose another provider." /></label>
       <span className="ops-char-count">{reason.length} / 500{reason.trim().length > 0 && reason.trim().length < 3 ? ' · at least 3 characters' : ''}</span>
       <div className="ops-actions"><button type="button" className="ops-btn" disabled={!!busy} onClick={close}>Cancel</button><button className="ops-btn primary" disabled={!!busy || !valid}>{busy === 'Closing' ? 'Closing…' : 'Close request'}</button></div>
+    </form></Modal>;
+  }
+  if (dialog === 'close-revision' && canCloseRevision) {
+    const length = reason.trim().length, valid = length >= 10 && length <= 2000;
+    return <Modal title="Close the MOA revision request" onClose={close}><form className="ops-pad ops-release-confirm" onSubmit={event => { event.preventDefault(); if (valid) void work.closeRevision(reason.trim()); }}>
+      <p>Close this revision request without changes. MOA version {latest?.version} stays released. {owner?.name || 'The Division Head or SOA'} sees your reason in their portal and can ask for a revision again while the client is protected. Any unreleased revised draft is discarded.</p>
+      <label>Reason<textarea rows={4} maxLength={2000} required value={reason} onChange={event => setReason(event.target.value)} aria-describedby={countId} placeholder="For example: the current MOA already shows the right signatory." /></label>
+      <span id={countId} className="ops-char-count">{reason.length} / 2000{length > 0 && length < 10 ? ' · at least 10 characters' : ''}</span>
+      <div className="ops-actions"><button type="button" className="ops-btn" disabled={!!busy} onClick={close}>Cancel</button><button className="ops-btn primary" disabled={!!busy || !valid}>{busy === 'Closing' ? 'Closing…' : 'Close revision'}</button></div>
     </form></Modal>;
   }
   return null;
