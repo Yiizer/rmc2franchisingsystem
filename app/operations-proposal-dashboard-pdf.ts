@@ -79,7 +79,7 @@ export async function buildMonitoringPdf(model: PdfModel, root: HTMLElement): Pr
   });
 
   // ---------- Row 2: trend + busiest day ----------
-  const rowY = tileY + tileH + 12, rowH = 186, wideW = Math.round((W - 2 * M - 12) * 0.66), narrowX = M + wideW + 12, narrowW = W - M - narrowX;
+  const rowY = tileY + tileH + 12, rowH = 186, wideW = Math.round((W - 2 * M - 12) * 0.6), narrowX = M + wideW + 12, narrowW = W - M - narrowX;
   card(M, rowY, wideW, rowH, 'Proposals over time', `Inquiries received and proposals sent, per ${model.trend.noun}`);
   // legend
   let lx = M + wideW - 130;
@@ -127,8 +127,8 @@ export async function buildMonitoringPdf(model: PdfModel, root: HTMLElement): Pr
     });
   }
   // Time per employee: as many rows as fit on page 1, the rest on following pages (full width, header repeated).
-  // The numeric columns keep fixed widths (they sum to 168); the name takes the rest.
-  const columns = (x: number, w: number) => { const nameW = w - 168; return [{ x, w: nameW, key: 'name' as const, label: 'Employee', right: false }, { x: x + nameW, w: 38, key: 'created' as const, label: 'Created', right: true }, { x: x + nameW + 38, w: 48, key: 'avgCreate' as const, label: 'Avg create', right: true }, { x: x + nameW + 86, w: 26, key: 'sent' as const, label: 'Sent', right: true }, { x: x + nameW + 112, w: 56, key: 'avgHandling' as const, label: 'Avg handling', right: true }]; };
+  // The numeric columns keep fixed widths (they sum to 188); the name takes the rest.
+  const columns = (x: number, w: number) => { const nameW = w - 188; return [{ x, w: nameW, key: 'name' as const, label: 'Employee', right: false }, { x: x + nameW, w: 38, key: 'created' as const, label: 'Created', right: true }, { x: x + nameW + 38, w: 62, key: 'avgCreate' as const, label: 'Avg to prepare', right: true }, { x: x + nameW + 100, w: 26, key: 'sent' as const, label: 'Sent', right: true }, { x: x + nameW + 126, w: 62, key: 'avgHandling' as const, label: 'Avg total time', right: true }]; };
   const table = (x: number, y: number, w: number, rows: PdfModel['timing'], rowH2: number) => {
     const cols = columns(x, w);
     box(x, y, w, 15, c['--pd-track']);

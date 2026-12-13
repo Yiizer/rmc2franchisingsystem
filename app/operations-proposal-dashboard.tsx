@@ -4,7 +4,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { ArrowDown, ArrowLeft, ArrowUp, CalendarDays, ChevronLeft, ChevronRight, CircleX, Download, Hourglass, Inbox, Percent, RefreshCw, Send, ShieldAlert, TriangleAlert, X } from 'lucide-react';
 import { kpiDelta, manilaTime } from '@/lib/operations/types';
 import type { ProposalEmployeeDetail, ProposalStats, ProposalStatsRange, ProposalTimelineEvent, Staff } from '@/lib/operations/types';
-import { MONTH_NAMES, earliestStart, manilaDay, manilaDayStart, parsePeriod, periodKey, periodLabel, periodStart, shiftPeriod } from '@/lib/operations/proposal-periods';
+import { MONTH_NAMES, earliestStart, formatDurationWords, prepareText, startToSentText, stepGapText, manilaDay, manilaDayStart, parsePeriod, periodKey, periodLabel, periodStart, shiftPeriod } from '@/lib/operations/proposal-periods';
 import { api } from './operations-common';
 import type { PdfModel } from './operations-proposal-dashboard-pdf';
 import './operations-proposal-dashboard.css';
@@ -50,15 +50,8 @@ function useNow() {
   return now;
 }
 const startOf = (selection: Selection, now: number) => { if (selection.key) { const parsed = parsePeriod(selection.range, selection.key, now); if (parsed.ok) return parsed.start; } return periodStart(selection.range, now); };
-/** 8100000 -> "2h 15m", 100800000 -> "1d 4h", null -> "—". */
-export function formatDuration(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
-  const minutes = Math.round(ms / 60000);
-  if (minutes < 1) return '<1m';
-  if (minutes >= 1440) return `${Math.floor(minutes / 1440)}d ${Math.floor(minutes % 1440 / 60)}h`;
-  if (minutes >= 60) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-  return `${minutes}m`;
-}
+/** Plain words ("2 min", "1 day 4 hr", "Under a minute", "—"); the one formatter for the dashboard, the employee view and the PDF. */
+export const formatDuration = formatDurationWords;
 const pct = (count: number, previous: number | undefined) => previous === undefined ? '' : previous > 0 ? Math.round(count / previous * 100) + '%' : '—';
 const TIME_FMT = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Manila' });
 const compareText = (s: Summary) => s.toDate ? `${s.previousLabel}, up to the same point` : s.previousLabel;
@@ -314,7 +307,7 @@ function Pipeline({ stats, view }: { stats: ProposalStats; view: View }) {
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(word => word[0] || '').join('').toUpperCase() || '?';
 /** The card's narrow column shows first and last name ("Cryssa Kate Aban" -> "Cryssa Aban"); the dialog and the accessible name keep the full name. */
 const shortName = (name: string) => { const words = name.trim().split(/\s+/); return words.length > 2 ? words[0] + ' ' + words[words.length - 1] : name; };
-const TIMING_HEAD = <thead><tr><th scope="col">Employee</th><th scope="col" className="num">Created</th><th scope="col" className="num pd-avg-h">Avg to create</th><th scope="col" className="num">Sent</th><th scope="col" className="num pd-avg-h">Avg handling</th></tr></thead>;
+const TIMING_HEAD = <thead><tr><th scope="col">Employee</th><th scope="col" className="num">Created</th><th scope="col" className="num pd-avg-h">Avg to prepare</th><th scope="col" className="num">Sent</th><th scope="col" className="num pd-avg-h">Avg total time</th></tr></thead>;
 /** Each row opens that employee's drill-down: the name is a button (keyboard), and a click anywhere on the row does the same.
  * Redesign 2026-11-08c: initials disc + name + chevron; each average is a bar on a fixed track with the value on one right edge. */
 function TimingTable({ rows, onOpen, compact = false }: { rows: TimingRow[]; onOpen: (row: TimingRow) => void; compact?: boolean }) {
@@ -363,7 +356,7 @@ const EVENT_LABEL: Record<ProposalTimelineEvent['kind'], string> = { received: '
 const OUTCOME: Record<ProposalEmployeeDetail['proposals'][number]['outcome'], string> = { sent: 'Sent', declined: 'Declined', open: 'In progress' };
 /** Item 5: one employee in the selected range and period. Fetched on open; the server applies the same Head/Supervisor rule as the dashboard. */
 function EmployeeDetail({ person, summary, onBack, onClose }: { person: TimingRow; summary: Summary; onBack: () => void; onClose: () => void }) {
-  const [detail, setDetail] = useState<ProposalEmployeeDetail | null>(null), [error, setError] = useState(''), [attempt, setAttempt] = useState(0);
+  const [detail, setDetail] = useState<ProposalEmployeeDetail | null>(null), [error, setError] = useState(''), [attempt, setAttempt] = useState(0), [helpOpen, setHelpOpen] = useState('');
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => { back.current?.focus(); }, []);
   useEffect(() => {
@@ -374,7 +367,7 @@ function EmployeeDetail({ person, summary, onBack, onClose }: { person: TimingRo
     return () => { active = false; };
   }, [person.userId, summary.range, summary.period, attempt]);
   const d = detail?.summary;
-  const tiles: [string, string][] = d ? [['Versions submitted', String(d.created)], ['Proposals sent', String(d.sent)], ['Declined', String(d.declined)], ['Avg time to create', formatDuration(d.avgCreateMs)], ['Avg handling time', formatDuration(d.avgHandlingMs)]] : [];
+  const tiles: [string, string, string?][] = d ? [['Versions submitted', String(d.created)], ['Proposals sent', String(d.sent)], ['Declined', String(d.declined)], ['Avg time to prepare', formatDuration(d.avgCreateMs), 'From starting the inquiry to submitting it for approval.'], ['Avg total time (start to sent)', formatDuration(d.avgHandlingMs), 'From starting the inquiry to the proposal being released.']] : [];
   return <>
     <div className="pd-dialog-head">
       <div className="pd-detail-title"><button ref={back} type="button" className="pd-back" onClick={onBack}><ArrowLeft size={14} aria-hidden="true" />All employees</button>
@@ -385,7 +378,7 @@ function EmployeeDetail({ person, summary, onBack, onClose }: { person: TimingRo
       {error ? <div className="pd-state pd-error" role="alert"><TriangleAlert size={20} aria-hidden="true" /><div><h3>We couldn’t load {person.name}’s details</h3><p>{error}</p></div><button className="ops-btn primary" onClick={() => { setError(''); setAttempt(n => n + 1); }}>Retry</button></div>
         : !detail ? <><span className="sr-only" role="status">Loading {person.name}’s details…</span><div className="pd-detail-kpis" aria-hidden="true">{[0, 1, 2, 3, 4].map(i => <div key={i} className="ops-skeleton pd-sk-small" />)}</div>{[0, 1, 2].map(i => <div key={i} className="ops-skeleton pd-sk-line" aria-hidden="true" />)}</>
         : <>
-          <dl className="pd-detail-kpis">{tiles.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+          <dl className="pd-detail-kpis">{tiles.map(([label, value, help]) => <div key={label}><dt>{label}{help && <button type="button" className="pd-help" aria-label={`What is ${label}?`} aria-expanded={helpOpen === label} onClick={() => setHelpOpen(open => open === label ? '' : label)}>?</button>}</dt><dd>{value}</dd>{help && helpOpen === label && <p role="note" className="pd-help-note">{help}</p>}</div>)}</dl>
           <h3 className="pd-detail-h">Proposals in this period <span>({detail.proposals.length}{detail.truncated ? '+' : ''})</span></h3>
           {detail.truncated && <p className="pd-hint">Showing the first {detail.proposals.length}. Pick a shorter range to see the rest.</p>}
           {!detail.proposals.length ? <p className="pd-hint pd-detail-empty">{person.name} did not work on any proposal in this period.</p>
@@ -397,7 +390,7 @@ function EmployeeDetail({ person, summary, onBack, onClose }: { person: TimingRo
                   <span className="pd-tl-dot" aria-hidden="true" />
                   <span className="pd-tl-what">{EVENT_LABEL[event.kind]}{event.version ? ` (v${event.version})` : ''}{!event.inPeriod && <em> · outside this period</em>}</span>
                   <time dateTime={event.at}>{manilaTime(event.at)}</time>
-                  <span className="pd-tl-dur">{since !== null ? '+' + formatDuration(since) : ''}{event.createMs !== undefined && <b> · time to create {formatDuration(event.createMs)}</b>}{event.handlingMs !== undefined && <b> · handling {formatDuration(event.handlingMs)}</b>}</span>
+                  <span className="pd-tl-dur">{since !== null ? stepGapText(since) : ''}{event.createMs !== undefined && <b> · {prepareText(event.createMs)}</b>}{event.handlingMs !== undefined && <b> · {startToSentText(event.handlingMs)}</b>}</span>
                 </li>;
               })}</ol>
             </li>)}</ol>}
