@@ -9,8 +9,10 @@ import type { CatalogTemplate, FormFields, GeneratedPackage, CustomizedProposal 
 import { addresseeName, philippinePhone } from './proposal-fields';
 
 export function fingerprint(fields:FormFields,template:CatalogTemplate,customization?:CustomizedProposal) { return createHash('sha256').update(JSON.stringify({fields:Object.entries(fields).sort(([a],[b])=>a.localeCompare(b)),source:template.sourceHash,...(customization?{customization:{id:customization.id,edits:Object.entries(customization.edits).sort(([a],[b])=>a.localeCompare(b))}}:{})})).digest('hex'); }
+/** XML 1.0 forbids U+0000-U+0008, U+000B, U+000C, U+000E-U+001F, U+FFFE and U+FFFF; drop them before escaping so Word/LibreOffice never see malformed XML. */
+export const stripInvalidXml=(s:string)=>s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g,'');
 const unescapeXml=(s:string)=>s.replace(/&(?:amp|lt|gt|quot|apos);/g,t=>({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'"}[t]||t));
-const escapeXml=(s:string)=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const escapeXml=(s:string)=>stripInvalidXml(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 export function fillParagraph(xml:string,values:Record<string,string>) {
   const matches=[...xml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)];
   const texts=matches.map(m=>unescapeXml(m[1]));

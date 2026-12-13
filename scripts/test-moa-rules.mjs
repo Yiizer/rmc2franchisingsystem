@@ -19,6 +19,14 @@ assert.equal(r.proposalLockedByMoa({}), false);
 assert.equal(r.proposalLockedByMoa({ moa: { status: 'Not requested', requests: [{ status: 'cancelled' }], submissions: [{ delivery: { id: 'x' } }] } }), true);
 assert.equal(r.hasActiveMoa({ moa: { status: 'MOA released' } }), false);
 assert.equal(r.hasActiveMoa({ moa: { status: 'MOA revision requested' } }), true);
+assert.equal(r.moaWorkable({ moa: { status: 'MOA requested' } }), true);
+assert.equal(r.moaWorkable({ moa: { status: 'Preparing MOA' } }), true);
+assert.equal(r.moaWorkable({ moa: { status: 'MOA needs correction' } }), true);
+assert.equal(r.moaWorkable({ moa: { status: 'MOA revision requested' } }), true);
+assert.equal(r.moaWorkable({ moa: { status: 'MOA awaiting approval' } }), false);
+assert.equal(r.moaWorkable({ moa: { status: 'MOA released' } }), false);
+assert.equal(r.moaWorkable({ moaStatus: 'Preparing MOA' }), true);
+assert.equal(r.moaWorkable({ moaStatus: 'MOA awaiting approval' }), false);
 assert.equal(r.moaReleased({ moa: { submissions: [{}] } }), false);
 t.pass('status, release and proposal lock');
 

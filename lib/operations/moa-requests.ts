@@ -15,17 +15,19 @@ import type { InquiryRecord, MoaRequest, MoaTrack, Staff } from './types';
 export { cancelStaleMoa } from './moa-state';
 
 // Printed on a legal MOA and placed in the DOCX: bidi and zero-width characters are refused (a right-to-left override could make a name read differently),
-// control characters and line breaks are removed or turned into spaces, whitespace collapses. Same cleaning as owner details.
-const HIDDEN = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/;
-const cleanLine = (value: string) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, '').replace(/[\r\n\t\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
-const text = (max: number) => z.string().max(max * 4).refine(value => !HIDDEN.test(value), 'Remove hidden direction or zero-width characters.').transform(cleanLine).pipe(z.string().min(1).max(max));
-const cleanNote = (value: string) => value.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '').trim();
+// control characters, XML-1.0-invalid non-characters and line breaks are removed or turned into spaces, whitespace collapses. Shared with staff MOA saves.
+export const HIDDEN = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/;
+export const cleanLine = (value: string) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ufffe\uffff]/g, '').replace(/[\r\n\t\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+export const cleanNote = (value: string) => value.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\ufffe\uffff]/g, '').trim();
+export const moaLine = (max: number, min = 1) => z.string().max(max * 4).refine(value => !HIDDEN.test(value), 'Remove hidden direction or zero-width characters.').transform(cleanLine).pipe(z.string().min(min).max(max));
+export const moaNote = (max: number) => z.string().max(max * 4).refine(value => !HIDDEN.test(value), 'Remove hidden direction or zero-width characters.').transform(cleanNote).pipe(z.string().max(max));
+export const moaEffectiveDate = z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter the effective date as YYYY-MM-DD.')]).refine(value => !value || !Number.isNaN(Date.parse(value + 'T00:00:00Z')) && new Date(value + 'T00:00:00Z').toISOString().startsWith(value), 'Enter a real calendar date.');
 const requestSchema = z.object({
-  signatory: text(200),
-  designation: text(200),
+  signatory: moaLine(200),
+  designation: moaLine(200),
   templateId: z.string().trim().max(100).optional(),
-  effectiveDate: z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter the effective date as YYYY-MM-DD.')]).refine(value => !value || !Number.isNaN(Date.parse(value + 'T00:00:00Z')) && new Date(value + 'T00:00:00Z').toISOString().startsWith(value), 'Enter a real calendar date.').optional(),
-  note: z.string().max(8000).refine(value => !HIDDEN.test(value), 'Remove hidden direction or zero-width characters.').transform(cleanNote).pipe(z.string().max(2000)).optional(),
+  effectiveDate: moaEffectiveDate.optional(),
+  note: moaNote(2000).optional(),
 }).strict();
 const notFound = () => new AppError('Not found', 404);
 

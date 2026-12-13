@@ -4,7 +4,7 @@ import { pdfFromDocx } from './document-renderer';
 import { AppError } from './errors';
 import { MIME, deleteQuietly, files, putContentAddressed } from './file-store';
 import { templateBytes } from './template-source';
-import { fillParagraph } from './documents';
+import { fillParagraph, stripInvalidXml } from './documents';
 import { replaceInParagraph } from './docx-paragraph';
 import type { CatalogTemplate, FormFields, GeneratedPackage, MoaFields } from './types';
 
@@ -22,7 +22,7 @@ export async function fillMoaDocx(template:CatalogTemplate,fields:MoaFields,sign
   const original=master??await templateBytes(template);
   if(createHash('sha256').update(original).digest('hex')!==template.sourceHash)throw new AppError('The MOA source changed. Import and review the new version before generating.');
   // Signatures, "___DAY", witness lines and the notary block are never filled: they are signed in person.
-  const values:Record<string,string>={'account name':fields.company,'address':fields.address,'signatory':fields.signatory,'designation':fields.designation,'effective date':longDate(fields.effectiveDate)||BLANK_DATE,'signing month':signingMonth};
+  const values:Record<string,string>={'account name':stripInvalidXml(fields.company),'address':stripInvalidXml(fields.address),'signatory':stripInvalidXml(fields.signatory),'designation':stripInvalidXml(fields.designation),'effective date':longDate(fields.effectiveDate)||BLANK_DATE,'signing month':stripInvalidXml(signingMonth)};
   // A blank required value keeps its placeholder visible: a preview shows it, a real draft refuses below.
   for(const key of Object.keys(values))if(!values[key]?.trim())delete values[key];
   const zip=new PizZip(original);

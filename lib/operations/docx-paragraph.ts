@@ -1,6 +1,6 @@
 // Pure helper (no imports) so the MOA importer script can load it on its own.
 const unescapeXml=(s:string)=>s.replace(/&(?:amp|lt|gt|quot|apos);/g,t=>({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'"}[t]||t));
-const escapeXml=(s:string)=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const escapeXml=(s:string)=>s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 /** Paragraph text, joined across runs. */
 export function paragraphText(xml:string):string { return [...xml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)].map(m=>unescapeXml(m[1])).join(''); }
 /**

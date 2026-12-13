@@ -8,6 +8,8 @@ type MoaStatusSource = { moa?: Pick<MoaTrack, 'status'>; moaStatus?: MoaStatus }
 export const moaStatus = (record: MoaStatusSource): MoaStatus => record.moa?.status ?? record.moaStatus ?? 'Not requested';
 export const moaReleased = (record: MoaRecord): boolean => !!record.moa?.submissions?.some(item => item.delivery);
 export const hasActiveMoa = (record: MoaStatusSource): boolean => MOA_ACTIVE.includes(moaStatus(record));
+/** Active MOA statuses staff can pick up and work on (everything active except waiting for approval). */
+export const moaWorkable = (record: MoaStatusSource): boolean => hasActiveMoa(record) && moaStatus(record) !== 'MOA awaiting approval';
 export const proposalLockedByMoa = (record: MoaRecord): boolean => hasActiveMoa(record) || moaReleased(record);
 
 /** Drops everything of an MOA attempt that was never released: the draft package, an undelivered submission and any correction note. Shared by the owner's cancel and the closed-client clean-up. */

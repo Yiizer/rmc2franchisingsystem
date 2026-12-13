@@ -22,12 +22,20 @@ t.pass('A file is in use when its full name, or an id or hash inside its name, a
 const id = () => randomUUID();
 const exact = 'attachments/' + id() + '.pdf', hash = 'f'.repeat(16) + '0123456789abcdef', bySource = 'sources/' + hash + '.docx';
 const otherColumn = id(), byColumn = 'outbox/' + otherColumn + '.eml';
+const moaDraftPdf = 'generated/' + id() + '.pdf', moaDraftDocx = 'generated/' + id() + '.docx', moaReleasedPdf = 'generated/' + id() + '.pdf';
 const orphanA = 'attachments/' + id() + '.xlsx', orphanB = 'generated/' + id() + '.pdf', lateUse = 'bor/' + id() + '.pdf';
 // Never looked at: their own clean-up (transfer/, health/), and on this computer the rest of the data directory.
 const ignored = ['transfer/up/' + id() + '/file.pdf', 'health/' + id() + '.txt', 'backups/' + id() + '.sqlite', 'historical-sources/' + id() + '.xlsx', 'runtime/' + id() + '.json', 'loose-' + id() + '.txt'];
-for (const key of [exact, bySource, byColumn, orphanA, orphanB, lateUse, ...ignored]) await put(key);
+for (const key of [exact, bySource, byColumn, moaDraftPdf, moaDraftDocx, moaReleasedPdf, orphanA, orphanB, lateUse, ...ignored]) await put(key);
 const inquiry = (await db.all('SELECT id,data FROM inquiries LIMIT 1'))[0];
-const data = JSON.parse(inquiry.data); data.notes = 'see ' + exact + ' and template hash ' + hash;
+const data = JSON.parse(inquiry.data);
+data.notes = 'see ' + exact + ' and template hash ' + hash;
+data.moa = {
+  status: 'MOA released', requests: [], revisionRequests: [], handledBy: ['cryssa'], templateId: 'm001', returnNote: '', returnFlags: [],
+  fields: { company: 'Test', address: 'Manila', signatory: 'Ana', designation: 'Head', effectiveDate: '' },
+  generated: { id: id(), templateId: 'm001', sourceHash: hash, pdf: moaDraftPdf, docx: moaDraftDocx, filename: 'draft', generatedAt: new Date().toISOString(), preparedBy: 'cryssa', fingerprint: 'fp', fields: {}, pageCount: 1 },
+  submissions: [{ version: 1, at: new Date().toISOString(), submittedBy: 'cryssa', fields: { company: 'Test', address: 'Manila', signatory: 'Ana', designation: 'Head', effectiveDate: '' }, generated: { id: id(), templateId: 'm001', sourceHash: hash, pdf: moaReleasedPdf, docx: '', filename: 'released', generatedAt: new Date().toISOString(), preparedBy: 'cryssa', fingerprint: 'fp2', fields: {}, pageCount: 1 }, notes: '', warnings: [], delivery: { id: id(), at: new Date().toISOString(), mode: 'in-app', sentBy: 'emerson', filename: 'RMC2 - MOA - TEST - 0001.pdf' } }],
+};
 await db.run('UPDATE inquiries SET data=? WHERE id=?', JSON.stringify(data), inquiry.id);
 await db.run('INSERT INTO security_events (id,at,actor_id,action) VALUES (?,?,?,?)', id(), new Date().toISOString(), 'admin', 'mail ' + otherColumn); // a column that is not "data"
 // The health log is never a reference: a row naming a leftover's id does not keep it.
@@ -58,7 +66,7 @@ t.pass('Scanning again keeps the first-seen time; deleting before 24 hours is re
 data.notes += ' evidence ' + lateUse; await db.run('UPDATE inquiries SET data=? WHERE id=?', JSON.stringify(data), inquiry.id);
 const result = await sweep.deleteUnusedFiles(admin, now + 25 * hour);
 assert.equal(await has(orphanA), false); assert.equal(await has(orphanB), false);
-for (const key of [lateUse, exact, bySource, byColumn, ...ignored, ...before]) assert.equal(await has(key), true, key + ' must survive');
+for (const key of [lateUse, exact, bySource, byColumn, moaDraftPdf, moaDraftDocx, moaReleasedPdf, ...ignored, ...before]) assert.equal(await has(key), true, key + ' must survive');
 assert.equal(result.deleted, 2);
 assert.equal(result.unused, 0);
 const event = await db.get("SELECT action FROM security_events WHERE actor_id='admin' AND action LIKE 'Deleted %' ORDER BY at DESC LIMIT 1");

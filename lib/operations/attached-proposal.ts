@@ -39,11 +39,11 @@ export function attachedFingerprint(sha: string, templateId: string) {
 export const isAttached = (generated?: GeneratedPackage): generated is GeneratedPackage & { attached: NonNullable<GeneratedPackage['attached']> } => !!generated?.attached;
 
 /** File name without folders, controls, accents or quotes; letters, digits, space, dot, dash and underscore only; at most 100 characters; no extension. */
-export function attachedBaseName(name: string) {
+export function attachedBaseName(name: string, fallback = 'Attached proposal') {
   // NFKD then dropping the combining marks keeps accented letters readable (Café → Cafe) before the allow-list.
   const base = name.replace(/^.*[\\/]/, '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').normalize('NFKD').replace(/\p{M}+/gu, '').replace(/\.pdf$/i, '')
     .replace(/[^A-Za-z0-9 ._-]+/g, '_').replace(/_+/g, '_').replace(/\s+/g, ' ').slice(0, 100).replace(/^[\s._-]+|[\s._-]+$/g, '');
-  return base || 'Attached proposal';
+  return base || fallback;
 }
 
 // The inspection runs in a worker thread (lib/operations/attached-pdf-worker.mjs) with its own heap limits and a hard timeout that

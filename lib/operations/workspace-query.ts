@@ -13,9 +13,9 @@ import { organizationsPageOn } from './organizations-page';
 import { recoverStuckMail } from './service';
 import { canApproveProposal, canDecideProgressReport } from './permissions';
 import { nextWorkAction, unfinishedWork } from './work-progress';
-import { hasActiveMoa, moaStatus } from './moa-state';
+import { hasActiveMoa, moaStatus, moaWorkable } from './moa-state';
 import type { OrganizationList } from './organizations';
-import type { InquiryRecord, InquirySummary, MoaStatus, Notice, PageInfo, PendingProgressReport, Staff, WorkspaceUpdate } from './types';
+import type { InquiryRecord, InquirySummary, Notice, PageInfo, PendingProgressReport, Staff, WorkspaceUpdate } from './types';
 import { reportStatus } from './types';
 
 // Identifies this deployment in cursors and metadata versions: shared by every instance of one Vercel deployment, fresh per local process.
@@ -35,8 +35,7 @@ const preparing = ['Preparing proposal', 'Needs correction', 'Revision requested
 const reviewing = ['Awaiting approval', 'Supervisor editing'];
 // MOA work on a released client (its stored status stays 'Sent'). An active MOA is live work even after protection ended (hasActiveMoa):
 // it stays in the active lists until the MOA is released or the request is closed, and is never in Archives meanwhile.
-const moaPreparing: MoaStatus[] = ['MOA requested', 'Preparing MOA', 'MOA needs correction', 'MOA revision requested'];
-const moaToPrepare = (record: InquirySummary) => moaPreparing.includes(moaStatus(record));
+const moaToPrepare = (record: InquirySummary) => moaWorkable(record);
 const moaAwaiting = (record: InquirySummary) => moaStatus(record) === 'MOA awaiting approval';
 const versions = async () => Object.fromEntries(((await db.all('SELECT scope,version FROM workspace_versions')) as {scope:string;version:number}[]).map(row => [row.scope,row.version]));
 let cache: {version:number; orgStamp:string; until:number; today:string; summaries:InquirySummary[]; states:ReturnType<typeof clientStates>; pendingReports:Omit<PendingProgressReport,'ownerName'>[]} | undefined;

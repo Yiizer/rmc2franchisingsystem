@@ -15,9 +15,14 @@ const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const column = (value: string) => { if (!COLUMN.test(value)) throw new Error('Unsafe SQL column: ' + value); return value; };
 const key = (value: string) => { if (!KEY.test(value)) throw new Error('Unsafe JSON key: ' + value); return value; };
 
-/** Text value of a top-level JSON key (NULL when absent). SQLite json_extract / Postgres ->>. */
-export function jsonText(source: DialectSource, col: string, jsonKey: string): string {
-  return dialectOf(source) === 'postgres' ? `(${column(col)}->>'${key(jsonKey)}')` : `json_extract(${column(col)},'$.${key(jsonKey)}')`;
+/** Text value of a JSON key or nested path (NULL when absent). SQLite json_extract / Postgres -> ... ->>. */
+export function jsonText(source: DialectSource, col: string, ...jsonKeys: [string, ...string[]]): string {
+  const path = jsonKeys.map(key);
+  if (dialectOf(source) === 'postgres') {
+    const chain = path.slice(0, -1).map(k => `->'${k}'`).join('') + `->>'${path[path.length - 1]}'`;
+    return `(${column(col)}${chain})`;
+  }
+  return `json_extract(${column(col)},'$.${path.join('.')}')`;
 }
 
 /** True/false test of a top-level JSON boolean key; missing counts as false. Usable directly in WHERE. */

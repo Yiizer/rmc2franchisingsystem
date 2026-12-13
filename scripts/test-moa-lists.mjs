@@ -55,7 +55,16 @@ async function submitted(record){
   return done;
 }
 const released=async label=>act('emerson',await submitted(await intake(label)),'decision',{version:1,action:'approve',note:'',flags:[]});
-const moaSubmission=(r,at,by='cryssa')=>({version:(r.moa.submissions.length||0)+1,at,submittedBy:by,fields:r.moa.fields,generated:{templateId:r.moa.templateId,filename:'[TEST] draft',pdf:'moa/test.pdf'},notes:'',warnings:[]});
+const startMoa=(user,id)=>call(user,'inquiries/'+id+'/activity',{tab:tabs[user]??=randomUUID(),action:'start'});
+const leaveMoa=(user,id)=>call(user,'inquiries/'+id+'/activity',{tab:tabs[user]??=randomUUID(),action:'leave'});
+const moaAct=(user,id,action,extra={},expected=200)=>call(user,'inquiries/'+id+'/moa/'+action,{revision:row(id).revision,...extra},expected);
+async function submitMoaFlow(user,id){
+  await startMoa(user,id);
+  const current=row(id);
+  await moaAct(user,id,'save',{fields:current.moa.fields,templateId:current.moa.templateId});
+  await moaAct(user,id,'generate');
+  return (await moaAct(user,id,'submit')).inquiry;
+}
 
 // 1. A released client sits in Archives › Released; after the owner's MOA request it is live work: Inquiries, To prepare, filter MOA; never Archives.
 const main=await released('main');
@@ -86,7 +95,7 @@ ok('The Archives partition still adds up with an expired active MOA',await parti
 const waiting=await released('awaiting');await ask('soa',waiting.id);
 const fresh=await submitted(await intake('queue'));
 const queueBefore=await view('emerson',{view:'Approval Queue'});
-edit(waiting.id,r=>{r.moa.status='MOA awaiting approval';r.moa.submissions=[moaSubmission(r,iso(0))];r.moa.handledBy=['cryssa'];});
+await submitMoaFlow('cryssa',waiting.id);
 const queue=await view('emerson',{view:'Approval Queue'}),queueIds=queue.inquiries.map(item=>item.id);
 const waitingRow=queue.inquiries.find(item=>item.id===waiting.id);
 ok('MOA awaiting approval is in the Head\'s Approval Queue with moaSubmittedAt and moaPreparedBy',!!waitingRow&&waitingRow.moaStatus==='MOA awaiting approval'&&waitingRow.moaSubmittedAt===row(waiting.id).moa.submissions[0].at&&waitingRow.moaPreparedBy==='cryssa');
@@ -98,14 +107,17 @@ const refusedWaiting=await close('emerson',waiting.id,{revision:row(waiting.id).
 ok('Closing while an MOA is waiting for approval → 409, nothing changes',/waiting for approval/.test(refusedWaiting.error)&&row(waiting.id).moa.requests[0].status==='open'&&row(waiting.id).moa.status==='MOA awaiting approval');
 
 // 4. MOA needs correction: Returned Proposals and To prepare; the request stays open.
-edit(waiting.id,r=>{r.moa.status='MOA needs correction';r.moa.returnNote='[TEST] fix the signatory';});
+await moaAct('emerson',waiting.id,'decision',{version:1,action:'return',note:'[TEST] fix the signatory',flags:[]});
 const returned=await view('emerson',{view:'Returned Proposals'});
 ok('MOA needs correction is in Returned Proposals (and its count) and in To prepare; the request stays open',returned.inquiries.some(item=>item.id===waiting.id)&&returned.tabCounts.returned===returned.pagination.total&&(await ids('emerson',{view:'Inquiries',filter:'To prepare'})).includes(waiting.id)&&row(waiting.id).moa.requests[0].status==='open');
 
 // 5. The Employee preparing an MOA: My Inquiries and the dashboard drafts.
-edit(waiting.id,r=>{r.moa.status='Preparing MOA';r.moa.submissions=[];r.moa.returnNote='';});
-ok('The Employee preparing the MOA sees it under Mine',(await ids('cryssa',{view:'My Inquiries'})).includes(waiting.id));
-const resume=(await view('cryssa',{view:'Dashboard'})).resume.find(item=>item.id===waiting.id);
+const prepping=await released('preparing');await ask('soa',prepping.id);
+await startMoa('cryssa',prepping.id);
+await moaAct('cryssa',prepping.id,'save',{fields:row(prepping.id).moa.fields,templateId:row(prepping.id).moa.templateId});
+await leaveMoa('cryssa',prepping.id);
+ok('The Employee preparing the MOA sees it under Mine',(await ids('cryssa',{view:'My Inquiries'})).includes(prepping.id));
+const resume=(await view('cryssa',{view:'Dashboard'})).resume.find(item=>item.id===prepping.id);
 ok('…and in the dashboard drafts, as Continue the MOA',resume?.nextAction==='Continue the MOA');
 
 // 6. Who may close, and the body.
@@ -130,8 +142,11 @@ ok('A stale revision → 409 Reload',/Reload this inquiry/.test(stale.error));
 
 // 7. The Head closes it with a reason.
 const handledBefore=row(target.id).moa.handledBy;
-edit(target.id,r=>{r.moa.status='Preparing MOA';r.moa.handledBy=['cryssa'];r.moa.generated={templateId:r.moa.templateId,filename:'[TEST] draft',pdf:'moa/draft.pdf'};r.moa.returnNote='[TEST] old note';});
 assert.deepEqual(handledBefore,[]);
+await startMoa('cryssa',target.id);
+await moaAct('cryssa',target.id,'save',{fields:row(target.id).moa.fields,templateId:row(target.id).moa.templateId});
+await moaAct('cryssa',target.id,'generate');
+await leaveMoa('cryssa',target.id);
 const closed=(await close('emerson',target.id,{revision:fresh2(),reason:'  '+REASON+'  '})).inquiry;
 const stored=row(target.id);
 ok('Close: 200; the request is closed with who, when and the trimmed reason',closed.moa.requests[0].status==='closed'&&stored.moa.requests[0].closedBy==='emerson'&&stored.moa.requests[0].closedReason===REASON&&!!stored.moa.requests[0].closedAt);
@@ -156,9 +171,10 @@ ok('After the MOA request is closed (and the new one cancelled) a proposal revis
 const closedExpired=(await close('zeo',main.id,{revision:row(main.id).revision,reason:'[TEST] Protection ended before signing'})).inquiry;
 ok('An approving Supervisor may close; an expired client goes to Archives › Expired and leaves Inquiries',closedExpired.moa.status==='Not requested'&&(await ids('emerson',{view:'Archives',filter:'Expired'})).includes(main.id)&&!(await ids('emerson',{view:'Inquiries'})).includes(main.id)&&await partition());
 
-// 9. A released MOA (seeded; Task 7 releases for real): Archives › Released carries moaStatus 'MOA released' and filter=MOA finds it.
+// 9. A released MOA via real route transitions: Archives › Released carries moaStatus 'MOA released' and filter=MOA finds it.
 const seeded=await released('released-moa');await ask('soa',seeded.id);
-edit(seeded.id,r=>{r.moa.status='MOA released';r.moa.requests[0].status='done';r.moa.submissions=[{...moaSubmission(r,iso(0)),delivery:{id:'d1',at:iso(0),mode:'in-app',sentBy:'emerson',filename:'[TEST] MOA.pdf'}}];});
+await submitMoaFlow('cryssa',seeded.id);
+await moaAct('emerson',seeded.id,'decision',{version:1,action:'approve',note:'',flags:[]});
 ok('Archives › Released summaries carry moaStatus MOA released',(await summaryOf('emerson',{view:'Archives',filter:'Released'},seeded.id))?.moaStatus==='MOA released'&&(await ids('emerson',{view:'Archives',filter:'MOA'})).includes(seeded.id)&&await partition());
 
 // 9b. Phone notifications: staff MOA work is new work, approval waits are approvals, the owner's outcomes are decisions.
@@ -167,7 +183,7 @@ const push=await import(pathToFileURL(path.resolve('lib/operations/push.ts')).hr
 ok('Push types for the MOA notices',[['MOA requested','inquiry'],['MOA revision requested','inquiry'],['MOA awaiting approval','approval'],['MOA needs correction','decision'],['MOA released','decision'],['MOA request closed','decision']].every(([title,type])=>push.pushTypeForTitle(title)===type));
 
 // 10. The lists in a real browser: the MOA tab, the status label, the Approval Queue tag, 390px and 1280px.
-edit(waiting.id,r=>{r.moa.status='MOA awaiting approval';r.moa.submissions=[moaSubmission(r,iso(0))];});
+await submitMoaFlow('cryssa',waiting.id);
 const executablePath=process.env.RMC2_BROWSER_EXECUTABLE||['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync);
 assert.ok(executablePath,'No Chromium-based browser found. Set RMC2_BROWSER_EXECUTABLE.');
 const browser=await chromium.launch({executablePath,headless:true});

@@ -4,7 +4,7 @@ import {Search,SlidersHorizontal,Columns3,X,ChevronLeft,ChevronRight,ArrowUp,Arr
 import type {InquirySummary,Staff,WorkspaceData,WorkspaceView} from '@/lib/operations/types';
 import {ageLabel,manilaTime} from '@/lib/operations/types';
 import {canDecideProgressReport,canImportInquiry} from '@/lib/operations/permissions';
-import {hasActiveMoa,moaStatus} from '@/lib/operations/moa-state';
+import {hasActiveMoa,moaStatus,moaWorkable} from '@/lib/operations/moa-state';
 import {Status,filedByDetail,initials,staffName,statusLabel} from './operations-common';
 import {HandlingBadge,heldFor} from './operations-activity';
 import {ProtectionIndicator} from './operations-client-protection';
@@ -102,8 +102,6 @@ function Cell({column,record,data,user,now}:{column:string;record:InquirySummary
  if(column==='waiting'){const since=moaStatus(record)==='MOA awaiting approval'?record.moaSubmittedAt:record.submittedAt,overdue=!!since&&now-Date.parse(since)>=86400000;return <span className={overdue?'ops-wait-overdue':''}>{since?<span title={manilaTime(since)}>{ageLabel(since,now)}</span>:'Not recorded'}</span>;}
  return null;
 }
-/** MOA statuses someone can pick up (everything active except waiting for approval). */
-const moaWorkable=(record:InquirySummary)=>hasActiveMoa(record)&&moaStatus(record)!=='MOA awaiting approval';
 function HandlerFree({record,state}:{record:InquirySummary;state?:WorkspaceData['clientStates'][string]}){
  if(hasActiveMoa(record))return moaWorkable(record)?<span className="ops-handler-free">Available</span>:<span className="ops-muted">—</span>;
  if(state?.state==='archived')return <span className="ops-muted">View only</span>;

@@ -5,7 +5,7 @@ import type { CatalogTemplate, InquiryRecord, MoaFields } from './types';
 
 // Pure and client-safe: no Node and no database imports.
 // The status readers live in moa-state.ts (types only) so client-rules.ts can use proposalLockedByMoa without an import cycle.
-export { moaStatus, moaReleased, hasActiveMoa, proposalLockedByMoa } from './moa-state';
+export { moaStatus, moaReleased, hasActiveMoa, moaWorkable, proposalLockedByMoa } from './moa-state';
 
 export function moaRequestBlocked(record: InquiryRecord, now = Date.now()): string | undefined {
   if (hasActiveMoa(record)) return 'An MOA request for this client is already open.';

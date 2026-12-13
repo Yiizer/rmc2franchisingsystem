@@ -43,7 +43,12 @@ for (const template of moaTemplates) {
 }
 t.pass('all 10 templates fill the six blanks and leave signatures, ___DAY, witness and notary blank');
 
-// Failure modes.
+// Failure modes and XML-1.0-invalid character stripping.
+const xmlDirty = await moa.fillMoaDocx(moaTemplates[0], { ...fields, company: 'Acme\u0000\u0007\u000b\u000c\u001f\ufffe\uffff Corp' }, 'December 2026');
+const xmlRaw = new PizZip(xmlDirty).file('word/document.xml').asText();
+assert.ok(xmlRaw.includes('Acme Corp') && !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(xmlRaw), 'XML-1.0-invalid characters stripped');
+await assert.rejects(moa.fillMoaDocx(moaTemplates[0], { ...fields, signatory: '\u0000\u0007\ufffe' }, 'December 2026'), /An MOA placeholder could not be filled\. The draft has not been generated\./);
+t.pass('XML-1.0-invalid characters are stripped before writing DOCX XML');
 await assert.rejects(moa.fillMoaDocx(moaTemplates[0], { ...fields, signatory: '' }, 'December 2026'), /An MOA placeholder could not be filled\. The draft has not been generated\./);
 assert.ok(paragraphs(await moa.fillMoaDocx(moaTemplates[0], { ...fields, signatory: '' }, 'December 2026', true)).includes('[SIGNATORY]'));
 await assert.rejects(moa.fillMoaDocx({ ...moaTemplates[0], sourceHash: '0'.repeat(64) }, fields, 'December 2026'), /MOA source changed/);

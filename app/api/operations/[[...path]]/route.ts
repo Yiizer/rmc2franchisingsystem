@@ -10,7 +10,7 @@ import { getOrganizationList } from '@/lib/operations/organization-list';
 import { answerDetails } from '@/lib/operations/owner-details';
 import { requestRevision, closeRevisionWithoutChanges } from '@/lib/operations/revision-requests';
 import { requestMoa, cancelMoaRequest } from '@/lib/operations/moa-requests';
-import { closeMoaRequest } from '@/lib/operations/moa-staff';
+import { attachMoa, closeMoaRequest, decideMoa, generateMoa, moaWordFile, removeMoaAttachment, saveMoa, selfReleaseMoa, submitMoa } from '@/lib/operations/moa-staff';
 import { excludeOrganization, linkOrganization, organizationSuggestions, readOrganizations, saveOrganizations, unlinkOrganization } from '@/lib/operations/organization-store';
 import { declineInquiry, transferWithBor, decideAgentTransfer, requestExpiredTransfer, requestBorFromOwner } from '@/lib/operations/registration-actions';
 import { beginSupervisorEdit, cancelSupervisorEdit } from '@/lib/operations/supervisor-edit';
@@ -155,6 +155,33 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
   if(route[0]==='stored-files'&&route.length===1)return response(await sweepStatus(user));
 
   if(route[0]==='monitoring')return response(await monitoring(user));
+  if(route[0]==='inquiries'&&route[1]&&route[2]==='moa'&&route[3]==='word'&&route.length===4){
+    if(isOwnerScoped(user))throw new AppError('Your account cannot use this part of the workspace.',403);
+    const file=await moaWordFile(route[1],user);
+    await logFileAccess(user,route[1],'moa-word');
+    return await linkedBytes(file.bytes,'application/vnd.openxmlformats-officedocument.wordprocessingml.document',file.filename);
+  }
+  if(route[0]==='inquiries'&&route[1]&&route[2]==='moa'&&route[3]==='file'&&route.length===4){
+    if(isOwnerScoped(user))throw new AppError('Your account cannot use this part of the workspace.',403);
+    const kind=request.nextUrl.searchParams.get('kind')||'';
+    if(!['pdf','docx'].includes(kind))throw new AppError('Choose a PDF or Word file.',400);
+    const versionParam=request.nextUrl.searchParams.get('version');
+    let version=0;
+    if(versionParam!==null&&versionParam!==''){
+      if(!/^[1-9]\d*$/.test(versionParam)||!Number.isSafeInteger(Number(versionParam)))throw new AppError('Enter a valid MOA version.',400);
+      version=Number(versionParam);
+    }
+    const record=await inquiry(route[1]);
+    const snapshot=version?record.moa?.submissions.find(s=>s.version===version):undefined;
+    const generated=version?snapshot?.generated:record.moa?.generated;
+    if(!generated)throw new AppError(version?'MOA version not found.':'Generate or attach an MOA first.',404);
+    if(kind==='docx'&&!generated.docx)throw new AppError('An attached MOA has no Word file. Open the PDF.',404);
+    const packageId=request.nextUrl.searchParams.get('package');
+    if(packageId&&packageId!==generated.id)throw new AppError('The prepared file changed. Reload the latest MOA.',409);
+    const name=kind==='pdf'&&snapshot?.delivery?.filename?snapshot.delivery.filename:generated.filename+'.'+kind;
+    const asAttachment=kind!=='pdf'||request.nextUrl.searchParams.get('download')==='1';
+    return await storedFile(user,record.id,'moa-'+kind,kind==='pdf'?generated.pdf:generated.docx,kind==='pdf'?'application/pdf':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',name,asAttachment);
+  }
   if(route[0]==='inquiries'&&route.length===2)return response(await inquiryDetails(route[1]));
   if(route[0]==='template-stage'&&route[1]){const staged=await templateStage(user,route[1]);return await storedFile(user,'template:'+staged.template.id,'template-preview',staged.pdf,'application/pdf','template-preview.pdf',false);}
   if(route[0]==='template-history'){if(!canManageTemplates(user))throw new AppError('Only the Head can manage proposal templates.',403);return response({versions:(await db.all("SELECT id,data,state,actor_id,at FROM template_versions WHERE state<>'staged' ORDER BY at DESC") as {id:string;data:string;state:string;actor_id:string;at:string}[]).map(row=>{const t=JSON.parse(row.data).template;return {id:row.id,templateId:t.id,name:t.name,hash:t.sourceHash,state:row.state,by:row.actor_id,at:row.at};})});}
@@ -278,7 +305,19 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     return response({inquiry:await withHistoricalHold(await attachProposal(route[1],user,{revision:typeof revision==='string'&&/^\d{1,12}$/.test(revision)?Number(revision):NaN,file,signal:request.signal}))});
   }
   // MOA staff routes are 4 segments (inquiries/:id/moa/:action): matched before the 3-segment JSON handler below.
-  if(route[0]==='inquiries'&&route[1]&&route[2]==='moa'&&route[3]==='close-request'&&route.length===4)return response({inquiry:await withHistoricalHold(await closeMoaRequest(route[1],user,await json(request)))});
+  if(route[0]==='inquiries'&&route[1]&&route[2]==='moa'&&route.length===4){
+    if(isOwnerScoped(user))throw new AppError('Your account cannot use this part of the workspace.',403);
+    const id=route[1],action=route[3];
+    if(action==='attach'){
+      const form=await resolveUploads(user,await readAttachForm(request)),file=form.get('file'),revision=form.get('revision');
+      if(!(file instanceof File))throw new AppError('Choose the finished MOA PDF.',400);
+      return response({inquiry:await withHistoricalHold(await attachMoa(id,user,{revision:typeof revision==='string'&&/^\d{1,12}$/.test(revision)?Number(revision):NaN,file,signal:request.signal}))});
+    }
+    const body=await json(request);
+    const result=action==='close-request'?await closeMoaRequest(id,user,body):action==='save'?await saveMoa(id,user,body):action==='generate'?await generateMoa(id,user,z.object({revision:z.number().int()}).strict().parse(body).revision):action==='remove-attachment'?await removeMoaAttachment(id,user,body):action==='submit'?await submitMoa(id,user,z.object({revision:z.number().int()}).strict().parse(body).revision):action==='decision'?await decideMoa(id,user,body):action==='self-release'?await selfReleaseMoa(id,user,body):null;
+    if(!result)throw new AppError('Action not found',404);
+    return response({inquiry:await withHistoricalHold(result)});
+  }
   if(route[0]==='inquiries'&&route[1]){const id=route[1],action=route[2],body=await json(request);
     if(action==='activity')return response(await updateInquiryActivity(id,user,tokenHash(request.cookies.get('rmc2_session')!.value),body));
     const result=action==='request-expired-transfer'?await requestExpiredTransfer(id,user,body):action==='review-historical'?await reviewHistorical(id,user,body):action==='agent-transfer-decision'?await decideAgentTransfer(id,user,body):action==='decline'?await declineInquiry(id,user,body):action==='begin-review-edit'?await beginSupervisorEdit(id,user,body):action==='cancel-review-edit'?await cancelSupervisorEdit(id,user,body):action==='review-client'?await reviewClientRegistration(id,user,body):action==='customize'?await customize(id,user,body):action==='remove-attachment'?await removeAttachment(id,user,body):action==='save'?await saveDraft(id,user,body):action==='generate'?await generate(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='self-release'?await selfRelease(id,user,body):action==='close-revision'?await closeRevisionWithoutChanges(id,user,body):action==='submit'?await submit(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='decision'?await decide(id,user,body):action==='release'?await releaseStuck(id,user,body):action==='retry'?await retry(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='owner'?await setInquiryOwner(id,user,body):action==='request-details'?await requestDetails(id,user,body):action==='confirm-sent'?await confirmSent(id,user,body):action==='confirm-not-sent'?await confirmNotSent(id,user,body):null;

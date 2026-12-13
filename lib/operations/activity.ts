@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { assertClientReady } from './client-service';
 import { isClientArchived, isRegistered } from './client-rules';
 import { AppError, allUsers, db, inquiry, lockInquiryRows, notify, persist, transaction } from './database';
+import { hasActiveMoa, moaWorkable } from './moa-state';
 import { jsonBool, jsonText } from './sql-dialect';
 import { canPrepareProposal, canEditInquiry, canTakeOver } from './types';
 import type { HandoverRequest, InquiryActivity, InquiryRecord, Staff } from './types';
@@ -14,6 +15,13 @@ export const HANDOVER_COOLDOWN_MS=5*60000;
 const HANDOVER_REQUEST_LIFE_MS=60*60000;
 const activitySchema=z.object({tab:z.string().uuid(),action:z.enum(['poll','start','heartbeat','leave','request-handover','dismiss-handover','take-over']),targetUserId:z.string().min(1).max(100).optional()}).strict();
 const ACTIVE_STATUSES="('New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Revision requested','Supervisor editing')";
+const MOA_WORKABLE_STATUSES="('MOA requested','Preparing MOA','MOA needs correction','MOA revision requested')";
+/** SQL filter matching inquiries with live workable proposal or MOA work. */
+const activeInquiryWhere=(col:string)=>`(${jsonText(db,col,'status')} IN ${ACTIVE_STATUSES} OR (${jsonText(db,col,'status')}='Sent' AND ${jsonText(db,col,'moa','status')} IN ${MOA_WORKABLE_STATUSES}))`;
+/** Proposal editing or workable MOA preparation on a released proposal. */
+const canHandle=(user:Pick<Staff,'role'|'canApprove'>,record:Pick<InquiryRecord,'status'|'moa'>)=>canEditInquiry(user,record)||record.status==='Sent'&&moaWorkable(record)&&canPrepareProposal(user);
+/** Expired protection does not block an active MOA track (a closed/declined/transferred client still blocks). */
+const isArchivedGate=(record:InquiryRecord,now?:number)=>isClientArchived(record,now)&&!(hasActiveMoa(record)&&!record.closure);
 
 /** Who may take a lock away from its holder (defined in types.ts so the browser shares it). */
 export { canTakeOver } from './types';
@@ -31,7 +39,7 @@ export async function activeInquiryActivity(inquiryId?:string):Promise<InquiryAc
   const valid=`SELECT a.* FROM inquiry_activity a JOIN inquiries i ON i.id=a.inquiry_id JOIN users u ON u.id=a.user_id
       WHERE a.seen_at>=? AND a.session IN (SELECT token FROM sessions WHERE expires>?)
       AND ${jsonBool(db,'u.data','active')} AND ${jsonText(db,'u.data','role')} IN ('Head','Employee','Supervisor')
-      AND ${jsonText(db,'i.data','status')} IN ${ACTIVE_STATUSES}${inquiryId?' AND a.inquiry_id=?':''}`;
+      AND ${activeInquiryWhere('i.data')}${inquiryId?' AND a.inquiry_id=?':''}`;
   // The owner of an inquiry is its earliest lease (ties by user id); only that user's rows are reported.
   const owner=db.dialect==='postgres'
     ?`SELECT DISTINCT ON (inquiry_id) inquiry_id,user_id FROM valid ORDER BY inquiry_id,started_at,user_id`
@@ -42,13 +50,13 @@ export async function activeInquiryActivity(inquiryId?:string):Promise<InquiryAc
     GROUP BY v.inquiry_id,v.user_id ORDER BY "startedAt"`,cutoff,now.toISOString(),...(inquiryId?[inquiryId]:[]));
   const reserved=await db.all<{inquiry_id:string;user_id:string;by_user:string;at:string}>(`SELECT h.inquiry_id,h.user_id,h.by_user,h.at FROM inquiry_handover h JOIN inquiries i ON i.id=h.inquiry_id JOIN users u ON u.id=h.user_id
       WHERE h.kind='reserve' AND h.until_at>=? AND ${jsonBool(db,'u.data','active')} AND ${jsonText(db,'u.data','role')} IN ('Head','Employee','Supervisor')
-      AND ${jsonText(db,'i.data','status')} IN ${ACTIVE_STATUSES}${inquiryId?' AND h.inquiry_id=?':''}`,now.toISOString(),...(inquiryId?[inquiryId]:[]));
+      AND ${activeInquiryWhere('i.data')}${inquiryId?' AND h.inquiry_id=?':''}`,now.toISOString(),...(inquiryId?[inquiryId]:[]));
   const held=new Set(reserved.map(row=>row.inquiry_id));
   const all:InquiryActivity[]=[...rows.filter(row=>!held.has(row.inquiryId)),...reserved.map(row=>({inquiryId:row.inquiry_id,userId:row.user_id,startedAt:row.at,seenAt:row.at,reserved:true,reservedBy:row.by_user}))];
   const result:InquiryActivity[]=[];
   for(const row of all){
     const record=await inquiry(row.inquiryId);
-    if(isClientArchived(record,now.getTime())||record.clientReview?.state==='duplicate'&&!isRegistered(record))continue;
+    if(isArchivedGate(record,now.getTime())||record.clientReview?.state==='duplicate'&&!isRegistered(record))continue;
     result.push(row);
   }
   return result;
@@ -59,13 +67,13 @@ export async function pruneActivity():Promise<void>{
   const now=new Date().toISOString(),cutoff=new Date(Date.now()-ACTIVITY_TTL_MS).toISOString();
   await db.run('DELETE FROM inquiry_activity WHERE seen_at < ? OR session NOT IN (SELECT token FROM sessions WHERE expires > ?)',cutoff,now);
   await db.run(`DELETE FROM inquiry_activity WHERE user_id NOT IN (SELECT id FROM users WHERE ${jsonBool(db,'data','active')} AND ${jsonText(db,'data','role')} IN ('Head','Employee','Supervisor'))
-    OR inquiry_id NOT IN (SELECT id FROM inquiries WHERE ${jsonText(db,'data','status')} IN ${ACTIVE_STATUSES})`);
+    OR inquiry_id NOT IN (SELECT id FROM inquiries WHERE ${activeInquiryWhere('data')})`);
   await db.run('DELETE FROM inquiry_activity WHERE user_id <> (SELECT b.user_id FROM inquiry_activity b WHERE b.inquiry_id=inquiry_activity.inquiry_id ORDER BY b.started_at,b.user_id LIMIT 1)');
   await db.run(`DELETE FROM inquiry_handover WHERE (kind='reserve' AND until_at < ?) OR (kind='request' AND at < ?)
-    OR inquiry_id NOT IN (SELECT id FROM inquiries WHERE ${jsonText(db,'data','status')} IN ${ACTIVE_STATUSES})`,now,new Date(Date.now()-HANDOVER_REQUEST_LIFE_MS).toISOString());
+    OR inquiry_id NOT IN (SELECT id FROM inquiries WHERE ${activeInquiryWhere('data')})`,now,new Date(Date.now()-HANDOVER_REQUEST_LIFE_MS).toISOString());
   for(const row of await db.all<{inquiry_id:string}>('SELECT DISTINCT inquiry_id FROM inquiry_activity')){
     const record=await inquiry(row.inquiry_id);
-    if(isClientArchived(record,Date.parse(now))||record.clientReview?.state==='duplicate'&&!isRegistered(record))await db.run('DELETE FROM inquiry_activity WHERE inquiry_id=?',record.id);
+    if(isArchivedGate(record,Date.parse(now))||record.clientReview?.state==='duplicate'&&!isRegistered(record))await db.run('DELETE FROM inquiry_activity WHERE inquiry_id=?',record.id);
   }
 }
 // Polls prune at most this often per process (and only when no other request holds the prune lock).
@@ -103,8 +111,9 @@ const claimLease=(id:string,user:Staff,session:string,tab:string,now:string)=>db
   ON CONFLICT(session,tab) DO UPDATE SET inquiry_id=excluded.inquiry_id,user_id=excluded.user_id,
   started_at=CASE WHEN inquiry_activity.inquiry_id=excluded.inquiry_id THEN inquiry_activity.started_at ELSE excluded.started_at END,seen_at=excluded.seen_at`,session,tab,id,user.id,now,now);
 const nameOf=(users:Staff[],id:string)=>users.find(person=>person.id===id)?.name||'A colleague';
-/** Exact history action the proposal dashboard reads (proposal-stats.ts). */
+/** Exact history action the proposal dashboard reads (proposal-stats.ts). MOA work logs STARTED_HANDLING_MOA so Monitoring never counts it as proposal work. */
 export const STARTED_HANDLING='Started handling';
+export const STARTED_HANDLING_MOA='Started handling MOA';
 const label=(record:InquiryRecord)=>record.fields.company||record.id;
 // The history entry is added without bumping the revision: a handover must not make everyone's open copy stale.
 const logHandover=(record:InquiryRecord,user:Staff,action:string)=>{record.history.push({id:randomUUID(),at:new Date().toISOString(),actorId:user.id,actor:user.name,action});};
@@ -126,7 +135,7 @@ export async function updateInquiryActivity(id:string,user:Staff,session:string,
     if(body.action==='start'||body.action==='heartbeat'){
       if(!canPrepareProposal(user))throw new AppError('Employee or supervisor access is required.',403);
       if(body.action==='start')await assertClientReady(record,true,true);
-      if(!canEditInquiry(user,record)){
+      if(!canHandle(user,record)){
         if(body.action==='start')throw new AppError('This proposal is not available for editing by your account.',403);
         await db.run('DELETE FROM inquiry_activity WHERE session=? AND tab=? AND user_id=?',session,body.tab,user.id);
       }else if(body.action==='start'){
@@ -138,7 +147,8 @@ export async function updateInquiryActivity(id:string,user:Staff,session:string,
         await claimLease(id,user,session,body.tab,now);
         // Item 4 (time per employee): the first start by each user is logged once, without a revision bump (like a handover entry),
         // so a start never makes anyone's open copy stale. persist() with the unchanged revision still guards against a concurrent write.
-        if(!record.history.some(entry=>entry.action===STARTED_HANDLING&&entry.actorId===user.id)){logHandover(record,user,STARTED_HANDLING);await persist(record,record.revision);}
+        const startAction=record.status==='Sent'&&hasActiveMoa(record)?STARTED_HANDLING_MOA:STARTED_HANDLING;
+        if(!record.history.some(entry=>entry.action===startAction&&entry.actorId===user.id)){logHandover(record,user,startAction);await persist(record,record.revision);}
       }else{
         // A late heartbeat cannot recreate activity or steal another handler's lease.
         // Only a live lease is refreshed: one already past ACTIVITY_TTL_MS stays expired even if pruning has not run yet.
@@ -148,7 +158,7 @@ export async function updateInquiryActivity(id:string,user:Staff,session:string,
     if(body.action==='request-handover'||body.action==='dismiss-handover'||body.action==='take-over'){
       const owner=(await activeInquiryActivity(id)).find(row=>row.inquiryId===id),users=await allUsers();
       if(body.action==='request-handover'){
-        if(!canPrepareProposal(user)||!canEditInquiry(user,record))throw new AppError('Employee or supervisor access is required to ask for a handover.',403);
+        if(!canPrepareProposal(user)||!canHandle(user,record))throw new AppError('Employee or supervisor access is required to ask for a handover.',403);
         if(!owner)throw new AppError('Nobody is handling this inquiry right now. You can start handling it yourself.',409);
         if(owner.userId===user.id)throw new AppError('You are already handling this inquiry.',409);
         if(owner.reserved)throw new AppError(`This inquiry is reserved for ${nameOf(users,owner.userId)}. Ask a supervisor if it should go to you instead.`,409);
@@ -165,7 +175,7 @@ export async function updateInquiryActivity(id:string,user:Staff,session:string,
       }else{
         if(!canTakeOver(user))throw new AppError('Only a supervisor can take over an inquiry.',403);
         const target=body.targetUserId&&body.targetUserId!==user.id?users.find(person=>person.id===body.targetUserId):user;
-        if(!target||!target.active||!canPrepareProposal(target)||!canEditInquiry(target,record))throw new AppError('Choose an active employee or supervisor who can prepare this proposal.',422);
+        if(!target||!target.active||!canPrepareProposal(target)||!canHandle(target,record))throw new AppError('Choose an active employee or supervisor who can prepare this proposal.',422);
         await assertClientReady(record,true,true);
         if(!owner)throw new AppError('Nobody is handling this inquiry right now. Start handling it, or ask the employee to.',409);
         if(owner.userId===user.id)throw new AppError(owner.reserved?'This inquiry is already reserved for you. Choose Start handling.':'You already hold this inquiry.',409);
@@ -182,7 +192,7 @@ export async function updateInquiryActivity(id:string,user:Staff,session:string,
         if(target.id!==user.id)await notify(record,'Inquiry assigned to you',`${user.name} assigned ${label(record)} to you. Open it and choose Start handling within 15 minutes.`,[target.id]);
       }
     }
-    if(isClientArchived(record))await db.run('DELETE FROM inquiry_activity WHERE inquiry_id=?',id);
+    if(isArchivedGate(record))await db.run('DELETE FROM inquiry_activity WHERE inquiry_id=?',id);
     const activity=(await activeInquiryActivity(id)).filter(row=>row.inquiryId===id);
     const holds=!!await db.get('SELECT tab FROM inquiry_activity WHERE session=? AND tab=? AND inquiry_id=?',session,body.tab,id)&&activity.some(row=>row.userId===user.id&&!row.reserved);
     // The holder's tab learns about a colleague's request from this response.
@@ -191,6 +201,6 @@ export async function updateInquiryActivity(id:string,user:Staff,session:string,
       const open=await db.get<{id:string;user_id:string;at:string}>("SELECT id,user_id,at FROM inquiry_handover WHERE kind='request' AND state='open' AND inquiry_id=? AND by_user=? AND at>? ORDER BY at DESC LIMIT 1",id,user.id,new Date(Date.now()-HANDOVER_REQUEST_LIFE_MS).toISOString());
       if(open)handover={id:open.id,requesterId:open.user_id,at:open.at};
     }
-    return {activity,handling:holds&&canEditInquiry(user,record),handover};
+    return {activity,handling:holds&&canHandle(user,record),handover};
   });
 }
