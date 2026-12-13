@@ -98,13 +98,13 @@ async function submitCrash(user: Staff, input: unknown, userAgent: string) {
 
 export type ServerFailure = { method: string; route: string[]; status: number; error: unknown; user?: Pick<Staff, 'id' | 'role'> };
 /** Every fixed word in the API's paths (route.ts, scope-guard.ts). Anything else is an id or something a caller made up. */
-export const ROUTE_WORDS: ReadonlySet<string> = new Set(('account-settings activity agent-transfer-decision attach-proposal attachment begin-review-edit bootstrap bor bor-transfer branch '
-  + 'cancel-review-edit check client close-revision complete confirm-not-sent confirm-sent create create-account cron custom-document customize deactivate decision decline delete '
+export const ROUTE_WORDS: ReadonlySet<string> = new Set(('account-settings activity agent-transfer-decision attach attach-proposal attachment begin-review-edit bootstrap bor bor-transfer branch '
+  + 'cancel-review-edit check client close-request close-revision complete confirm-not-sent confirm-sent create create-account cron custom-document customize deactivate decision decline delete '
   + 'details directory dismiss divisions organizations organization-exclude organization-link organization-suggestions organization-unlink owner-details docx edit email-templates emails eml employee file form-preview generate historical-matches import inbound inbox '
-  + 'inquiries intake intake-fields it login login-options logout master monitoring monitoring-check mute my-clients my-team my-templates notifications overview owner '
+  + 'inquiries intake intake-fields it login login-options logout master monitoring monitoring-check mute moa moa-cancel moa-request moa-templates my-clients my-moa-templates my-team my-templates notifications overview owner '
   + 'password-reset pdf pdf-worker pending-bor problem-reports progress progress-report proposal proposal-preview proposals push release remove-attachment report request request-details request-expired-transfer '
   + 'reset-password retry review-client review-historical revision-request sample-form save scan search self-release session sessions signins source start status stored-files submit '
-  + 'subscribe template-active template-history template-publish template-stage template-upload test unlock-account unsubscribe uploads users workspace').split(' '));
+  + 'subscribe template-active template-history template-publish template-stage template-upload test unlock-account unsubscribe uploads users word workspace').split(' '));
 /** The route with everything but those words replaced, so one failing action is one entry whichever inquiry it ran on
  * (inquiries/:id/submit), and nothing a caller typed into the address is stored or shown. */
 export const routePattern = (route: string[]) => route.slice(0, 4).map(part => ROUTE_WORDS.has(part) ? part : ':id').join('/') || 'root';
