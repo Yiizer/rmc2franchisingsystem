@@ -558,5 +558,115 @@ async function releasedMoa(label, opts = {}) {
     ownerClosedView.moa.revisionRequests[0].status === 'lapsed');
 }
 
+// 8. Stage D security L2: a Supervisor without approval rights (canApprove: false) can still do non-approver
+//    MOA work (GET inquiry, prepare/submit MOA), but is refused (403, record revision unchanged) on all four
+//    approver-only MOA routes: close-request, self-release, decision (approve/return), and close-revision.
+{
+  const tag = randomUUID().slice(0, 6);
+  const supUsername = 'supnoapp' + tag;
+  const supPassword = 'NonApprovingSup!2026-' + tag;
+  const created = await call('emerson', 'create-account', {
+    name: '[TEST] Non-Approving Supervisor',
+    username: supUsername,
+    email: supUsername + '@rmc2.local',
+    role: 'Supervisor',
+    position: 'Supervisor (No Approval)',
+    canApprove: false,
+    currentPassword: PASSWORD,
+  }, 201);
+  assert.equal(created.user.role, 'Supervisor');
+  assert.equal(created.user.canApprove, false);
+
+  try {
+    await login('non-approver', supUsername, created.temporaryPassword);
+    await call('non-approver', 'account-settings', {
+      username: supUsername,
+      currentPassword: created.temporaryPassword,
+      password: supPassword,
+    });
+    await login('non-approver', supUsername, supPassword);
+
+    let rec = await releasedProposal('non-approver-sup');
+    await call('soa', 'my-clients/' + rec.id + '/moa-request', {
+      signatory: '[TEST] Juan Dela Cruz',
+      designation: '[TEST] President',
+      effectiveDate: '',
+      note: '',
+    }, 201);
+    rec = row(rec.id);
+
+    // Non-approver work allowed: read the inquiry via GET inquiries/:id.
+    const viewed = await call('non-approver', 'inquiries/' + rec.id);
+    ok('Supervisor without approval rights can GET inquiries/:id',
+      viewed.inquiry.id === rec.id && viewed.inquiry.moa.status === 'MOA requested');
+
+    // Approver-only route 1: POST inquiries/:id/moa/close-request -> 403, revision unchanged.
+    const revBeforeCloseReq = rec.revision;
+    const closeReqErr = await moaAct('non-approver', rec, 'close-request', {
+      reason: '[TEST] Supervisor without approval rights cannot close MOA request.',
+    }, 403);
+    ok('Supervisor without approval rights: POST moa/close-request -> 403, revision unchanged',
+      /Head or an approving supervisor/i.test(closeReqErr.error) &&
+      row(rec.id).revision === revBeforeCloseReq &&
+      row(rec.id).moa.status === 'MOA requested' &&
+      row(rec.id).moa.requests[0].status === 'open');
+
+    // Non-approver MOA work allowed: prepare (save + generate) the MOA.
+    await startHandling('non-approver', rec.id);
+    rec = await moaAct('non-approver', row(rec.id), 'save', { fields: rec.moa.fields, templateId: rec.moa.templateId });
+    rec = await moaAct('non-approver', rec, 'generate');
+    ok('Supervisor without approval rights can prepare (save + generate) an MOA',
+      rec.moa.status === 'Preparing MOA' && !!rec.moa.generated);
+
+    // Approver-only route 2: POST inquiries/:id/moa/self-release -> 403, revision unchanged.
+    const revBeforeSelfRel = rec.revision;
+    const selfRelErr = await moaAct('non-approver', rec, 'self-release', {}, 403);
+    ok('Supervisor without approval rights: POST moa/self-release -> 403, revision unchanged',
+      /Head or an approving supervisor/i.test(selfRelErr.error) &&
+      row(rec.id).revision === revBeforeSelfRel &&
+      row(rec.id).moa.status === 'Preparing MOA' &&
+      row(rec.id).moa.submissions.length === 0);
+
+    // Non-approver MOA work allowed: submit the MOA for approval.
+    rec = await moaAct('non-approver', row(rec.id), 'submit');
+    assert.equal(rec.moa.status, 'MOA awaiting approval');
+
+    // Approver-only route 3: POST inquiries/:id/moa/decision (approve & return) -> 403, revision unchanged.
+    const revBeforeDecision = rec.revision;
+    const approveErr = await moaAct('non-approver', rec, 'decision', { version: 1, action: 'approve', note: '', flags: [] }, 403);
+    const returnErr = await moaAct('non-approver', rec, 'decision', { version: 1, action: 'return', note: '[TEST] Cannot return without approval rights.', flags: ['Signatory'] }, 403);
+    ok('Supervisor without approval rights: POST moa/decision (approve & return) -> 403, revision unchanged',
+      /approval permission/i.test(approveErr.error) &&
+      /approval permission/i.test(returnErr.error) &&
+      row(rec.id).revision === revBeforeDecision &&
+      row(rec.id).moa.status === 'MOA awaiting approval' &&
+      row(rec.id).moa.submissions[0].decision === undefined);
+
+    // Head approves v1 and owner requests an MOA revision so close-revision is in an eligible state.
+    rec = await moaAct('emerson', rec, 'decision', { version: 1, action: 'approve', note: '', flags: [] });
+    await askRevision('soa', rec.id, { items: ['signatory'], note: NOTE }, 201);
+    rec = row(rec.id);
+
+    // Approver-only route 4: POST inquiries/:id/moa/close-revision -> 403, revision unchanged.
+    const revBeforeCloseRev = rec.revision;
+    const closeRevErr = await moaAct('non-approver', rec, 'close-revision', {
+      reason: '[TEST] Supervisor without approval rights cannot close MOA revision.',
+    }, 403);
+    ok('Supervisor without approval rights: POST moa/close-revision -> 403, revision unchanged',
+      /Head or an approving supervisor/i.test(closeRevErr.error) &&
+      row(rec.id).revision === revBeforeCloseRev &&
+      row(rec.id).moa.status === 'MOA revision requested' &&
+      row(rec.id).moa.revisionRequests[0].status === 'open');
+  } finally {
+    await call('emerson', 'users', {
+      id: created.user.id,
+      active: false,
+      role: 'Supervisor',
+      canApprove: false,
+      currentPassword: PASSWORD,
+    });
+  }
+}
+
 ok('No outbox emails were created', db.prepare('SELECT COUNT(*) n FROM outbox').get().n === outboxBefore);
 process.stdout.write(`\n${checks.length} checks passed.\n`);
