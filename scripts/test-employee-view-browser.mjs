@@ -188,14 +188,27 @@ try {
   pass('Week / previous / Jump to / Back to current work inside the view');
 
   // Only the latest selection's answer is shown, even if an older request answers last.
-  await page.route(/monitoring\/proposals\/employee\?.*range=week/, async route => { await new Promise(r => setTimeout(r, 1500)); await route.continue(); });
-  await viewRanges.getByRole('button', { name: 'Year' }).click(); await settled();
-  await viewRanges.getByRole('button', { name: 'Week' }).click();
-  await viewRanges.getByRole('button', { name: 'Today' }).click();
-  await page.waitForTimeout(2500); await settled();
-  assert.match((await viewHead.textContent()).trim(), /^Today · /, 'late week answer is ignored');
+  // zeo worked on 3 proposals in the previous month (so in Year) and on none today: the two answers differ in the tiles and the list.
+  await viewRanges.getByRole('button', { name: 'Today' }).click(); await settled();
+  const empty = /did not work on any proposal in this period/, listCount = view.locator('.pd-detail-h');
+  await view.getByText(empty).waitFor();
+  let release; const gate = new Promise(r => { release = r; });
+  const yearRoute = /monitoring\/proposals\/employee\?.*range=year/;
+  await page.route(yearRoute, async route => { const response = await route.fetch(); await gate;  await route.fulfill({ status: response.status(), contentType: 'application/json', body: await response.text() }); });
+  await viewRanges.getByRole('button', { name: 'Year' }).click();
+  const todayAnswer = page.waitForResponse(r => /employee\?.*range=day/.test(r.url()));
+  await viewRanges.getByRole('button', { name: 'Today' }).click(); await todayAnswer; await page.waitForTimeout(300); await settled();
+  await view.getByText(empty).waitFor();
+  assert.match((await viewHead.textContent()).trim(), /^Today · /);
+  release(); await page.waitForTimeout(1000);
+  assert.match((await viewHead.textContent()).trim(), /^Today · /, 'late year answer is ignored');
   assert.equal(await viewRanges.getByRole('button', { name: 'Today' }).getAttribute('aria-pressed'), 'true');
-  await page.unroute(/monitoring\/proposals\/employee\?.*range=week/);
+  assert.match(await listCount.textContent(), /\(0\)/, 'the late Year answer must not fill the list: ' + await listCount.textContent());
+  assert.ok(await view.getByText(empty).count(), 'Today answer still shown');
+  assert.equal((await view.locator('.pd-detail-kpis dd').first().textContent()).trim(), '0', 'tiles still match the Today answer');
+  await page.unroute(yearRoute);
+  await viewRanges.getByRole('button', { name: 'Year' }).click(); await settled();
+  assert.match(await listCount.textContent(), /\([1-9]/, 'Year alone does show zeo proposals (the late answer would have differed)');
   pass('A slower earlier request never replaces the latest selection');
 
   await view.getByRole('button', { name: 'Close' }).click();
@@ -205,6 +218,17 @@ try {
   assert.equal((await viewHead.textContent()).trim(), 'Month · ' + monthLabel, 'reopening resets to the dashboard period');
   await view.getByRole('button', { name: 'Close' }).click();
   pass('Dashboard unchanged after closing; reopening resets to its period');
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openPerson(/zeo/i); await settled();
+  const inset = await page.evaluate(() => { const d = document.querySelector('.pd-dialog').getBoundingClientRect(), c = document.querySelector('.pd-detail-controls'), r = c.firstElementChild.getBoundingClientRect(); return { left: Math.round(r.left - d.left), pad: parseFloat(getComputedStyle(c).paddingLeft) }; });
+  assert.ok(inset.pad >= 12 && inset.left >= 12, 'controls are inset from the dialog edge at 1280px: ' + JSON.stringify(inset));
+  await view.locator('.pd-period-label').click();
+  await page.waitForTimeout(400);
+  const jp = await page.evaluate(() => { const j = document.querySelector('.pd-dialog .pd-jump').getBoundingClientRect(), l = document.querySelector('.pd-dialog .pd-jump-wrap').getBoundingClientRect(), d = document.querySelector('.pd-dialog').getBoundingClientRect(); return { dx: Math.round(j.left - l.left), inDlg: j.left >= d.left && j.right <= d.right }; });
+  assert.ok(Math.abs(jp.dx) <= 2 && jp.inDlg, 'Jump to panel anchors under the period label: ' + JSON.stringify(jp));
+  await page.keyboard.press('Escape'); await view.getByRole('button', { name: 'Close' }).click();
+  pass('Controls row is inset at 1280px and the Jump panel anchors');
 
   await page.setViewportSize({ width: 390, height: 800 });
   await openPerson(/zeo/i); await settled();
