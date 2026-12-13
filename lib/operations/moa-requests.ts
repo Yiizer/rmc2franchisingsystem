@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { AppError, allUsers, audit, db, inquiry, moaCatalog, notify, persist, transaction } from './database';
+import { AppError, allUsers, audit, db, inquiry, lockInquiryRows, moaCatalog, notify, persist, transaction } from './database';
 import { visibleOwnerIds } from './owner-access';
 import { lockedInquiry } from './inquiry-index';
 import { canFileProgressReport, canPrepareProposal } from './permissions';
@@ -8,18 +8,24 @@ import { ownerClient } from './owner-view';
 import type { OwnerClient } from './owner-view';
 import { moaRequestBlocked, prefillMoaFields, suggestedMoaTemplate } from './moa-rules';
 import { deliveredSubmission } from './client-rules';
+import { assertClientReady } from './client-service';
 import { discardOpenMoaAttempt, hasActiveMoa, moaReleased } from './moa-state';
 import type { InquiryRecord, MoaRequest, MoaTrack, Staff } from './types';
 
 export { cancelStaleMoa } from './moa-state';
 
-const text = (max: number) => z.string().trim().min(1).max(max);
+// Printed on a legal MOA and placed in the DOCX: bidi and zero-width characters are refused (a right-to-left override could make a name read differently),
+// control characters and line breaks are removed or turned into spaces, whitespace collapses. Same cleaning as owner details.
+const HIDDEN = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/;
+const cleanLine = (value: string) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, '').replace(/[\r\n\t\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+const text = (max: number) => z.string().max(max * 4).refine(value => !HIDDEN.test(value), 'Remove hidden direction or zero-width characters.').transform(cleanLine).pipe(z.string().min(1).max(max));
+const cleanNote = (value: string) => value.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '').trim();
 const requestSchema = z.object({
   signatory: text(200),
   designation: text(200),
   templateId: z.string().trim().max(100).optional(),
   effectiveDate: z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter the effective date as YYYY-MM-DD.')]).refine(value => !value || !Number.isNaN(Date.parse(value + 'T00:00:00Z')) && new Date(value + 'T00:00:00Z').toISOString().startsWith(value), 'Enter a real calendar date.').optional(),
-  note: z.string().trim().max(2000).optional(),
+  note: z.string().max(8000).refine(value => !HIDDEN.test(value), 'Remove hidden direction or zero-width characters.').transform(cleanNote).pipe(z.string().max(2000)).optional(),
 }).strict();
 const notFound = () => new AppError('Not found', 404);
 
@@ -47,6 +53,7 @@ export async function requestMoa(id: string, user: Staff, input: unknown): Promi
     const record = await ownedLocked(id, user);
     const blocked = moaRequestBlocked(record);
     if (blocked) throw new AppError(blocked, 409);
+    await assertClientReady(record, false, false, 'an MOA can be requested'); // same hold rules as a proposal revision (historical agent change, duplicate review)
     const at = new Date().toISOString(), revision = record.revision, handled = [...record.handledBy];
     const proposalTemplate = deliveredSubmission(record)?.generated.templateId || record.templateId;
     const templateId = picked?.id ?? suggestedMoaTemplate(proposalTemplate, moas)?.id ?? '';
@@ -84,6 +91,7 @@ export async function cancelMoaRequest(id: string, user: Staff, input: unknown):
   cancelSchema.parse(input ?? {});
   const saved = await transaction(async () => {
     const record = await ownedLocked(id, user);
+    await lockInquiryRows([id]); // row before lease:, the order start-handling uses
     await db.lock('lease:' + id);
     if (moaReleased(record)) throw new AppError('The MOA was already released.', 409);
     const open = record.moa?.requests?.find(item => item.status === 'open');

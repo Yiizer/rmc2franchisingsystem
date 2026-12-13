@@ -148,7 +148,7 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
   // Templates page of a Division Head / SOA: reached only through ownerGet above (names and descriptions). Staff and the Admin never use it.
   // Keep this AFTER the ownerGet dispatch above: owners are answered there, so only non-owner roles can reach this 403.
   if(route[0]==='my-templates'||route[0]==='my-moa-templates')throw new AppError('Only a Division Head or SOA can use this page.',403);
-  if(route[0]==='moa-templates'&&route.length===1){if(isOwnerScoped(user))throw new AppError('Your account cannot use this part of the workspace.',403);return response({templates:(await moaCatalog()).filter(template=>template.active||canManageTemplates(user)).map(template=>({...template,text:undefined,file:undefined,storage:undefined}))});}
+  if(route[0]==='moa-templates'&&route.length===1){if(isOwnerScoped(user))throw new AppError('Your account cannot use this part of the workspace.',403);return response({templates:(await moaCatalog()).filter(template=>template.active||canManageTemplates(user)).map(({id,name,family,variant,sector,sourceName,sourceId,sourceHash,placeholders,warnings,annualOnly,active,kind,proposalTemplateIds,description,updatedAt,updatedBy})=>({id,name,family,variant,sector,sourceName,sourceId,sourceHash,placeholders,warnings,annualOnly,active,kind,proposalTemplateIds,description,updatedAt,updatedBy}))});}
   if(route[0]==='my-team'&&route.length===1)return response(await listTeam(user)); // Division Head only; an SOA passes the whitelist and gets 403 here
   if(route[0]==='email-templates'&&route.length===1)return response(await getEmailTemplates(user));
   if(route[0]==='stored-files'&&route.length===1)return response(await sweepStatus(user));

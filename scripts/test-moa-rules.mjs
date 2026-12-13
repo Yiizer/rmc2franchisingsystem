@@ -76,10 +76,11 @@ t.pass('prefill');
 const state = await t.load('moa-state');
 const open = { status: 'open' };
 const a = { closure: { kind: 'declined' }, moa: { status: 'MOA requested', requests: [{ ...open }], revisionRequests: [], submissions: [], generated: {} } };
-a.moa.handledBy = ['cryssa'];
+a.moa.handledBy = ['cryssa']; a.history = []; a.revision = 5;
 const staleA = state.cancelStaleMoa(a);
 assert.deepEqual(staleA, { notify: ['cryssa'], kind: 'declined' });
 assert.equal(state.cancelStaleMoa(a), undefined);
+assert.deepEqual([a.history.length, a.history[0].action, a.history[0].actorId, a.revision], [1, 'MOA request cancelled automatically: the client was closed.', 'system', 5]);
 assert.deepEqual([a.moa.status, a.moa.requests[0].status, a.moa.requests[0].cancelledReason, a.moa.generated], ['Not requested', 'cancelled', 'The client was closed.', undefined]);
 const b = { closure: { kind: 'transferred' }, moa: { status: 'MOA revision requested', requests: [{ status: 'done' }], revisionRequests: [{ ...open }], submissions: [{ delivery: { id: 'd' } }] } };
 assert.equal(state.cancelStaleMoa(b), undefined); // a released MOA's open revision is cancelled without an MOA-request notice

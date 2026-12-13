@@ -21,7 +21,7 @@ export function discardOpenMoaAttempt(moa: MoaTrack) {
  * cancelled and the status falls back. persist() calls it on every save, like cancelStaleRevisionRequest. Idempotent.
  * Returns the staff to tell (the MOA's handlers) only on the call that cancelled an open first request; persist() sends the notice after the save.
  */
-export function cancelStaleMoa(record: Pick<InquiryRecord, 'moa' | 'closure'>, at = new Date().toISOString()): { notify: string[]; kind: 'declined' | 'transferred' } | undefined {
+export function cancelStaleMoa(record: Pick<InquiryRecord, 'moa' | 'closure'> & Partial<Pick<InquiryRecord, 'history'>>, at = new Date().toISOString()): { notify: string[]; kind: 'declined' | 'transferred' } | undefined {
   const moa = record.moa;
   if (!moa || !record.closure || !MOA_ACTIVE.includes(moa.status)) return undefined;
   const reason = 'The client was closed.';
@@ -31,5 +31,7 @@ export function cancelStaleMoa(record: Pick<InquiryRecord, 'moa' | 'closure'>, a
   const released = moaReleased(record);
   if (!released) discardOpenMoaAttempt(moa); else delete moa.generated;
   moa.status = released ? 'MOA released' : 'Not requested';
+  // A system entry like logHandover's: no revision bump, so nobody's open copy goes stale. (crypto is the global, so this file keeps no runtime imports.)
+  if (cancelledRequest) record.history?.push({ id: crypto.randomUUID(), at, actorId: 'system', actor: 'System', action: 'MOA request cancelled automatically: the client was closed.' });
   return cancelledRequest ? { notify: [...(moa.handledBy || [])], kind: record.closure.kind } : undefined;
 }

@@ -63,6 +63,32 @@ ok('The list and bootstrap carry moa and canRequestMoa for every client',listed.
   ok('Missing or oversized fields, a bad date, extra keys and non-MOA templates → 400, nothing written',row(rec.id).moa===undefined&&row(rec.id).status==='Sent');
 }
 
+// 2b. Printed-text hygiene (the signatory and designation go on a legal MOA and into the DOCX).
+{
+  const clean=await released('clean');
+  for(const [name,body] of [['RLO in the signatory',{...BODY,signatory:'Juan ‮ac Cruz'}],['zero-width in the designation',{...BODY,designation:'Pres​ident'}],['bidi isolate',{...BODY,signatory:'A⁦B'}],['LRM',{...BODY,signatory:'A‎B'}],['control-only signatory',{...BODY,signatory:'\u0001\u0007\u009f'}],['line-break-only designation',{...BODY,designation:' \r\n\t '}],['bidi in the note',{...BODY,note:'x‮y'}]]){const refused=await ask('soa',clean.id,body,400);assert.ok(refused.error,name);}
+  ok('Bidi/zero-width characters and control-only values are refused (400), nothing written',row(clean.id).moa===undefined);
+  await ask('soa',clean.id,{...BODY,signatory:'  [TEST]\u0000 Juan\r\n  Dela\u0085 Cruz‌'.replace('‌',''),designation:'[TEST]\tPresident\u0007  ',note:'  line one\r\nline\ttwo\u0000\u009f\n'});
+  const stored=row(clean.id).moa;
+  ok('Signatory and designation: controls removed, line breaks and tabs become one space, whitespace collapsed',stored.fields.signatory==='[TEST] Juan Dela Cruz'&&stored.fields.designation==='[TEST] President'&&stored.requests[0].fields.signatory==='[TEST] Juan Dela Cruz');
+  ok('The note keeps newlines and tabs but loses other controls (including CR)',stored.requests[0].note==='line one\nline\ttwo');
+  await cancel('soa',clean.id);
+}
+
+// 2c. A client under a historical agent-change hold gets no MOA request, like a proposal revision.
+{
+  const hold=await released('hold');
+  const keys=db.prepare("SELECT value FROM inquiry_keys WHERE inquiry_id=? AND kind='company'").all(hold.id);
+  assert.ok(keys.length,'company key for the fixture');
+  const hid='hist-'+randomUUID().slice(0,8);
+  db.prepare('INSERT INTO historical_accounts (id,batch,sheet,source_row,account,account_key,agent,branch,status,data) VALUES (?,?,?,?,?,?,?,?,?,?)').run(hid,'moa-test','Sheet',1,'[TEST] Held',keys[0].value,'[TEST] Previous agent','Main','Active','{}');
+  db.prepare('INSERT INTO historical_reviews (id,inquiry_id,historical_id,identity,outcome,actor,at,reason) VALUES (?,?,?,?,?,?,?,?)').run(randomUUID(),hold.id,hid,'stale','request-agent-change','cryssa',new Date().toISOString(),'[TEST] hold');
+  const refusedHold=await ask('soa',hold.id,BODY,409);
+  const refusedRevision=await revise('soa',hold.id,409);
+  ok('A historical agent-change hold → 409 on an MOA request, as on a proposal revision',/historical agent-change/.test(refusedHold.error)&&/historical agent-change/.test(refusedRevision.error)&&row(hold.id).moa===undefined);
+  db.prepare('DELETE FROM historical_reviews WHERE historical_id=?').run(hid);db.prepare('DELETE FROM historical_accounts WHERE id=?').run(hid);
+}
+
 // 3. Staff and strangers.
 for(const who of ['cryssa','emerson','zeo']){await ask(who,rec.id,BODY,403);await cancel(who,rec.id,403);}
 ok('Staff calling the owner routes → 403, nothing written',row(rec.id).moa===undefined);
@@ -205,6 +231,7 @@ ok('Cancelling the second request notifies nobody from the first attempt',(await
   ok('The previous registration is closed (transferred)',closed.status==='Transferred'&&closed.closure?.kind==='transferred');
   ok('Its open MOA request was cancelled: status Not requested, reason kept as cancelledReason (not closedReason)',closed.moa.status==='Not requested'&&closed.moa.requests[0].status==='cancelled'&&closed.moa.requests[0].cancelledReason==='The client was closed.'&&closed.moa.requests[0].closedReason===undefined);
   ok('The same clean-up as an owner cancel: no undelivered submission, draft, correction note or flags',closed.moa.submissions.length===0&&closed.moa.generated===undefined&&closed.moa.returnNote===''&&closed.moa.returnFlags.length===0);
+  ok('The auto-cancel left a system history entry and no revision bump of its own',closed.history.some(h=>h.action==='MOA request cancelled automatically: the client was closed.'&&h.actorId==='system'));
   const transferNotes=await notices('cryssa',held.id,'MOA request cancelled');
   ok("The MOA's handler is told: <company> was transferred, so the MOA request was cancelled.",transferNotes.length===1&&transferNotes[0].message===`${company} was transferred, so the MOA request was cancelled.`&&(await notices('zeo',held.id,'MOA request cancelled')).length===0&&(await notices('division-head',held.id,'MOA request cancelled')).length===0);
   const view=(await call('division-head','my-clients/'+held.id)).client;
