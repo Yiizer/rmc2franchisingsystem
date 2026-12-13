@@ -38,7 +38,7 @@ async function login(ctx, email) {
   const res = await ctx.request.post(base + '/api/operations/login', { data: { email, password: PASSWORD } });
   assert.ok(res.ok(), 'login ' + email + ': ' + res.status());
 }
-async function seedReleasedClient(cryssaCtx, emersonCtx, company) {
+async function seedReleasedClient(cryssaCtx, emersonCtx, company, templateId = 'd024') {
   const sample = Buffer.from(await (await cryssaCtx.request.get(base + '/api/operations/sample-form')).body());
   const book = new ExcelJS.Workbook(); await book.xlsx.load(sample);
   const sheet = book.worksheets[0];
@@ -49,7 +49,7 @@ async function seedReleasedClient(cryssaCtx, emersonCtx, company) {
   let rec = (await intake.json()).inquiry;
   const tab = randomUUID();
   await apiCall(cryssaCtx, `inquiries/${rec.id}/activity`, { tab, action: 'start' });
-  const saved = await apiCall(cryssaCtx, `inquiries/${rec.id}/save`, { revision: rec.revision, fields: { ...rec.fields, employeeAges: '25–58', dependents: '0', payment: 'Annual', division: 'Division 4', branch: 'Antipolo' }, templateId: 'd024', notes: '', email: rec.email, emailOverrides: [] });
+  const saved = await apiCall(cryssaCtx, `inquiries/${rec.id}/save`, { revision: rec.revision, fields: { ...rec.fields, employeeAges: '25–58', dependents: '0', payment: 'Annual', division: 'Division 4', branch: 'Antipolo' }, templateId, notes: '', email: rec.email, emailOverrides: [] });
   assert.equal(saved.status, 200, 'save: ' + saved.text); rec = saved.json.inquiry;
   const gen = await apiCall(cryssaCtx, `inquiries/${rec.id}/generate`, { revision: rec.revision });
   assert.equal(gen.status, 200, 'generate: ' + gen.text); rec = gen.json.inquiry;
@@ -124,18 +124,25 @@ try {
   const suggested = moaTemplates.find(t => t.active && t.proposalTemplateIds?.includes('d024'));
   assert.ok(suggested, 'a BureauHealth MOA is paired with d024');
   const tag = randomUUID().slice(0, 6);
-  const A = await seedReleasedClient(cryssa, emerson, `[TEST] MOA Staff A ${tag}`);
-  const B = await seedReleasedClient(cryssa, emerson, `[TEST] MOA Staff B ${tag}`);
-  const C = await seedReleasedClient(cryssa, emerson, `[TEST] MOA Staff C ${tag}`);
-  const D = await seedReleasedClient(cryssa, emerson, `[TEST] MOA Staff D ${tag}`);
-  const E = await seedReleasedClient(cryssa, emerson, `[TEST] MOA Staff E ${tag}`);
-  for (const rec of [A, B, C, D, E]) await requestMoa(soa, rec.id);
+  // MOA_STAFF_ONLY=base,7,8,9 runs some sections only (the fix-round RED runs); by default everything runs.
+  const only = process.env.MOA_STAFF_ONLY?.split(',');
+  const want = section => !only || only.includes(section);
+  const seeded = {};
+  for (const [key, section, templateId] of [['A', 'base'], ['B', 'base'], ['C', 'base'], ['D', 'base'], ['E', 'base'], ['F', '7'], ['G', '8'], ['H', '9', 'd023']]) {
+    if (!want(section)) continue;
+    seeded[key] = await seedReleasedClient(cryssa, emerson, `[TEST] MOA Staff ${key} ${tag}`, templateId);
+    await requestMoa(soa, seeded[key].id);
+  }
+  const { A, B, C, D, E, F, G, H } = seeded;
 
   const page = await cryssa.newPage(); page.setDefaultTimeout(30000);
   page.on('pageerror', e => errors.push('cryssa: ' + e.message));
   const proposalSaves = [];
   page.on('request', r => { if (/\/api\/operations\/inquiries\/[^/]+\/save$/.test(new URL(r.url()).pathname)) proposalSaves.push(r.url()); });
 
+  const review = await emerson.newPage(); review.setDefaultTimeout(30000);
+  review.on('pageerror', e => errors.push('emerson: ' + e.message));
+  if (want('base')) {
   // ---- 1. Employee: Inquiries › MOA, suggested template, pre-filled fields, change Signatory, Word, Generate / preview, submit.
   await page.goto(base + '/#inquiries/all');
   await page.getByRole('button', { name: /^MOA \d+$/ }).click();
@@ -189,8 +196,7 @@ try {
   pass('Submit for approval moves the MOA to MOA awaiting approval');
 
   // ---- 2. Approver: Approval Queue shows the MOA tag and the warnings; approve & release.
-  const review = await emerson.newPage(); review.setDefaultTimeout(30000); await review.bringToFront();
-  review.on('pageerror', e => errors.push('emerson: ' + e.message));
+  await review.bringToFront();
   await review.goto(base + '/#approval-queue');
   const queueRow = review.getByRole('link', { name: 'Open ' + A.company });
   await queueRow.waitFor();
@@ -325,6 +331,86 @@ try {
   assert.equal(saved, '[TEST] Chief Executive', 'pagehide saved the MOA edits');
   assert.deepEqual(proposalSaves, [], 'the proposal save route is never called for MOA work');
   pass('Leaving (in-app and pagehide) saves the MOA through moa/save and releases the lease; the proposal save is never called');
+
+  }
+
+  // ---- 7. Field alignment, buttons an Employee never gets, and MOA template list failures (fix round 1: I2, I3, M6).
+  if (want('7')) {
+    await openInquiry(page, F.id);
+    await startHandling(page);
+    const pf = panelOf(page);
+    const tops = await Promise.all(['Account name', 'Address'].map(label => pf.getByLabel(label).evaluate(element => element.getBoundingClientRect().top)));
+    assert.ok(Math.abs(tops[0] - tops[1]) <= 1, `Account name and Address sit on one row at 1280px (${tops.join(' vs ')})`);
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), pf.getByRole('button', { name: 'Attach MOA (PDF)' }).click()]);
+    await chooser.setFiles({ name: 'TEST attached F.pdf', mimeType: 'application/pdf', buffer: await textPdf('F') });
+    await toast(page, 'MOA PDF attached');
+    const submitF = bar(page).getByRole('button', { name: 'Submit for approval' });
+    await submitF.waitFor();
+    assert.equal(await submitF.isDisabled(), false);
+    assert.equal(await bar(page).getByRole('button', { name: 'Release', exact: true }).count(), 0, 'an Employee never gets Release');
+    assert.equal(await bar(page).getByRole('button', { name: 'Close request' }).count(), 0, 'an Employee never gets Close request');
+    pass('1280px form rows line up; an Employee sees Submit for approval, never Release or Close request');
+
+    // The MOA template list fails to load: say so, never "no longer available"; nothing can be sent meanwhile.
+    await page.route('**/api/operations/moa-templates', route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'down' }) }));
+    await page.reload(); await panelOf(page).waitFor(); await startHandling(page);
+    await panelOf(page).getByText('We couldn’t load the MOA templates. Please try again.').waitFor();
+    await bar(page).getByText('The MOA templates could not be loaded. Choose Try again in step 2.').waitFor();
+    assert.equal(await panelOf(page).getByText(/no longer available/).count(), 0, 'a failed load is not reported as a retired template');
+    assert.equal(await bar(page).getByRole('button', { name: 'Submit for approval' }).isDisabled(), true);
+    await page.unroute('**/api/operations/moa-templates');
+    // The chosen template is retired while a PDF is attached for it: Submit is locked with the server's reason (it would refuse with 400).
+    const chosen = row(F.id).moa.templateId;
+    assert.ok(chosen, 'F has an MOA template chosen');
+    await page.route('**/api/operations/moa-templates', async route => { const response = await route.fetch(); const body = await response.json(); body.templates = body.templates.map(item => item.id === chosen ? { ...item, active: false } : item); await route.fulfill({ response, json: body }); });
+    await page.reload(); await panelOf(page).waitFor(); await startHandling(page);
+    await bar(page).getByText('The chosen MOA template is no longer available. Choose another one, or clear the template for an attached PDF.').waitFor();
+    assert.equal(await bar(page).getByRole('button', { name: 'Submit for approval' }).isDisabled(), true, 'Submit is locked while the attached PDF’s template is retired');
+    await page.unroute('**/api/operations/moa-templates');
+    await page.getByRole('button', { name: 'Release to queue' }).first().click();
+    await page.getByRole('heading', { name: /Inquiries/ }).first().waitFor(); // releasing goes back to the list; let it finish before the next navigation
+    pass('A failed MOA template load is reported as such; a retired template on an attached PDF locks Submit with the reason');
+  }
+
+  // ---- 8. Leaving after the owner cancelled meanwhile (409): the newer copy loads and the second leave goes through (fix round 1: I1).
+  if (want('8')) {
+    await openInquiry(page, G.id);
+    await startHandling(page);
+    await panelOf(page).getByLabel('Address').fill('[TEST] 8 Conflict Road');
+    const cancelled = await apiCall(soa, `my-clients/${G.id}/moa-cancel`, {});
+    assert.equal(cancelled.status, 200, 'owner cancel: ' + cancelled.text);
+    const saves = [];
+    const countSaves = request => { if (request.url().endsWith(`/inquiries/${G.id}/moa/save`)) saves.push(request.url()); };
+    page.on('request', countSaves);
+    await page.getByRole('button', { name: 'Back to inquiries' }).click();
+    await toast(page, 'Your MOA draft could not be saved');
+    await page.waitForTimeout(1500); // well inside the app's 10-second poll: only the guard's own refresh can have loaded the newer copy
+    await page.getByRole('button', { name: 'Back to inquiries' }).click();
+    await page.getByRole('heading', { name: /Inquiries/ }).first().waitFor({ timeout: 8000 });
+    page.off('request', countSaves);
+    assert.equal(saves.length, 1, 'the second leave does not retry the stale save');
+    assert.equal(row(G.id).moa.status, 'Not requested');
+    pass('A 409 on leaving loads the newer copy; leaving again works instead of retrying the stale save');
+  }
+
+  // ---- 9. A plan without an MOA template (d023): no suggestion, the no-template option, attach and submit (fix round 1: M6).
+  if (want('9')) {
+    await openInquiry(page, H.id);
+    const ph = panelOf(page);
+    await ph.locator('input[type="radio"][value=""]').waitFor({ state: 'attached' });
+    assert.equal(await ph.locator('input[type="radio"][value=""]').isChecked(), true, 'the no-template option is selected');
+    assert.equal(await ph.getByText('Suggested', { exact: true }).count(), 0, 'nothing is suggested for d023');
+    await startHandling(page);
+    assert.equal(await ph.getByRole('button', { name: 'Generate / preview' }).isDisabled(), true, 'Generate needs a template');
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), ph.getByRole('button', { name: 'Attach MOA (PDF)' }).click()]);
+    await chooser.setFiles({ name: 'TEST d023 moa.pdf', mimeType: 'application/pdf', buffer: await textPdf('H') });
+    await toast(page, 'MOA PDF attached');
+    await bar(page).getByRole('button', { name: 'Submit for approval' }).click();
+    await toast(page, 'MOA sent for approval');
+    assert.equal(row(H.id).moa.status, 'MOA awaiting approval');
+    assert.equal(row(H.id).moa.submissions.at(-1).warnings.some(w => /MOA plan/.test(w)), false, 'no plan-mismatch warning without a template');
+    pass('d023: no suggestion, the no-template option, attach the PDF and submit for approval');
+  }
 
   assert.deepEqual(errors, [], 'no page errors');
   console.log(`\n${checks.length} checks passed.`);

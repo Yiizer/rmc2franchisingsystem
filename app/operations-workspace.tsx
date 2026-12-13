@@ -77,7 +77,7 @@ export default function InquiryWorkspace({initial,user,users,templates,renderers
   useLayoutEffect(()=>{moaDraft.current=moaWork.draft;});
   // The activity hook's own pagehide leave runs before the save below (window listeners fire in the order added), so tell it ahead of time while
   // an MOA save is pending: it then leaves the release to that save (or to the lease expiry when the page is already gone).
-  const moaSavePending=moaWork.draft.handle&&moaWork.draft.editable&&moaWork.draft.dirty&&!moaWork.draft.conflict;
+  const moaSavePending=moaWork.draft.handle&&moaWork.draft.editable&&moaWork.draft.dirty&&!moaWork.draft.conflict&&!moaWork.draft.busy;
   useEffect(()=>{activity.handOff(moaSavePending);});
   const editable=canHandle&&activity.canEdit,selected=(()=>{const t=templates.find(t=>t.id===templateId),source=record.supervisorEdit?record.submissions.find(s=>s.version===record.supervisorEdit!.version)?.generated:undefined;return t&&source?{...t,...(source.sourceDocx?{sourceHash:source.sourceHash}:{}),active:true}:t;})() /* as chosen() on the server: only a snapshot with its own master pins the hash (an attached PDF has none) */,issues=[...documentIssues(fields,selected,!!customization||!!record.generated?.attached),...proposalChecks(fields,record.source.fields,customization||record.generated?.attached?undefined:selected).filter(check=>check.kind==='error').map(check=>(LABELS[check.field]||'Proposal')+': '+check.message)],latest=record.submissions.at(-1),generated=record.generated;
   const earlierLayout=!!generated&&['browser-print','native-word-legacy'].includes(renderers[generated.id]);
@@ -155,7 +155,7 @@ export default function InquiryWorkspace({initial,user,users,templates,renderers
       if(m.handle){
         if(m.dirty&&(!m.editable||m.conflict)){sessionStorage.setItem(m.key,JSON.stringify(m.payload()));await activity.release();toast.info('Unsaved MOA edits are kept on this device. Start handling again to continue.');return true;}
         if(!m.dirty){await activity.release();return true;}
-        try{const result=await api<{inquiry:InquiryRecord}>('inquiries/'+initial.id+'/moa/save',m.payload());m.saved(result.inquiry);await activity.release();await onRefresh();return true;}catch(error){sessionStorage.setItem(m.key,JSON.stringify(m.payload()));toast.error('Your MOA draft could not be saved: '+(error as Error).message);if((error as {status?:number}).status===423)await activity.poll();return false;}
+        try{const result=await api<{inquiry:InquiryRecord}>('inquiries/'+initial.id+'/moa/save',m.payload());m.saved(result.inquiry);await activity.release();await onRefresh();return true;}catch(error){sessionStorage.setItem(m.key,JSON.stringify(m.payload()));toast.error('Your MOA draft could not be saved: '+(error as Error).message);const status=(error as {status?:number}).status;if(status===423)await activity.poll();else if(status===409)await onRefresh(); /* load the newer copy: the conflict banner shows (or the panel closes if the request ended), so leaving again does not retry a stale save */return false;}
       }
       if(v.dirty&&(!v.editable||v.conflict)){
         sessionStorage.setItem(key,JSON.stringify(payload()));await activity.release();

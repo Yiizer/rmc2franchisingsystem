@@ -17,6 +17,7 @@
 .ops-moa-step h3,.ops-moa-checks h3{margin:0;font-size:var(--ops-text);font-weight:600;color:var(--ops-ink)}
 .ops-moa-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ops-space-3)}
 .ops-moa-fields label,.ops-moa-notes-input{display:grid;align-content:start;gap:4px;font-size:var(--ops-text-sm);font-weight:600;min-width:0}
+.ops-app .ops-moa-fields label{margin-top:0} /* the global .ops-app label+label margin would push the second column down */
 .ops-moa-fields input,.ops-moa-notes-input textarea{width:100%;min-width:0;box-sizing:border-box;font-weight:400}
 .ops-moa-fields small{font-weight:400;font-size:var(--ops-text-xs);overflow-wrap:anywhere}
 .ops-moa-changed{color:var(--ops-hold);background:var(--ops-amber-tint);border-radius:var(--ops-radius-chip);padding:2px 8px;justify-self:start}

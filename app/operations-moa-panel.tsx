@@ -105,16 +105,22 @@ export function useMoaWork({ record, user, users, proposalTemplates, handle, edi
   const proposalTemplateId = delivered?.generated.templateId || record.templateId, proposalTemplate = proposalTemplates.find(item => item.id === proposalTemplateId);
   const suggested = activeTemplates.find(item => !!item.proposalTemplateIds?.includes(proposalTemplateId));
   const generated = moa?.generated, attached = generated?.attached ? generated : undefined;
-  const loading = !catalog.templates && !catalog.error;
+  const loading = !catalog.templates && !catalog.error, listed = !!catalog.templates;
+  // Only a loaded list can say a template was retired or changed; a failed load is reported as such, never as a retired template.
+  const templateGone = listed && !!templateId && !template;
   // The server's fingerprint covers the fields, the template source and the signing month; an attached PDF only follows its template choice.
-  const stale = !!generated && (attached ? generated.templateId !== templateId : generated.templateId !== templateId || !template || template.sourceHash !== generated.sourceHash || generated.signingMonth !== month || KEYS.some(k => (fields[k] || '') !== (generated.fields?.[k] || '')));
+  const stale = !!generated && (attached ? generated.templateId !== templateId : generated.templateId !== templateId || listed && (!template || template.sourceHash !== generated.sourceHash) || generated.signingMonth !== month || KEYS.some(k => (fields[k] || '') !== (generated.fields?.[k] || '')));
   const missing = REQUIRED.filter(k => !fields[k].trim()).map(k => LABEL[k]);
-  const ready = !!generated && !stale && !missing.length && !loading;
+  // Submitting checks the chosen template is still active (an attached PDF without a template needs no list).
+  const ready = !!generated && !stale && !missing.length && (listed || !!attached && !templateId) && !templateGone;
   const checks = moaReleaseChecks({ fields, proposalFields, template, proposalTemplateId, proposalFamily: proposalTemplate?.family, generated });
   const proposal = fromProposal(proposalFields);
   const openRequest = moa?.requests?.find(item => item.status === 'open');
   const approver = canApproveProposal(user), preparer = canPrepareProposal(user);
   const latest = moa?.submissions.at(-1), awaiting = state === 'MOA awaiting approval';
+  // A dialog belongs to the state it was opened in: when a refresh moves the MOA on, it closes (during render) and does not come back later.
+  const workableNow = active && !awaiting;
+  if (dialog && !(dialog === 'release' && workableNow || dialog === 'close' && workableNow && !!openRequest || dialog === 'return' && awaiting && !!latest)) setDialog('');
 
   function change(name: keyof MoaFields, value: string) { if (!editable) return; setFields(previous => ({ ...previous, [name]: value })); setDirty(true); }
   function choose(id: string) { if (!editable) return; setTemplateId(id); setDirty(true); }
@@ -160,6 +166,7 @@ export function useMoaWork({ record, user, users, proposalTemplates, handle, edi
     setBusy('Downloading');
     try {
       const response = await fetch(url, { cache: 'no-store' });
+      if (response.status === 409) void onRefresh(); // the MOA changed meanwhile: load the newer copy, as run() does
       if (!response.ok) { const failure = await response.json().catch(() => ({})) as { error?: string }; throw new Error(failure.error || 'The Word file could not be prepared. Please try again.'); }
       const name = /filename="([^"]+)"/i.exec(response.headers.get('content-disposition') || '')?.[1];
       const blob = await response.blob(), href = URL.createObjectURL(blob), link = document.createElement('a');
@@ -194,11 +201,12 @@ export function useMoaWork({ record, user, users, proposalTemplates, handle, edi
       const lock = conflict ? 'Reload the latest MOA before continuing.' : busy ? 'Wait for the current action to finish.' : '';
       const sendLabel = busy === 'Submitting' ? 'Submitting…' : busy === 'Releasing' ? 'Releasing…' : approver ? 'Release' : 'Submit for approval';
       if (ready) barAction = { label: sendLabel, disabled: !!lock, reason: lock || undefined, onClick: approver ? () => setDialog('release') : submit };
-      else if (missing.length) barAction = { label: 'Generate / preview', disabled: true, reason: 'Complete these first: ' + missing.join(', ') };
+      else if (missing.length) barAction = { label: attached ? sendLabel : 'Generate / preview', disabled: true, reason: 'Complete these first: ' + missing.join(', ') };
       else if (attached && stale) barAction = { label: sendLabel, disabled: true, reason: 'The template changed after the PDF was attached. Attach it again, or choose the template it was attached for.' };
-      else if (loading) barAction = { label: 'Generate / preview', disabled: true, reason: 'Loading MOA templates…' };
+      else if (loading) barAction = { label: attached ? sendLabel : 'Generate / preview', disabled: true, reason: 'Loading MOA templates…' };
+      else if (!listed) barAction = { label: attached ? sendLabel : 'Generate / preview', disabled: true, reason: 'The MOA templates could not be loaded. Choose Try again in step 2.' };
       else if (!templateId) barAction = { label: 'Generate / preview', disabled: true, reason: 'Choose an MOA template, or attach a PDF.' };
-      else if (!template) barAction = { label: 'Generate / preview', disabled: true, reason: 'The chosen MOA template is no longer available. Choose another one.' };
+      else if (templateGone) barAction = { label: attached ? sendLabel : 'Generate / preview', disabled: true, reason: attached ? 'The chosen MOA template is no longer available. Choose another one, or clear the template for an attached PDF.' : 'The chosen MOA template is no longer available. Choose another one.' };
       else barAction = { label: busy === 'Generating' ? 'Generating…' : generated ? 'Generate again' : 'Generate / preview', disabled: !!lock, reason: lock || undefined, onClick: generate };
     }
   }
@@ -210,7 +218,7 @@ export function useMoaWork({ record, user, users, proposalTemplates, handle, edi
 
   return {
     on, active, state, record, user, users, catalog, fields, templateId, notes, dirty, conflict, busy, dialog, setDialog, editable, handle,
-    template, suggested, generated, attached, stale, ready, missing, checks, proposal, openRequest, approver, latest, owner, delivered,
+    template, templateGone, suggested, generated, attached, stale, ready, missing, checks, proposal, openRequest, approver, latest, owner, delivered,
     change, choose, changeNotes, generate, attach, removeAttachment, downloadWord, selfRelease, returnMoa, closeRequest, reload,
     barAction, barReason, barRight, saveControl, draft,
   };
@@ -269,7 +277,7 @@ export default function MoaPanel({ work }: { work: MoaWork }) {
       </dl>}
       {conflict && <div className="ops-message amber"><CircleAlert size={19} /><div><b>A colleague updated this MOA.</b><p>Your edits are still here. Reload before saving.</p></div><button className="ops-btn" onClick={work.reload}>Reload latest</button></div>}
       {state === 'MOA needs correction' && moa.returnNote && <div className="ops-message amber" role="note"><MessageSquare size={19} /><div><b>Supervisor correction note</b><p>{moa.returnNote}</p>{moa.returnFlags.length > 0 && <small>Flagged: {moa.returnFlags.join(', ')}</small>}</div></div>}
-      {revision && workable && <div className="ops-message amber" role="note"><MessageSquare size={19} /><div><b>MOA revision requested by {staffName(users, revision.by)}</b><ul>{revision.items.map(item => <li key={item}>{MOA_REVISION_ITEMS.find(entry => entry.key === item)?.label || item}</li>)}</ul>{revision.note && <p>{revision.note}</p>}</div></div>}
+      {revision && work.active && <div className="ops-message amber" role="note"><MessageSquare size={19} /><div><b>MOA revision requested by {staffName(users, revision.by)}</b><ul>{revision.items.map(item => <li key={item}>{MOA_REVISION_ITEMS.find(entry => entry.key === item)?.label || item}</li>)}</ul>{revision.note && <p>{revision.note}</p>}</div></div>}
 
       {workable && <>
         {!work.handle && <p className="ops-readonly-explanation">{canPrepareProposal(work.user) ? 'View only.' : 'View only. Employees and supervisors prepare MOAs.'}</p>}
@@ -291,7 +299,7 @@ export default function MoaPanel({ work }: { work: MoaWork }) {
             error={catalog.error} onRetry={catalog.retry} value={templateId} onChange={work.choose} disabled={lock} suggestedId={suggested?.id} legend="MOA template"
             hint={suggested ? 'The suggested MOA matches the released proposal’s plan. Any active MOA can be chosen.' : 'No MOA is paired with the released proposal’s plan. Choose one, or attach the finished PDF.'}
             allowNone noneLabel="No template · attach the finished PDF" noneHint="For a plan without an MOA template. Generate and the Word file need a template." />
-          {templateId && catalog.templates && !work.template && <p className="ops-client-error" role="alert">The chosen MOA template is no longer available. Choose another one.</p>}
+          {work.templateGone && <p className="ops-client-error" role="alert">{attached ? 'The chosen MOA template is no longer available. Choose another one, or the no-template option for this attached PDF.' : 'The chosen MOA template is no longer available. Choose another one.'}</p>}
         </section>
         <section className="ops-moa-step" aria-label="Prepare the MOA">
           <h3>3. Prepare the MOA</h3>
@@ -323,22 +331,24 @@ export default function MoaPanel({ work }: { work: MoaWork }) {
 }
 
 function MoaDialogs({ work }: { work: MoaWork }) {
-  const { dialog, setDialog, busy, record, owner, template, attached, fields, checks, latest } = work;
+  const { dialog, setDialog, busy, record, owner, template, attached, fields, checks, latest, state, active, openRequest } = work;
+  // A dialog only makes sense in the state it was opened for: a refresh (another reviewer, the owner cancelling, a partial release) closes it.
+  const workable = active && state !== 'MOA awaiting approval';
   const [note, setNote] = useState(''), [flags, setFlags] = useState<string[]>([]), [reason, setReason] = useState('');
   const close = () => { if (!busy) setDialog(''); };
-  if (dialog === 'release') return <Modal title="Release without a second approval" onClose={close}><div className="ops-pad ops-release-confirm">
+  if (dialog === 'release' && workable) return <Modal title="Release without a second approval" onClose={close}><div className="ops-pad ops-release-confirm">
     <p className="ops-message amber" role="note"><TriangleAlert size={18} aria-hidden="true" /><span><b>You’re releasing this MOA without a second approval.</b> You prepared it, so it goes out without review by another approver. The other approvers are told.</span></p>
     <dl className="ops-release-summary"><div><dt>Client</dt><dd>{fields.company || record.id}</dd></div><div><dt>MOA</dt><dd>{attached ? 'Attached PDF' + (template ? ' · ' + template.name : '') : template?.name || 'Selected template'}</dd></div><div><dt>Released to</dt><dd>{owner ? owner.name + ' · ' + filedByDetail(owner) : 'Division Head / SOA'}</dd></div></dl>
     <section aria-label="Checks before release"><h3>Checks</h3>{checks.length ? <ul className="ops-release-checks">{checks.map(check => <li key={check}>{check}</li>)}</ul> : <p className="ops-muted">No notes. The MOA details match the released proposal.</p>}</section>
     <div className="ops-actions"><button type="button" className="ops-btn" disabled={!!busy} onClick={close}>Cancel</button><button type="button" className="ops-btn primary" disabled={!!busy} onClick={() => void work.selfRelease()}>{busy === 'Releasing' ? 'Releasing…' : 'Release'}</button></div>
   </div></Modal>;
-  if (dialog === 'return' && latest) return <Modal title="Return MOA for correction" onClose={close}><form className="ops-pad" onSubmit={event => { event.preventDefault(); if (note.trim()) void work.returnMoa(note.trim(), flags); }}>
+  if (dialog === 'return' && latest && state === 'MOA awaiting approval') return <Modal title="Return MOA for correction" onClose={close}><form className="ops-pad" onSubmit={event => { event.preventDefault(); if (note.trim()) void work.returnMoa(note.trim(), flags); }}>
     <p>Tell the preparer what to correct in MOA version {latest.version}.</p>
     <label>Correction note<textarea rows={4} maxLength={10000} required value={note} onChange={event => setNote(event.target.value)} placeholder="A correction note is required." /></label>
     <fieldset className="ops-flags ops-moa-flags"><legend className="sr-only">Flag what to correct</legend>{RETURN_FLAGS.map(flag => <label className="ops-check" key={flag}><input type="checkbox" checked={flags.includes(flag)} onChange={event => setFlags(event.target.checked ? [...flags, flag] : flags.filter(value => value !== flag))} />{flag}</label>)}</fieldset>
     <div className="ops-actions"><button type="button" className="ops-btn" disabled={!!busy} onClick={close}>Cancel</button><button className="ops-btn primary" disabled={!!busy || !note.trim()}>{busy === 'Returning' ? 'Returning…' : 'Send correction request'}</button></div>
   </form></Modal>;
-  if (dialog === 'close') {
+  if (dialog === 'close' && workable && openRequest) {
     const valid = reason.trim().length >= 3 && reason.trim().length <= 500;
     return <Modal title="Close the MOA request" onClose={close}><form className="ops-pad ops-release-confirm" onSubmit={event => { event.preventDefault(); if (valid) void work.closeRequest(reason.trim()); }}>
       <p>Close this request without an MOA. {owner?.name || 'The Division Head or SOA'} sees your reason in their portal and can request an MOA again. Any unreleased MOA draft is discarded.</p>
