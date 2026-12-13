@@ -1,0 +1,74 @@
+// Pure MOA rules (types, request/revision gates, template pairing, file name, prefill). No server, no network.   node scripts/test-moa-rules.mjs
+import assert from 'node:assert/strict';
+import { setup } from './feedback-harness.mjs';
+
+const t = await setup('moa-rules');
+const r = await t.load('moa-rules');
+const NOW = Date.parse('2026-12-13T00:00:00Z'), DAY = 86400000;
+const iso = ms => new Date(ms).toISOString();
+const fields = { company: 'Benguet State University', address: 'La Trinidad, Benguet', addressee: 'Dr. Maria Cruz', addresseePosition: 'University President', division: 'Division 4', branch: 'Antipolo' };
+const released = { version: 1, at: iso(NOW - 5 * DAY), fields, delivery: { id: 'd1', at: iso(NOW - 5 * DAY), mode: 'in-app', file: 'x.pdf' } };
+const rec = (over = {}) => ({ id: 'r1', status: 'Sent', fields, source: { fields }, detailRequests: [], submissions: [released], revisionRequests: [], progressReports: [], ...over });
+
+// status and locks
+assert.equal(r.moaStatus({}), 'Not requested');
+assert.equal(r.moaStatus({ moa: { status: 'MOA released' } }), 'MOA released');
+assert.equal(r.proposalLockedByMoa({ moa: { status: 'Preparing MOA', submissions: [] } }), true);
+assert.equal(r.proposalLockedByMoa({ moa: { status: 'Not requested', submissions: [] } }), false);
+assert.equal(r.proposalLockedByMoa({}), false);
+assert.equal(r.proposalLockedByMoa({ moa: { status: 'Not requested', requests: [{ status: 'cancelled' }], submissions: [{ delivery: { id: 'x' } }] } }), true);
+assert.equal(r.hasActiveMoa({ moa: { status: 'MOA released' } }), false);
+assert.equal(r.hasActiveMoa({ moa: { status: 'MOA revision requested' } }), true);
+assert.equal(r.moaReleased({ moa: { submissions: [{}] } }), false);
+t.pass('status, release and proposal lock');
+
+// file name
+const base = { division: 'Division 4', branch: 'Antipolo', family: 'Total CorpoShield', company: 'Benguet State University', number: 1, revision: 0 };
+assert.equal(r.moaFileName(base), 'RMC2 - MOA - DIV4 - ANTIPOLO - TOTAL CORPOSHIELD - BENGUET STATE UNIVERSITY - 0001.pdf');
+assert.ok(r.moaFileName({ ...base, revision: 2 }).endsWith(' - 0001 - REV002.pdf'));
+assert.equal(r.moaFileName({ ...base, branch: '' }), 'RMC2 - MOA - DIV4 - TOTAL CORPOSHIELD - BENGUET STATE UNIVERSITY - 0001.pdf');
+for (const division of ['Unconfirmed', 'Unassigned', '', undefined]) assert.ok(!r.moaFileName({ ...base, division }).includes('DIV'), String(division));
+assert.equal(r.moaDivisionCode('Division 4'), 'DIV4');
+assert.equal(r.moaDivisionCode('Unconfirmed'), '');
+const long = r.moaFileName({ ...base, company: 'x'.repeat(90) }).split(' - ')[5];
+assert.equal(long, 'X'.repeat(60));
+assert.equal(r.moaFileName({ ...base, company: 'A/B: "C"' }).split(' - ')[5], 'AB C');
+t.pass('file name');
+
+// template pairing
+const moas = [
+  { id: 'm1', kind: 'moa', active: false, proposalTemplateIds: ['d094'] },
+  { id: 'm2', kind: 'moa', name: 'CorpoShield PEC & dreaded MOA', active: true, proposalTemplateIds: ['d095'] },
+];
+assert.equal(r.suggestedMoaTemplate('d095', moas).id, 'm2');
+assert.equal(r.suggestedMoaTemplate('d023', moas), undefined);
+assert.equal(r.suggestedMoaTemplate('d094', moas), undefined);
+t.pass('suggested template');
+
+// request gates, every message
+assert.equal(r.moaRequestBlocked(rec(), NOW), undefined);
+assert.equal(r.moaRequestBlocked(rec({ moa: { status: 'MOA requested', submissions: [] } }), NOW), 'An MOA request for this client is already open.');
+assert.equal(r.moaRequestBlocked(rec({ status: 'Preparing proposal' }), NOW), 'Only a released proposal can have an MOA.');
+assert.equal(r.moaRequestBlocked(rec({ submissions: [{ ...released, delivery: undefined }] }), NOW), 'Only a released proposal can have an MOA.');
+assert.equal(r.moaRequestBlocked(rec(), NOW + 40 * DAY), 'Protection for this client has ended, so an MOA cannot be requested.');
+assert.equal(r.moaRequestBlocked(rec({ closure: { kind: 'declined' } }), NOW), 'Protection for this client has ended, so an MOA cannot be requested.');
+assert.equal(r.moaRequestBlocked(rec({ revisionRequests: [{ status: 'open' }] }), NOW), 'Finish or cancel the open proposal revision first.');
+assert.equal(r.moaRequestBlocked(rec({ revisionRequests: [{ status: 'cancelled' }] }), NOW), undefined);
+assert.equal(r.moaRequestBlocked(rec({ moa: { status: 'MOA released', submissions: [{ delivery: { id: 'm' } }], revisionRequests: [] } }), NOW), 'An MOA was already released. Request an MOA revision instead.');
+assert.equal(r.moaRequestBlocked(rec({ moa: { status: 'Not requested', submissions: [{ delivery: { id: 'm' } }] } }), NOW), 'An MOA was already released. Request an MOA revision instead.');
+t.pass('moaRequestBlocked messages');
+
+// revision gates
+const out = over => rec({ moa: { status: 'MOA released', submissions: [{ delivery: { id: 'm' } }], revisionRequests: [], ...over } });
+assert.equal(r.moaRevisionBlocked(out(), NOW), undefined);
+assert.ok(r.moaRevisionBlocked(rec(), NOW));
+assert.ok(r.moaRevisionBlocked(out(), NOW + 40 * DAY));
+assert.ok(r.moaRevisionBlocked(out({ revisionRequests: [{ status: 'open' }] }), NOW));
+assert.equal(r.moaRevisionBlocked(out({ revisionRequests: [{ status: 'done' }] }), NOW), undefined);
+t.pass('moaRevisionBlocked');
+
+// prefill from the delivered proposal, not the working fields
+const draft = rec({ fields: { ...fields, company: 'Edited Later', addressee: 'Someone Else' } });
+assert.deepEqual(r.prefillMoaFields(draft), { company: 'Benguet State University', address: 'La Trinidad, Benguet', signatory: 'Dr. Maria Cruz', designation: 'University President', effectiveDate: '' });
+t.pass('prefill');
+console.log(t.checks.length + ' checks passed');
