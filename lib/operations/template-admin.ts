@@ -64,7 +64,7 @@ export async function publishTemplate(user:Staff,input:unknown){
   let changed=false;
   const published=await transaction(async()=>{
     await db.lock('templates'); // two administrators publishing together: the second sees the first's hash and gets a 409
-    const staged=await templateStage(user,body.id);if(staged.state==='published')return staged.template;
+    const staged=await templateStage(user,body.id);if(body.kind&&body.kind!==(staged.template.kind||'proposal'))throw new AppError('This upload is a '+(staged.template.kind==='moa'?'MOA':'proposal')+' template. Reload and publish it from its own section.',409);if(staged.state==='published')return staged.template;
     const current=(await (staged.template.kind==='moa'?moaCatalog():catalog())).find(template=>template.id===staged.template.id);
     if((current?.sourceHash||null)!==staged.expectedHash)throw new AppError('Another administrator updated this template. Upload and review again.',409);
     if(current)await db.run('INSERT INTO template_versions (id,template_id,data,state,actor_id,at) VALUES (?,?,?,?,?,?)',randomUUID(),current.id,JSON.stringify({template:current}),'previous',user.id,new Date().toISOString());

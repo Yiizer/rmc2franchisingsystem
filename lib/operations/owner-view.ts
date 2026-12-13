@@ -218,7 +218,7 @@ export async function ownerIntakeResult(record:InquiryRecord){
 export const ownerDescription=(template:CatalogTemplate)=>{const text=templateDescription(template);return text.endsWith('Preview this template for its benefits, rates and eligibility.')?`${template.family} · ${template.variant}. Franchising will confirm the benefits and rates in your proposal.`:text;};
 /** Family and variant drive the picker's category chips and card titles (PO 2026-12-12); still no file, source id, hash or template text. */
 export async function ownerMoaTemplates():Promise<{id:string;name:string;family:string;variant:string;description:string}[]>{
-  return (await moaCatalog()).filter(template=>template.active).map(template=>({id:template.id,name:template.name,family:template.family,variant:template.variant,description:template.description||ownerDescription(template)}));
+  return (await moaCatalog()).filter(template=>template.active).map(template=>({id:template.id,name:template.name,family:template.family,variant:template.variant,description:template.description||`${template.family} · ${template.variant}. Franchising prepares this MOA from your released proposal.`}));
 }
 export async function ownerTemplates():Promise<{id:string;name:string;family:string;variant:string;description:string}[]>{
   return (await catalog()).filter(template=>template.active).map(template=>({id:template.id,name:template.name,family:template.family,variant:template.variant,description:ownerDescription(template)}));
