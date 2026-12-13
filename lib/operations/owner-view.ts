@@ -82,7 +82,7 @@ export function ownerMoaDto(record:InquiryRecord,state:ClientState,now=Date.now(
     revisionRequests:[...(track?.revisionRequests||[])].reverse().map(item=>({id:item.id,at:item.at,items:item.items.map(key=>({key,label:MOA_REVISION_ITEMS.find(entry=>entry.key===key)?.label||key})),note:item.note,template:item.templateName||null,status:item.status==='open'?(state.state==='archived'||record.closure?'lapsed' as const:'open' as const):item.status==='cancelled'?'lapsed' as const:item.status==='closed'?'closed' as const:'done' as const,closedReason:item.status==='closed'?item.closedReason||null:null,doneAt:item.doneAt||(item.status==='closed'?item.closedAt:undefined)||null,fromVersion:item.fromVersion,doneVersion:item.doneVersion??null})),
     canCancel:hasActiveMoa(record)&&!released,canRequestRevision:!moaRevisionBlocked(record,now),
     defaultSignatory:fill.signatory,defaultDesignation:fill.designation,
-    suggestedTemplateId:suggestedMoaTemplate(proposalTemplate,moas)?.id||null,currentTemplateId:released?track?.templateId||null:null
+    suggestedTemplateId:suggestedMoaTemplate(proposalTemplate,moas)?.id||null,currentTemplateId:released?lastDelivered?.generated.templateId||null:null
   };
 }
 export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.now(),viewer?:string,moas:CatalogTemplate[]=[]):OwnerClient{
@@ -213,8 +213,8 @@ export async function ownerProposalFile(user:Staff,id:string){
 /** The released MOA PDF only (never a draft or one awaiting approval). */
 export async function ownerMoaFile(user:Staff,id:string){
   const record=await ownedRecord(user,id),sent=record.moa?.submissions?.filter(item=>item.delivery).at(-1);
-  if(!sent?.generated.pdf)throw notFound();
-  return {record,storage:sent.generated.pdf,name:sent.delivery!.filename};
+  if(!sent?.generated.pdf)throw new AppError('No MOA has been released for this client.',404);
+  return {record,storage:sent.generated.pdf,name:sent.delivery!.filename||'MOA.pdf'};
 }
 export async function ownerReportFile(user:Staff,id:string,reportId:string){
   const record=await ownedRecord(user,id),report=record.progressReports?.find(item=>item.id===reportId);

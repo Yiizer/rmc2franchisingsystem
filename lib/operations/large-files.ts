@@ -27,6 +27,21 @@ const SIGNED_SECONDS = 60;
 const clean = (value: string) => value.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, '').trim();
 /** Storage-safe file name that keeps the extension (the routes check it). */
 const safeName = (name: string) => clean(name).replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+/, '').slice(-100).replace(/[. ]+$/, '') || 'file';
+/**
+ * Download file name for signed links (?download=).
+ * MOA names keep spaces and stay anchored at the head ('RMC2 - MOA - ...') so the prefix is never sliced off;
+ * every other file (proposals, uploads, attachments) keeps safeName() unchanged.
+ */
+const downloadName = (name: string) => {
+  const trimmed = clean(name);
+  if (!trimmed.startsWith('RMC2 - MOA - ')) return safeName(name);
+  const sanitized = trimmed.replace(/[^A-Za-z0-9._ -]+/g, '_').replace(/^[._ ]+/, '').replace(/[. ]+$/, '');
+  if (sanitized.length <= 100) return sanitized || 'file';
+  const dot = sanitized.lastIndexOf('.');
+  const ext = dot > 0 && sanitized.length - dot <= 10 ? sanitized.slice(dot) : '';
+  const stem = (ext ? sanitized.slice(0, dot) : sanitized).slice(0, 100 - ext.length).replace(/[. -]+$/, '');
+  return (stem + ext) || 'file';
+};
 const UPLOAD_ID = /^(\d{13})-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/([A-Za-z0-9._-]{1,100})$/;
 const userFolder = (user: Staff) => UP + '/' + user.id;
 const TYPES: Record<string, string> = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', eml: 'message/rfc822' };
@@ -121,7 +136,7 @@ export async function openPrivateFile(user: Staff, inquiryId: string, kind: stri
     if (stat && stat.size > DIRECT_LIMIT) {
       const signed = await store.signedDownloadUrl(key, SIGNED_SECONDS);
       await logFileAccess(user, inquiryId, kind);
-      return { url: attachment ? signed + (signed.includes('?') ? '&' : '?') + 'download=' + encodeURIComponent(safeName(name)) : signed };
+      return { url: attachment ? signed + (signed.includes('?') ? '&' : '?') + 'download=' + encodeURIComponent(downloadName(name)) : signed };
     }
   }
   const bytes = await store.get(key);
@@ -137,5 +152,5 @@ export async function bytesOrLink(bytes: Buffer, contentType: string, name: stri
   await sweep(store, now);
   await store.put(key, bytes, { contentType, mode: 'create' });
   const signed = await store.signedDownloadUrl(key, SIGNED_SECONDS);
-  return { url: attachment ? signed + (signed.includes('?') ? '&' : '?') + 'download=' + encodeURIComponent(safeName(name)) : signed };
+  return { url: attachment ? signed + (signed.includes('?') ? '&' : '?') + 'download=' + encodeURIComponent(downloadName(name)) : signed };
 }

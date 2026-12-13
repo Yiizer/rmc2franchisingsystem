@@ -4,7 +4,7 @@ import { authenticate, createAccount, resetPassword, unlockAccount, updateAccoun
 import { completePasswordReset, requestPasswordReset } from '@/lib/operations/password-reset';
 import { assertItAdminRoute, assertOwnerScopedRoute } from '@/lib/operations/scope-guard';
 import { canManageTemplates, canSeeItConsole, isOwnerScoped } from '@/lib/operations/permissions';
-import { claimReminderSlot, runClaimedReminders, staffProtectionReminders, listOwnerClients, ownerBootstrap, ownerClient, ownerIntakeResult, ownerProposalFile, ownerReportFile, ownerTemplates, ownerMoaTemplates } from '@/lib/operations/owner-view';
+import { claimReminderSlot, runClaimedReminders, staffProtectionReminders, listOwnerClients, ownerBootstrap, ownerClient, ownerIntakeResult, ownerMoaFile, ownerProposalFile, ownerReportFile, ownerTemplates, ownerMoaTemplates } from '@/lib/operations/owner-view';
 import { setInquiryOwner } from '@/lib/operations/owners';
 import { getOrganizationList } from '@/lib/operations/organization-list';
 import { answerDetails } from '@/lib/operations/owner-details';
@@ -100,6 +100,7 @@ async function ownerGet(request:NextRequest,route:string[],user:Staff):Promise<N
   if(route.length===1)return response({clients:await listOwnerClients(user)});
   if(route.length===2)return response({client:await ownerClient(user,route[1])});
   if(route[2]==='proposal'){const file=await ownerProposalFile(user,route[1]);return await storedFile(user,route[1],'owner-proposal',file.storage,'application/pdf',file.name,request.nextUrl.searchParams.get('download')==='1');}
+  if(route[2]==='moa'){const file=await ownerMoaFile(user,route[1]);return await storedFile(user,route[1],'owner-moa',file.storage,'application/pdf',file.name,request.nextUrl.searchParams.get('inline')!=='1');}
   const file=await ownerReportFile(user,route[1],route[3]);return await storedFile(user,route[1],'owner-progress-report',file.attachment.storage,file.attachment.mime,file.attachment.filename);
 }
 export async function GET(request:NextRequest,context:Context){const ctx:Failing={method:'GET',route:[]};try{
@@ -149,6 +150,7 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
   // Templates page of a Division Head / SOA: reached only through ownerGet above (names and descriptions). Staff and the Admin never use it.
   // Keep this AFTER the ownerGet dispatch above: owners are answered there, so only non-owner roles can reach this 403.
   if(route[0]==='my-templates'||route[0]==='my-moa-templates')throw new AppError('Only a Division Head or SOA can use this page.',403);
+  if(route[0]==='my-clients'&&route[2]==='moa'&&route.length===3)throw new AppError('Only the Division Head or SOA who owns this client can download this MOA.',403);
   if(route[0]==='moa-templates'&&route.length===1){if(isOwnerScoped(user))throw new AppError('Your account cannot use this part of the workspace.',403);return response({templates:(await moaCatalog()).filter(template=>template.active||canManageTemplates(user)).map(({id,name,family,variant,sector,sourceName,sourceId,sourceHash,placeholders,warnings,annualOnly,active,kind,proposalTemplateIds,description,updatedAt,updatedBy})=>({id,name,family,variant,sector,sourceName,sourceId,sourceHash,placeholders,warnings,annualOnly,active,kind,proposalTemplateIds,description,updatedAt,updatedBy}))});}
   if(route[0]==='my-team'&&route.length===1)return response(await listTeam(user)); // Division Head only; an SOA passes the whitelist and gets 403 here
   if(route[0]==='email-templates'&&route.length===1)return response(await getEmailTemplates(user));

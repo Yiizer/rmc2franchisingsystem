@@ -38,8 +38,18 @@ assert.equal(r.moaFileName({ ...base, branch: '' }), 'RMC2 - MOA - DIV4 - TOTAL 
 for (const division of ['Unconfirmed', 'Unassigned', '', undefined]) assert.ok(!r.moaFileName({ ...base, division }).includes('DIV'), String(division));
 assert.equal(r.moaDivisionCode('Division 4'), 'DIV4');
 assert.equal(r.moaDivisionCode('Unconfirmed'), '');
-const long = r.moaFileName({ ...base, company: 'x'.repeat(90) }).split(' - ')[5];
-assert.equal(long, 'X'.repeat(60));
+const longFull = r.moaFileName({ ...base, company: 'x'.repeat(90) });
+assert.ok(longFull.length <= 100, 'whole MOA file name stays <= 100 chars: ' + longFull.length);
+assert.ok(longFull.startsWith('RMC2 - MOA - DIV4 - ANTIPOLO - TOTAL CORPOSHIELD - '));
+assert.ok(longFull.endsWith(' - 0001.pdf'));
+assert.equal(longFull.split(' - ')[5], 'X'.repeat(38));
+const longRev = r.moaFileName({ ...base, company: 'x'.repeat(90), revision: 2 });
+assert.ok(longRev.length <= 100 && longRev.startsWith('RMC2 - MOA - ') && longRev.endsWith(' - 0001 - REV002.pdf'));
+const longNoDivBranch = r.moaFileName({ division: '', branch: '', family: 'BureauHealth', company: 'x'.repeat(90), number: 1, revision: 0 });
+assert.ok(longNoDivBranch.length <= 100);
+assert.equal(longNoDivBranch.split(' - ')[3], 'X'.repeat(60), '60-char account cap stays an upper bound when room allows');
+const longestReal = r.moaFileName({ division: 'Division 1', branch: 'Cebu APM Centrale', family: 'Total CorpoHealthCheck', company: 'x'.repeat(90), number: 12, revision: 1 });
+assert.ok(longestReal.length <= 100 && longestReal.startsWith('RMC2 - MOA - DIV1 - CEBU APM CENTRALE - TOTAL CORPOHEALTHCHECK - ') && longestReal.endsWith(' - 0012 - REV001.pdf'));
 assert.equal(r.moaFileName({ ...base, company: 'A/B: "C"' }).split(' - ')[5], 'AB C');
 t.pass('file name');
 

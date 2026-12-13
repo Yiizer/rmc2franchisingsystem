@@ -33,13 +33,22 @@ export function moaDivisionCode(division?: string): string {
   return number ? 'DIV' + Number(number) : '';
 }
 
+export const MOA_FILENAME_MAX = 100;
+const MOA_ACCOUNT_MAX = 60;
 const clean = (value = '') => value.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim();
 export function moaFileName(input: { division?: string; branch?: string; family: string; company: string; number: number; revision: number }): string {
-  const parts = [
-    'RMC2', 'MOA', moaDivisionCode(input.division), clean(input.branch), clean(input.family), clean(input.company).slice(0, 60).trim(),
-    String(input.number).padStart(4, '0') + (input.revision > 0 ? ' - REV' + String(input.revision).padStart(3, '0') : '')
-  ].filter(Boolean);
-  return parts.join(' - ').toUpperCase() + '.pdf';
+  const head = ['RMC2', 'MOA', moaDivisionCode(input.division), clean(input.branch), clean(input.family)].filter(Boolean).join(' - ').toUpperCase();
+  const tail = String(input.number).padStart(4, '0') + (input.revision > 0 ? ' - REV' + String(input.revision).padStart(3, '0') : '');
+  const ext = '.pdf';
+  const maxHead = MOA_FILENAME_MAX - 3 - tail.length - ext.length;
+  const safeHead = head.length > maxHead ? head.slice(0, Math.max(0, maxHead)).trim() : head;
+  const company = clean(input.company).toUpperCase();
+  // Cap account name at 60 chars and shorten it further when needed so the whole filename stays <= 100 chars,
+  // preserving the 'RMC2 - MOA - ' prefix and running number / revision suffix.
+  const fixedWithCompany = safeHead.length + 3 + 3 + tail.length + ext.length;
+  const budget = Math.min(MOA_ACCOUNT_MAX, Math.max(0, MOA_FILENAME_MAX - fixedWithCompany));
+  const account = company && budget > 0 ? company.slice(0, budget).trim() : '';
+  return [safeHead, account, tail].filter(Boolean).join(' - ') + ext;
 }
 
 /** Starting values for the MOA, from the proposal that was released to the owner. */

@@ -4,7 +4,7 @@ import type { Staff } from './types';
 
 // Division Heads and SOAs may call ONLY these routes (whitelist). Everything else, including every route added in the future, answers 403 for them
 // without touching any data. The route handler calls assertOwnerScopedRoute right after sign-in, before any lookup.
-//   GET   bootstrap | sample-form | pdf-worker | my-clients | my-clients/:id | my-clients/:id/proposal | my-clients/:id/report/:reportId | my-team | my-templates | my-moa-templates (names and descriptions only)
+//   GET   bootstrap | sample-form | pdf-worker | my-clients | my-clients/:id | my-clients/:id/proposal | my-clients/:id/moa | my-clients/:id/report/:reportId | my-team | my-templates | my-moa-templates (names and descriptions only)
 //   POST  logout | account-settings | notifications | intake | intake-fields | owner-details (answer an open details request) | my-clients/:id/progress-report | my-clients/:id/revision-request | my-clients/:id/moa-request | my-clients/:id/moa-cancel | my-clients/:id/bor (send a BOR, PO 2026-12-13) | push/subscribe|unsubscribe|mute (own phone only)
 //         my-team/create | my-team/:id/deactivate | my-team/:id/reset-password | my-team/:id/branch (pass the whitelist for both owner roles; division-team.ts answers 403 unless the caller is a Division Head)
 //   GET   push (own phone settings)
@@ -15,7 +15,7 @@ export function ownerRouteAllowed(method:'GET'|'POST',route:string[]):boolean{
     if(route.length===1)return ['bootstrap','sample-form','pdf-worker','my-clients','push','my-team','my-templates','my-moa-templates'].includes(a);
     if(a!=='my-clients'||!segment(b))return false;
     if(route.length===2)return true;
-    if(route.length===3)return c==='proposal';
+    if(route.length===3)return ['proposal','moa'].includes(c);
     return route.length===4&&c==='report'&&segment(d);
   }
   if(route.length===1)return ['logout','account-settings','notifications','intake','intake-fields','problem-reports','owner-details'].includes(a);

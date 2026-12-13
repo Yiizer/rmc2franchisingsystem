@@ -81,10 +81,18 @@ await local.put('inquiries/x/small.pdf', bytes(MB), { contentType: 'application/
 assert.ok('bytes' in await large.openPrivateFile(cryssa, 'INQ-X', 'source', 'inquiries/x/small.pdf', 'small.pdf', true));
 const link = await large.openPrivateFile(cryssa, 'INQ-X', 'source', 'inquiries/x/big.pdf', 'Big form (v2).pdf', true);
 assert.equal(link.url, 'https://storage.example.test/sign/inquiries/x/big.pdf?token=t&expires=60&download=Big_form_v2_.pdf');
+const propLink = await large.openPrivateFile(dh, 'INQ-X', 'owner-proposal', 'inquiries/x/big.pdf', 'Proposal - Acme Corp (v1).pdf', true);
+assert.equal(propLink.url, 'https://storage.example.test/sign/inquiries/x/big.pdf?token=t&expires=60&download=Proposal_-_Acme_Corp_v1_.pdf');
+const moaName = 'RMC2 - MOA - DIV4 - ANTIPOLO - TOTAL CORPOSHIELD - BENGUET STATE UNIVERSITY - 0001.pdf';
+const moaLink = await large.openPrivateFile(dh, 'INQ-X', 'owner-moa', 'inquiries/x/big.pdf', moaName, true);
+assert.equal(new URL(moaLink.url).searchParams.get('download'), moaName);
+const overMoaName = 'RMC2 - MOA - DIV4 - ANTIPOLO - TOTAL CORPOSHIELD - ' + 'A'.repeat(80) + ' - 0001.pdf';
+const overMoaDownload = new URL((await large.openPrivateFile(dh, 'INQ-X', 'owner-moa', 'inquiries/x/big.pdf', overMoaName, true)).url).searchParams.get('download');
+assert.ok(overMoaDownload.length <= 100 && overMoaDownload.startsWith('RMC2 - MOA - ') && overMoaDownload.endsWith('.pdf'), overMoaDownload);
 assert.ok(!(await large.openPrivateFile(cryssa, 'INQ-X', 'pdf', 'inquiries/x/big.pdf', 'big.pdf', false)).url.includes('download='));
-assert.equal(Number((await t.db.get('SELECT COUNT(*) AS n FROM file_access')).n), before + 3);
+assert.equal(Number((await t.db.get('SELECT COUNT(*) AS n FROM file_access')).n), before + 6);
 await reject(large.openPrivateFile(cryssa, 'INQ-X', 'pdf', 'inquiries/x/none.pdf', 'none.pdf', false));
-t.pass('Downloads up to 4 MB come back as bytes; larger ones as a 60-second signed link (named for downloads); every access is logged; missing files fail');
+t.pass('Downloads up to 4 MB come back as bytes; larger ones as a 60-second signed link (MOA names keep spaces and prefix; other files keep safeName); every access is logged; missing files fail');
 
 assert.ok('bytes' in await large.bytesOrLink(Buffer.alloc(MB), 'application/pdf', 'a.pdf', true));
 const parked = await large.bytesOrLink(Buffer.alloc(5 * MB), 'application/pdf', 'attachment.pdf', true);
