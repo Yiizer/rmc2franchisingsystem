@@ -80,6 +80,17 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## MOA, Stage A: MOA templates 2026-12-13 (commits `b5fb0ee`..`84463a2` on branch `portal-round`, live on deployment `rmc2-preview-8y5et6s0u`, aliased to rmc2-test)
+
+- **Built** (plan `docs/superpowers/plans/2026-12-13-moa-flow.md`, Tasks 1–3):
+  - MOA types and rules.
+  - The 10 MOA templates were imported into their own catalog (M001–M010, paired with the proposal plans). They fill the account name, address, signatory, designation, effective date and signing month. Signatures, `___DAY`, witness and notary lines stay blank.
+  - The Head's Templates page has an MOA templates section with upload, replace, retire and Word download, plus "Used for proposals".
+  - Division Heads and SOAs get MOA names and descriptions only. Proposal lists never show MOAs.
+- **Checked locally:** `test-moa-rules`, `test-moa-documents` (10 templates filled, PDF render), `test-moa-templates` (8, QA server), template and role regressions, typecheck, lint (0 errors), theme check and `next build`. All 11 MOA files are traced into the API bundle. Each task had a spec and quality review.
+- **Online read-only smoke check (signed out):** home 200, manifest 200; bootstrap, moa-templates and my-moa-templates return 401. There are no TEST credentials on this Mac, so "moa-templates returns 10 on TEST" was not checked signed in.
+- No database migration: MOA overrides use the existing `template_overrides` table.
+
 ## Monitoring employee view: own dates and plain wording 2026-12-13 (commits `ca46e99`..`6d1888e` on branch `portal-round`, live on deployment `rmc2-preview-9n2nq6ss7`, aliased to rmc2-test)
 
 - **Built** (plan `docs/superpowers/plans/2026-12-13-employee-view-periods.md`):
