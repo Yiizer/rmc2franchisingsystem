@@ -270,6 +270,9 @@ p.pd-hint.pd-fill{display:flex;align-items:center;justify-content:center;text-al
  .pd-card-head{flex-wrap:wrap}
  .pd-detail-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
  .pd-table.pd-timing{min-width:400px}
+ .pd-table.pd-timing thead th.pd-avg-h,.pd-dialog .pd-table.pd-timing thead th.pd-avg-h{width:84px}
+ .pd-table.pd-timing thead th:nth-child(2){width:46px}
+ .pd-table.pd-timing thead th:nth-child(4){width:36px}
  .pd-tl-events li{grid-template-columns:14px minmax(0,1fr);row-gap:0}
  .pd-tl-events li>:nth-child(n+3){grid-column:2}
 }

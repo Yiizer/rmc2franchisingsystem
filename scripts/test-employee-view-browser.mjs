@@ -19,6 +19,8 @@ if (!/^http:\/\/(127\.0\.0\.1|localhost):(5190|5194|5195)$/.test(base)) {
 }
 const executablePath = process.env.RMC2_BROWSER_EXECUTABLE || '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser';
 const data = path.resolve(process.env.RMC2_DATA_DIR || 'test-results/employee-view/qa-data');
+const rel = path.relative(path.resolve('test-results'), data);
+if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('RMC2_DATA_DIR must be inside test-results/ (this script rewrites inquiry data): ' + data);
 const out = path.resolve('test-results/employee-view');
 mkdirSync(out, { recursive: true });
 const pass = msg => console.log('PASS ' + msg);
@@ -119,7 +121,16 @@ try {
       wide: [...d.querySelectorAll('*')].filter(e => e.getBoundingClientRect().right > r.right + 1).slice(0, 6).map(e => e.tagName + '.' + e.className) }; });
   assert.ok(o.right <= o.vw && o.dlg <= 0 && o.scroll <= 0 && !o.wide.length, 'no horizontal scroll in the employee view at 390px: ' + JSON.stringify(o));
   await page.screenshot({ path: path.join(out, 'employee-view-phone.png') });
+  const nameWidth = scope => page.evaluate(sel => Math.round(document.querySelector(sel + ' .pd-timing tbody tr th').getBoundingClientRect().width), scope);
+  // The all-employees list inside the dialog (the "All employees" back button), then the card behind it.
+  await dialog.getByRole('button', { name: 'All employees' }).click();
+  await dialog.locator('.pd-timing tbody tr th').first().waitFor();
+  const dlgW = await nameWidth('.pd-dialog');
+  assert.ok(dlgW >= 80, 'Employee cell is readable in the dialog at 390px: ' + dlgW);
   await dialog.getByRole('button', { name: 'Close' }).click();
+  const cardW = await nameWidth('.pd-scroll:not(.pd-detail)');
+  assert.ok(cardW >= 80, 'Employee cell is readable in the card at 390px: ' + cardW);
+  console.log('name cell widths at 390px: card ' + cardW + ', dialog ' + dlgW);
   pass('No horizontal scroll in the employee view at 390px');
 
   // PDF: the two columns are not cut.
