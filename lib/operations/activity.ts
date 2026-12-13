@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { assertClientReady } from './client-service';
 import { isClientArchived, isRegistered } from './client-rules';
 import { AppError, allUsers, db, inquiry, lockInquiryRows, notify, persist, transaction } from './database';
-import { hasActiveMoa, moaWorkable } from './moa-state';
+import { MOA_WORKABLE, hasActiveMoa, moaWorkable } from './moa-state';
 import { jsonBool, jsonText } from './sql-dialect';
 import { canPrepareProposal, canEditInquiry, canTakeOver } from './types';
 import type { HandoverRequest, InquiryActivity, InquiryRecord, Staff } from './types';
@@ -15,7 +15,7 @@ export const HANDOVER_COOLDOWN_MS=5*60000;
 const HANDOVER_REQUEST_LIFE_MS=60*60000;
 const activitySchema=z.object({tab:z.string().uuid(),action:z.enum(['poll','start','heartbeat','leave','request-handover','dismiss-handover','take-over']),targetUserId:z.string().min(1).max(100).optional()}).strict();
 const ACTIVE_STATUSES="('New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Revision requested','Supervisor editing')";
-const MOA_WORKABLE_STATUSES="('MOA requested','Preparing MOA','MOA needs correction','MOA revision requested')";
+const MOA_WORKABLE_STATUSES=`(${MOA_WORKABLE.map(status=>`'${status}'`).join(',')})`;
 /** SQL filter matching inquiries with live workable proposal or MOA work. */
 const activeInquiryWhere=(col:string)=>`(${jsonText(db,col,'status')} IN ${ACTIVE_STATUSES} OR (${jsonText(db,col,'status')}='Sent' AND ${jsonText(db,col,'moa','status')} IN ${MOA_WORKABLE_STATUSES}))`;
 /** Proposal editing or workable MOA preparation on a released proposal. */
@@ -96,8 +96,8 @@ export async function colleagueHolding(id:string,user:Pick<Staff,'id'>){
   return (await activeInquiryActivity(id)).find(row=>row.inquiryId===id&&row.userId!==user.id);
 }
 
-export async function requireInquiryHandler(id:string,user:Staff){
-  await assertClientReady(await inquiry(id),true,true);
+export async function requireInquiryHandler(id:string,user:Staff,allowActiveMoa=false){
+  await assertClientReady(await inquiry(id),true,true,false,allowActiveMoa);
   if(db.inTransaction())await db.lock('lease:'+id); // a start for this inquiry must not slip in between this check and the caller's commit
   const owner=(await activeInquiryActivity(id)).find(row=>row.inquiryId===id);
   if(!owner)throw new AppError('Start handling this inquiry before making changes. Your previous handling session may have expired.',423);
@@ -127,6 +127,7 @@ export async function updateInquiryActivity(id:string,user:Staff,session:string,
     if(body.action==='take-over'||body.action==='start')await lockInquiryRows([id]);
     await db.lock('lease:'+id); // exclusive handling: start/leave/heartbeat for one inquiry run one at a time
     const record=await inquiry(id),now=new Date().toISOString();
+    const allowActiveMoa=record.status==='Sent'&&moaWorkable(record);
     // Heartbeats arrive every 10 s from every open tab: tidy up on start/leave/handover actions, and only throttled on heartbeats.
     if(body.action==='heartbeat')await pruneActivityThrottledInTransaction();else if(body.action!=='poll')await pruneActivity();
     // Releasing (or starting fresh) answers any open handover requests addressed to this user, so old ones never reappear.
@@ -134,14 +135,14 @@ export async function updateInquiryActivity(id:string,user:Staff,session:string,
     if(body.action==='leave')await db.run('DELETE FROM inquiry_activity WHERE session=? AND tab=? AND inquiry_id=? AND user_id=?',session,body.tab,id,user.id);
     if(body.action==='start'||body.action==='heartbeat'){
       if(!canPrepareProposal(user))throw new AppError('Employee or supervisor access is required.',403);
-      if(body.action==='start')await assertClientReady(record,true,true);
+      if(body.action==='start')await assertClientReady(record,true,true,false,allowActiveMoa);
       if(!canHandle(user,record)){
         if(body.action==='start')throw new AppError('This proposal is not available for editing by your account.',403);
         await db.run('DELETE FROM inquiry_activity WHERE session=? AND tab=? AND user_id=?',session,body.tab,user.id);
       }else if(body.action==='start'){
-        await assertClientReady(record,true,true);
+        await assertClientReady(record,true,true,false,allowActiveMoa);
         const owner=(await activeInquiryActivity(id)).find(row=>row.inquiryId===id);
-        if(owner&&owner.userId!==user.id)await requireInquiryHandler(id,user);
+        if(owner&&owner.userId!==user.id)await requireInquiryHandler(id,user,allowActiveMoa);
         // Starting converts a reservation made for this user into a real lease.
         await db.run("DELETE FROM inquiry_handover WHERE inquiry_id=? AND kind='reserve' AND user_id=?",id,user.id);
         await claimLease(id,user,session,body.tab,now);
@@ -176,7 +177,7 @@ export async function updateInquiryActivity(id:string,user:Staff,session:string,
         if(!canTakeOver(user))throw new AppError('Only a supervisor can take over an inquiry.',403);
         const target=body.targetUserId&&body.targetUserId!==user.id?users.find(person=>person.id===body.targetUserId):user;
         if(!target||!target.active||!canPrepareProposal(target)||!canHandle(target,record))throw new AppError('Choose an active employee or supervisor who can prepare this proposal.',422);
-        await assertClientReady(record,true,true);
+        await assertClientReady(record,true,true,false,allowActiveMoa);
         if(!owner)throw new AppError('Nobody is handling this inquiry right now. Start handling it, or ask the employee to.',409);
         if(owner.userId===user.id)throw new AppError(owner.reserved?'This inquiry is already reserved for you. Choose Start handling.':'You already hold this inquiry.',409);
         if(owner.userId===target.id)throw new AppError(`${target.name} already holds this inquiry.`,409);

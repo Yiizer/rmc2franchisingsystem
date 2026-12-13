@@ -15,9 +15,9 @@ assert.match(base,/^http:\/\/(?:127\.0\.0\.1|localhost):(5190|5194|5195)$/,'Use 
 const out=path.resolve('test-results/client-protection'),data=path.resolve(process.env.RMC2_DATA_DIR||path.join(out,'qa-data'));
 assert.notEqual(data,path.resolve('.data'),'Never run this against the working .data directory.');
 await mkdir(out,{recursive:true});
-for(const name of ['types','permissions','company-names','organizations','client-rules']){
+for(const name of ['types','permissions','company-names','organizations','moa-state','client-rules']){
   const source=await readFile('lib/operations/'+name+'.ts','utf8');
-  await writeFile(path.join(out,name+'.mjs'),ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText.replaceAll("'./types'","'./types.mjs'").replaceAll("'./permissions'","'./permissions.mjs'").replaceAll("'./company-names'","'./company-names.mjs'").replaceAll("'./organizations'","'./organizations.mjs'"));
+  await writeFile(path.join(out,name+'.mjs'),ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText.replaceAll("'./types'","'./types.mjs'").replaceAll("'./permissions'","'./permissions.mjs'").replaceAll("'./company-names'","'./company-names.mjs'").replaceAll("'./organizations'","'./organizations.mjs'").replaceAll("'./moa-state'","'./moa-state.mjs'"));
 }
 const {CLIENT_PROTECTION_MS,clientState,isClientArchived,isRegistered,normalizeClient,protectionDaysLeft}=await import(pathToFileURL(path.join(out,'client-rules.mjs')));
 const checks=[],sessions={};let database;

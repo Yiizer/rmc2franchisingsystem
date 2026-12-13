@@ -227,6 +227,11 @@ const monBefore = await call('emerson', 'monitoring/proposals/employee?user=crys
   ok('attachMoa checks lease before PDF inspection (423 instead of 400)');
 
   await startHandling('cryssa', rec.id);
+  const oversized = Buffer.alloc(15 * 1024 * 1024 + 1, 0x20);
+  oversized.write('%PDF-1.4\n', 0, 'latin1');
+  const tooLargeErr = await attachMoa('cryssa', rec, oversized, '[TEST] too-large.pdf', 400);
+  ok('attachMoa refuses PDFs over 15 MB', tooLargeErr.error === 'The PDF must be 15 MB or smaller.');
+
   const pdf = await textPdf('readable');
   rec = await attachMoa('cryssa', rec, pdf, '[TEST] Final MOA.pdf');
   ok('attachMoa stores attached PDF with text=yes and label Attached MOA',
@@ -286,6 +291,33 @@ const monBefore = await call('emerson', 'monitoring/proposals/employee?user=crys
     (await notices('zeo', rec.id, 'MOA awaiting approval')).length === 0 &&
     (await notices('zeo', rec.id, 'Released without a second approval')).length === 1 &&
     (await notices('emerson', rec.id, 'Released without a second approval')).length === 0);
+
+  // Own work by an approving Supervisor (not the Head) via self-release.
+  let sup = await releasedClient('sup-self-release');
+  sup = await requestMoa(sup.id);
+  await startHandling('zeo', sup.id);
+  sup = await moaAct('zeo', sup, 'save', { fields: sup.moa.fields, templateId: sup.moa.templateId });
+  sup = await moaAct('zeo', sup, 'generate');
+  sup = await moaAct('zeo', sup, 'self-release');
+  ok('Approving Supervisor self-releases own MOA directly to MOA released without a second approval',
+    sup.moa.status === 'MOA released' && !!sup.moa.submissions[0].delivery &&
+    (await notices('emerson', sup.id, 'MOA awaiting approval')).length === 0 &&
+    (await notices('emerson', sup.id, 'Released without a second approval')).length === 1 &&
+    (await notices('zeo', sup.id, 'Released without a second approval')).length === 0);
+
+  // Own work through the normal decision route (submit -> approve own v1 via decision, not self-release).
+  let ownDec = await releasedClient('own-decision');
+  ownDec = await requestMoa(ownDec.id);
+  await startHandling('zeo', ownDec.id);
+  ownDec = await moaAct('zeo', ownDec, 'save', { fields: ownDec.moa.fields, templateId: ownDec.moa.templateId });
+  ownDec = await moaAct('zeo', ownDec, 'generate');
+  ownDec = await moaAct('zeo', ownDec, 'submit');
+  ownDec = await moaAct('zeo', ownDec, 'decision', { version: 1, action: 'approve', note: '', flags: [] });
+  ok('Approving Supervisor approves own submitted MOA via normal decision route (own-work audit + other approver notified)',
+    ownDec.moa.status === 'MOA released' && !!ownDec.moa.submissions[0].delivery &&
+    ownDec.history.some(h => h.action === 'Prepared and released MOA v1 — no second approval' && h.actorId === 'zeo') &&
+    (await notices('emerson', ownDec.id, 'Released without a second approval')).length === 1 &&
+    (await notices('zeo', ownDec.id, 'Released without a second approval')).length === 0);
 }
 
 // 5. Owner cancel race vs staff approve (and vs staff submit) -> 409.
@@ -331,13 +363,22 @@ const monBefore = await call('emerson', 'monitoring/proposals/employee?user=crys
     rec.moa.status === 'MOA released' && /BUREAUHEALTH/.test(rec.moa.submissions[0].delivery.filename) && rec.moa.number >= 2);
 }
 
-// 7. Signing month mismatch: set package signingMonth to last month -> approve refuses with the month message.
+// 7. Signing month mismatch: stale signingMonth refuses both self-release (before submit) and decision approve.
 {
   let rec = await releasedClient('signing-month');
   rec = await requestMoa(rec.id);
+  await startHandling('emerson', rec.id);
+  rec = await moaAct('emerson', rec, 'save', { fields: rec.moa.fields, templateId: rec.moa.templateId });
+  rec = await moaAct('emerson', rec, 'generate');
+  edit(rec.id, r => { r.moa.generated.signingMonth = 'January 2020'; });
+  const selfErr = await moaAct('emerson', row(rec.id), 'self-release', {}, 409);
+  ok('Signing month from earlier month -> self-release refuses cleanly without submitting',
+    selfErr.error === 'The month changed since this MOA was generated. Generate it again before approving.' &&
+    row(rec.id).moa.status === 'Preparing MOA' && row(rec.id).moa.submissions.length === 0);
+  await leaveHandling('emerson', rec.id);
+
   await startHandling('cryssa', rec.id);
-  rec = await moaAct('cryssa', rec, 'save', { fields: rec.moa.fields, templateId: rec.moa.templateId });
-  rec = await moaAct('cryssa', rec, 'generate');
+  rec = await moaAct('cryssa', row(rec.id), 'generate');
   rec = await moaAct('cryssa', rec, 'submit');
   edit(rec.id, r => { r.moa.submissions[0].generated.signingMonth = 'January 2020'; });
   const err = await moaAct('emerson', rec, 'decision', { version: 1, action: 'approve', note: '', flags: [] }, 409);
@@ -345,13 +386,20 @@ const monBefore = await call('emerson', 'monitoring/proposals/employee?user=crys
     err.error === 'The month changed since this MOA was generated. Generate it again before approving.');
 }
 
-// 8. Expired protection mid-MOA: lease, save, generate, submit and approve still work.
+// 8. Expired protection mid-MOA: non-MOA paths (progress report) still get 409, while MOA lease/save/generate/submit/approve still work.
 {
   let rec = await releasedClient('expired');
   rec = await requestMoa(rec.id);
   const day = 86400000, iso = offset => new Date(Date.now() + offset).toISOString();
   edit(rec.id, r => { r.protection = { ...r.protection, startedAt: iso(-40 * day), activityAt: iso(-40 * day), expiresAt: iso(-10 * day) }; });
   const expiredProtection = JSON.stringify(row(rec.id).protection);
+
+  const prForm = new FormData();
+  prForm.append('reference', '[TEST] PR-EXPIRED');
+  prForm.append('summary', '[TEST] Progress report filed after protection expired while MOA is active.');
+  const prErr = await call('soa', 'my-clients/' + rec.id + '/progress-report', prForm, 409);
+  ok('Expired protection mid-MOA: owner POST my-clients/:id/progress-report returns 409 (archived refusal preserved)',
+    /archived/i.test(prErr.error) && (row(rec.id).progressReports || []).length === 0);
 
   const started = await startHandling('cryssa', rec.id);
   ok('Expired protection mid-MOA: Employee can still start handling', started.handling === true);
@@ -392,7 +440,8 @@ const monBefore = await call('emerson', 'monitoring/proposals/employee?user=crys
   const pub2 = (await call('emerson', 'template-publish', { id: staged2.id, reviewed: true, kind: 'moa' })).template;
 
   const submitRefused = await moaAct('cryssa', rec, 'submit', {}, 400);
-  ok('Template changed after generate -> submit refuses', /template changed|generate/i.test(submitRefused.error));
+  ok('Template changed after generate -> submit refuses with exact sourceHash message',
+    submitRefused.error === 'The MOA template changed after this draft was generated. Generate the MOA again before submitting.');
 
   // Regenerating picks up the new version and submits cleanly.
   rec = await moaAct('cryssa', rec, 'generate');
@@ -403,7 +452,8 @@ const monBefore = await call('emerson', 'monitoring/proposals/employee?user=crys
   const staged3 = await call('emerson', 'template-upload', stageForm(mutateDocx(baseDocx, 'v3'), { templateId: pub2.id, expectedHash: pub2.sourceHash }), 201);
   await call('emerson', 'template-publish', { id: staged3.id, reviewed: true, kind: 'moa' });
   const approveRefused = await moaAct('emerson', rec, 'decision', { version: 1, action: 'approve', note: '', flags: [] }, 409);
-  ok('Template changed while awaiting approval -> approve refuses (never releases old bytes)', /template changed/i.test(approveRefused.error));
+  ok('Template changed while awaiting approval -> approve refuses (never releases old bytes)',
+    approveRefused.error === 'The MOA template changed after this version was generated. Return it and generate again before approving.');
 }
 
 ok('No outbox emails were created during any MOA step', db.prepare('SELECT COUNT(*) n FROM outbox').get().n === outboxBefore);

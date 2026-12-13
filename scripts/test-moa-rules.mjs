@@ -97,4 +97,14 @@ const c = { moa: { status: 'MOA requested', requests: [{ ...open }], revisionReq
 state.cancelStaleMoa(c); state.cancelStaleMoa({ closure: { kind: 'declined' } });
 assert.equal(c.moa.status, 'MOA requested');
 t.pass('cancelStaleMoa');
+
+// sql-dialect nested jsonText (Postgres -> / ->> and SQLite json_extract)
+const dialect = await t.load('sql-dialect');
+assert.equal(dialect.jsonText('postgres', 'i.data', 'status'), "(i.data->>'status')");
+assert.equal(dialect.jsonText('sqlite', 'i.data', 'status'), "json_extract(i.data,'$.status')");
+assert.equal(dialect.jsonText('postgres', 'i.data', 'moa', 'status'), "(i.data->'moa'->>'status')");
+assert.equal(dialect.jsonText('sqlite', 'i.data', 'moa', 'status'), "json_extract(i.data,'$.moa.status')");
+assert.equal(dialect.jsonText('postgres', 'i.data', 'a', 'b', 'c'), "(i.data->'a'->'b'->>'c')");
+assert.equal(dialect.jsonText('sqlite', 'i.data', 'a', 'b', 'c'), "json_extract(i.data,'$.a.b.c')");
+t.pass('sql-dialect nested jsonText');
 console.log(t.checks.length + ' checks passed');

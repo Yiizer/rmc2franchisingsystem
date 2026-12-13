@@ -29,12 +29,7 @@ const MOA_FIELD_LABELS: Record<keyof MoaFields, string> = {
   designation: 'Designation',
   effectiveDate: 'Effective date',
 };
-const MOA_REQUIRED: [keyof MoaFields, string][] = [
-  ['company', 'Account name'],
-  ['address', 'Address'],
-  ['signatory', 'Signatory'],
-  ['designation', 'Designation'],
-];
+const MOA_REQUIRED: [keyof MoaFields, string][] = (Object.entries(MOA_FIELD_LABELS) as [keyof MoaFields, string][]).filter(([key]) => key !== 'effectiveDate');
 
 function canPrepare(user: Staff) {
   if (!canPrepareProposal(user)) throw new AppError('Use an Employee or Supervisor account to prepare and submit MOAs.', 403);
@@ -119,9 +114,9 @@ export async function saveMoa(id: string, user: Staff, input: unknown): Promise<
     const record = await lockedInquiry(id);
     await lockInquiryRows([id]);
     checkRevision(record, body.revision);
-    await assertClientReady(record, true, true);
+    await assertClientReady(record, true, true, false, true);
     const moa = assertMoaEditable(record);
-    await requireInquiryHandler(id, user);
+    await requireInquiryHandler(id, user, true);
     const changes: { field: string; before: string; after: string }[] = [];
     for (const key of Object.keys(MOA_FIELD_LABELS) as (keyof MoaFields)[]) {
       if ((moa.fields[key] || '') !== body.fields[key]) {
@@ -148,9 +143,9 @@ export async function generateMoa(id: string, user: Staff, revision: number): Pr
   if (!Number.isInteger(revision)) throw new AppError('The request could not be read.', 400);
   const record = await inquiry(id);
   checkRevision(record, revision);
-  await assertClientReady(record);
+  await assertClientReady(record, false, false, false, true);
   const moa = assertMoaEditable(record, 'The submitted MOA version cannot be regenerated.');
-  await requireInquiryHandler(id, user);
+  await requireInquiryHandler(id, user, true);
   if (isAttached(moa.generated)) throw new AppError(ATTACHED_IN_USE, 409);
   const template = moa.templateId ? (await moaCatalog()).find(t => t.id === moa.templateId && t.active) : undefined;
   if (!template) throw new AppError(NO_TEMPLATE, 400);
@@ -163,9 +158,9 @@ export async function generateMoa(id: string, user: Staff, revision: number): Pr
       const fresh = await lockedInquiry(id);
       await lockInquiryRows([id]);
       checkRevision(fresh, revision);
-      await assertClientReady(fresh);
+      await assertClientReady(fresh, false, false, false, true);
       const freshMoa = assertMoaEditable(fresh, 'This MOA was submitted while generation was running.');
-      await requireInquiryHandler(id, user);
+      await requireInquiryHandler(id, user, true);
       if (isAttached(freshMoa.generated)) throw new AppError(ATTACHED_IN_USE, 409);
       const current = freshMoa.templateId ? (await moaCatalog()).find(t => t.id === freshMoa.templateId && t.active) : undefined;
       if (!current || current.id !== template.id || current.sourceHash !== template.sourceHash) {
@@ -207,9 +202,9 @@ export async function attachMoa(id: string, user: Staff, input: { revision: numb
   if (input.file.size > ATTACH_MAX_BYTES) throw new AppError(ATTACH_COPY.tooLarge, 400);
   const early = await inquiry(id);
   checkRevision(early, input.revision);
-  await assertClientReady(early);
+  await assertClientReady(early, false, false, false, true);
   assertMoaEditable(early);
-  await requireInquiryHandler(id, user);
+  await requireInquiryHandler(id, user, true);
   const pdf = await inspectAttachedPdf(input.file, input.signal);
   const key = 'generated/' + randomUUID() + '.pdf';
   const base = attachedBaseName(input.file.name, 'Attached MOA');
@@ -220,9 +215,9 @@ export async function attachMoa(id: string, user: Staff, input: { revision: numb
       const fresh = await lockedInquiry(id);
       await lockInquiryRows([id]);
       checkRevision(fresh, input.revision);
-      await assertClientReady(fresh);
+      await assertClientReady(fresh, false, false, false, true);
       const moa = assertMoaEditable(fresh);
-      await requireInquiryHandler(id, user);
+      await requireInquiryHandler(id, user, true);
       const previous = moa.generated;
       const template = moa.templateId ? (await moaCatalog()).find(item => item.id === moa.templateId) : undefined;
       const at = new Date().toISOString();
@@ -261,9 +256,9 @@ export async function removeMoaAttachment(id: string, user: Staff, input: unknow
     const fresh = await lockedInquiry(id);
     await lockInquiryRows([id]);
     checkRevision(fresh, body.revision);
-    await assertClientReady(fresh);
+    await assertClientReady(fresh, false, false, false, true);
     const moa = assertMoaEditable(fresh);
-    await requireInquiryHandler(id, user);
+    await requireInquiryHandler(id, user, true);
     const previous = moa.generated;
     if (!isAttached(previous)) throw new AppError('No PDF is attached to this MOA.', 409);
     delete moa.generated;
@@ -284,9 +279,9 @@ export async function submitMoa(id: string, user: Staff, revision: number, optio
     const record = await lockedInquiry(id);
     await lockInquiryRows([id]);
     checkRevision(record, revision);
-    await assertClientReady(record);
+    await assertClientReady(record, false, false, false, true);
     const moa = assertMoaEditable(record, 'This MOA has already been submitted.');
-    await requireInquiryHandler(id, user);
+    await requireInquiryHandler(id, user, true);
     const issues = moaFieldIssues(moa.fields);
     if (issues.length) throw new AppError('Resolve these before submission: ' + issues.join('; '), 400);
     if (!moa.generated) throw new AppError('Generate an updated MOA or attach a PDF before submitting.', 400);
@@ -405,7 +400,7 @@ export async function decideMoa(id: string, user: Staff, input: unknown): Promis
     const record = await lockedInquiry(id);
     await lockInquiryRows([id]);
     checkRevision(record, body.revision);
-    await assertClientReady(record, false, body.action === 'return');
+    await assertClientReady(record, false, body.action === 'return', false, true);
     const moa = record.moa;
     const latest = moa?.submissions.at(-1);
     if (!moa || moa.status !== 'MOA awaiting approval' || !latest || latest.version !== body.version || latest.decision) {
