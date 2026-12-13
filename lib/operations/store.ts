@@ -39,6 +39,8 @@ export interface Store {
   tryLock(key: string): Promise<boolean>;
   /** True while the caller is inside transaction()/snapshot() (so lock() is allowed). */
   inTransaction(): boolean;
+  /** Runs a callback outside any active or aborted transaction AsyncLocalStorage scope (e.g. post-response after() callbacks). */
+  outsideTransaction<T>(run: () => T): T;
   /** Closes the connection (tests and shutdown). */
   close(): void | Promise<void>;
 }
@@ -117,6 +119,7 @@ export function createSqliteStore(open: () => DatabaseSync): Store {
     snapshot: async <T>(run: () => Promise<T> | T) => run(),
     lock: async () => {},
     inTransaction,
+    outsideTransaction: run => scopes.exit(run),
     tryLock: async () => true,
     close() { statements.clear(); database?.close(); database = undefined; },
   };

@@ -336,12 +336,19 @@ function MoaDialogs({ work }: { work: MoaWork }) {
   const workable = active && state !== 'MOA awaiting approval';
   const [note, setNote] = useState(''), [flags, setFlags] = useState<string[]>([]), [reason, setReason] = useState('');
   const close = () => { if (!busy) setDialog(''); };
-  if (dialog === 'release' && workable) return <Modal title="Release without a second approval" onClose={close}><div className="ops-pad ops-release-confirm">
-    <p className="ops-message amber" role="note"><TriangleAlert size={18} aria-hidden="true" /><span><b>You’re releasing this MOA without a second approval.</b> You prepared it, so it goes out without review by another approver. The other approvers are told.</span></p>
-    <dl className="ops-release-summary"><div><dt>Client</dt><dd>{fields.company || record.id}</dd></div><div><dt>MOA</dt><dd>{attached ? 'Attached PDF' + (template ? ' · ' + template.name : '') : template?.name || 'Selected template'}</dd></div><div><dt>Released to</dt><dd>{owner ? owner.name + ' · ' + filedByDetail(owner) : 'Division Head / SOA'}</dd></div></dl>
-    <section aria-label="Checks before release"><h3>Checks</h3>{checks.length ? <ul className="ops-release-checks">{checks.map(check => <li key={check}>{check}</li>)}</ul> : <p className="ops-muted">No notes. The MOA details match the released proposal.</p>}</section>
-    <div className="ops-actions"><button type="button" className="ops-btn" disabled={!!busy} onClick={close}>Cancel</button><button type="button" className="ops-btn primary" disabled={!!busy} onClick={() => void work.selfRelease()}>{busy === 'Releasing' ? 'Releasing…' : 'Release'}</button></div>
-  </div></Modal>;
+  if (dialog === 'release' && workable) {
+    const preparerId = record.moa?.generated?.preparedBy && record.moa.generated.preparedBy !== work.user.id
+      ? record.moa.generated.preparedBy
+      : record.moa?.preparedBy && record.moa.preparedBy !== work.user.id
+        ? record.moa.preparedBy
+        : undefined;
+    return <Modal title="Release without a second approval" onClose={close}><div className="ops-pad ops-release-confirm">
+      <p className="ops-message amber" role="note"><TriangleAlert size={18} aria-hidden="true" /><span><b>You’re releasing this MOA without a second approval.</b> {preparerId ? `${staffName(work.users, preparerId)} prepared it; releasing it now skips the second approval.` : 'You prepared it, so it goes out without review by another approver.'} The other approvers are told.</span></p>
+      <dl className="ops-release-summary"><div><dt>Client</dt><dd>{fields.company || record.id}</dd></div><div><dt>MOA</dt><dd>{attached ? 'Attached PDF' + (template ? ' · ' + template.name : '') : template?.name || 'Selected template'}</dd></div><div><dt>Released to</dt><dd>{owner ? owner.name + ' · ' + filedByDetail(owner) : 'Division Head / SOA'}</dd></div></dl>
+      <section aria-label="Checks before release"><h3>Checks</h3>{checks.length ? <ul className="ops-release-checks">{checks.map(check => <li key={check}>{check}</li>)}</ul> : <p className="ops-muted">No notes. The MOA details match the released proposal.</p>}</section>
+      <div className="ops-actions"><button type="button" className="ops-btn" disabled={!!busy} onClick={close}>Cancel</button><button type="button" className="ops-btn primary" disabled={!!busy} onClick={() => void work.selfRelease()}>{busy === 'Releasing' ? 'Releasing…' : 'Release'}</button></div>
+    </div></Modal>;
+  }
   if (dialog === 'return' && latest && state === 'MOA awaiting approval') return <Modal title="Return MOA for correction" onClose={close}><form className="ops-pad" onSubmit={event => { event.preventDefault(); if (note.trim()) void work.returnMoa(note.trim(), flags); }}>
     <p>Tell the preparer what to correct in MOA version {latest.version}.</p>
     <label>Correction note<textarea rows={4} maxLength={10000} required value={note} onChange={event => setNote(event.target.value)} placeholder="A correction note is required." /></label>

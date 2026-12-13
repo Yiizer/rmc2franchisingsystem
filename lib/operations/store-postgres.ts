@@ -371,6 +371,7 @@ export function createPostgresStore(url: string, deps: PostgresStoreDeps = {}): 
       return row[0]?.ok === true;
     },
     inTransaction: () => scopes.getStore()?.active === true,
+    outsideTransaction: run => scopes.exit(run),
     async close() { await sql.end({ timeout: 5 }); },
   };
   return store;

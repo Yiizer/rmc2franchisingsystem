@@ -50,6 +50,10 @@ function moaFieldIssues(fields: MoaFields): string[] {
 }
 const droppableMoa = (moa: MoaTrack, previous?: GeneratedPackage) =>
   isAttached(previous) && previous.pdf && !moa.submissions.some(item => item.generated.pdf === previous.pdf) && moa.generated?.pdf !== previous.pdf ? previous.pdf : '';
+const colleaguePreparer = (moa: Pick<MoaTrack, 'preparedBy'>, generated: Pick<GeneratedPackage, 'preparedBy'> | undefined, releaserId: string) =>
+  generated?.preparedBy && generated.preparedBy !== releaserId ? generated.preparedBy
+  : moa.preparedBy && moa.preparedBy !== releaserId ? moa.preparedBy
+  : undefined;
 
 const closeSchema = z.object({
   revision: z.number().int(),
@@ -328,7 +332,7 @@ export async function submitMoa(id: string, user: Staff, revision: number, optio
     moa.returnNote = '';
     moa.returnFlags = [];
     moa.handledBy = [...new Set([...(moa.handledBy || []), user.id])];
-    moa.preparedBy = user.id;
+    moa.preparedBy ||= user.id;
     audit(record, user, options.selfRelease ? 'Saved MOA v' + version + ' for release without a second approval' : 'Submitted MOA v' + version + ' for approval');
     await persist(record, revision);
     await db.run('DELETE FROM inquiry_activity WHERE inquiry_id=?', id);
@@ -388,7 +392,12 @@ export async function releaseMoa(record: InquiryRecord, latest: MoaSubmission, u
     if (request.status === 'open') Object.assign(request, { status: 'done' as const, doneAt: at, doneVersion: latest.version });
   }
   audit(record, user, 'Released MOA v' + latest.version + ' in the owner portal');
-  const recipients = [...(latest.submittedBy !== user.id ? [latest.submittedBy] : []), ...(record.ownerId ? [record.ownerId] : [])];
+  const colleague = colleaguePreparer(moa, latest.generated, user.id);
+  const recipients = [
+    ...(latest.submittedBy !== user.id ? [latest.submittedBy] : []),
+    ...(colleague ? [colleague] : []),
+    ...(record.ownerId ? [record.ownerId] : []),
+  ];
   await notify(record, 'MOA released', `The MOA for ${company} is ready to download.`, recipients, true);
 }
 
@@ -423,7 +432,10 @@ export async function decideMoa(id: string, user: Staff, input: unknown): Promis
     }
     const editedBy = latest.supervisorRevision?.by;
     const own = body.action === 'approve' && (latest.submittedBy === user.id || editedBy === user.id);
-    const ownAudit = own ? (editedBy === user.id && latest.submittedBy !== user.id ? 'Edited and released MOA v' : 'Prepared and released MOA v') + latest.version + ' — no second approval' : '';
+    const colleague = own ? colleaguePreparer(moa, latest.generated, user.id) : undefined;
+    const ownAudit = !own ? ''
+      : colleague ? "Released a colleague's MOA without a second approval"
+      : (editedBy === user.id && latest.submittedBy !== user.id ? 'Edited and released MOA v' : 'Prepared and released MOA v') + latest.version + ' — no second approval';
     const at = new Date().toISOString();
     latest.decision = { action: body.action, actorId: user.id, at, note: body.note, flags: body.flags };
     if (body.action === 'return') {

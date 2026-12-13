@@ -128,12 +128,12 @@ try {
   const only = process.env.MOA_STAFF_ONLY?.split(',');
   const want = section => !only || only.includes(section);
   const seeded = {};
-  for (const [key, section, templateId] of [['A', 'base'], ['B', 'base'], ['C', 'base'], ['D', 'base'], ['E', 'base'], ['F', '7'], ['G', '8'], ['H', '9', 'd023']]) {
+  for (const [key, section, templateId] of [['A', 'base'], ['B', 'base'], ['C', 'base'], ['D', 'base'], ['E', 'base'], ['F', '7'], ['G', '8'], ['H', '9', 'd023'], ['I', '10']]) {
     if (!want(section)) continue;
     seeded[key] = await seedReleasedClient(cryssa, emerson, `[TEST] MOA Staff ${key} ${tag}`, templateId);
     await requestMoa(soa, seeded[key].id);
   }
-  const { A, B, C, D, E, F, G, H } = seeded;
+  const { A, B, C, D, E, F, G, H, I } = seeded;
 
   const page = await cryssa.newPage(); page.setDefaultTimeout(30000);
   page.on('pageerror', e => errors.push('cryssa: ' + e.message));
@@ -410,6 +410,37 @@ try {
     assert.equal(row(H.id).moa.status, 'MOA awaiting approval');
     assert.equal(row(H.id).moa.submissions.at(-1).warnings.some(w => /MOA plan/.test(w)), false, 'no plan-mismatch warning without a template');
     pass('d023: no suggestion, the no-template option, attach the PDF and submit for approval');
+  }
+
+  // ---- 10. Colleague-prepared MOA released by an approver: dialog names the colleague (never "You prepared it"), notifies them and logs colleague audit (Stage C L3).
+  if (want('10')) {
+    const tab = randomUUID();
+    await apiCall(cryssa, `inquiries/${I.id}/activity`, { tab, action: 'start' });
+    let recI = row(I.id);
+    const savedI = await apiCall(cryssa, `inquiries/${I.id}/moa/save`, { revision: recI.revision, fields: recI.moa.fields, templateId: recI.moa.templateId, notes: '' });
+    assert.equal(savedI.status, 200, 'save I: ' + savedI.text); recI = savedI.json.inquiry;
+    const genI = await apiCall(cryssa, `inquiries/${I.id}/moa/generate`, { revision: recI.revision });
+    assert.equal(genI.status, 200, 'generate I: ' + genI.text);
+    await apiCall(cryssa, `inquiries/${I.id}/activity`, { tab, action: 'leave' });
+
+    await openInquiry(review, I.id);
+    await startHandling(review);
+    await bar(review).getByRole('button', { name: 'Release', exact: true }).click();
+    const rel = review.getByRole('dialog', { name: 'Release without a second approval' });
+    await rel.waitFor();
+    await rel.getByText(`${name('cryssa')} prepared it; releasing it now skips the second approval.`).waitFor();
+    assert.equal(await rel.getByText(/You prepared it/).count(), 0, 'dialog must not say You prepared it for a colleague’s MOA');
+    await rel.getByRole('button', { name: 'Release', exact: true }).click();
+    await toast(review, 'MOA released');
+    const releasedI = row(I.id);
+    assert.equal(releasedI.moa.status, 'MOA released');
+    assert.ok(releasedI.history.some(h => h.action === "Released a colleague's MOA without a second approval" && h.actorId === 'emerson'));
+    const cryssaNotified = (await apiCall(cryssa, 'bootstrap')).json.notifications.filter(n => n.inquiryId === I.id && n.title === 'MOA released');
+    assert.equal(cryssaNotified.length, 1, 'the colleague preparer receives MOA released');
+    assert.ok(cryssaNotified[0].message.includes(I.company), 'the colleague preparer notice names the client');
+    const zeoNotified = (await apiCall(zeo, 'bootstrap')).json.notifications.filter(n => n.inquiryId === I.id && n.title === 'Released without a second approval');
+    assert.equal(zeoNotified.length, 1, 'other approvers receive Released without a second approval');
+    pass("Colleague-prepared MOA release dialog names the preparer (not 'You prepared it'), notifies them and writes colleague audit");
   }
 
   assert.deepEqual(errors, [], 'no page errors');

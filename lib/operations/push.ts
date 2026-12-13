@@ -116,17 +116,19 @@ export async function sendTestPush(user: Staff) {
   return result;
 }
 /** Queues phone notifications for a saved in-app notice: after the response when inside a request, otherwise right away. */
-export function queuePushForNotice(notice: { title: string; inquiryId: string; recipientIds: string[] }, clientName: string, ownerIds: Set<string>) {
+export function queuePushForNotice(notice: { id: string; title: string; inquiryId: string; recipientIds: string[] }, clientName: string, ownerIds: Set<string>) {
   const type = pushTypeForTitle(notice.title); if (!type || !pushConfigured()) return;
   const client = clientName.trim() || 'a client';
   const owners = notice.recipientIds.filter(id => ownerIds.has(id)), staff = notice.recipientIds.filter(id => !ownerIds.has(id));
-  const run = async () => {
+  const run = () => db.outsideTransaction(async () => {
     try {
+      // Re-check outside the caller's transaction: if a later persist() rolled it back, the notice row is gone and no push should go out.
+      if (!(await db.get<{ id: string }>('SELECT id FROM notifications WHERE id=?', notice.id))) return;
       // Lock screen: the event and the client name only.
       if (type === 'alerts') { if (staff.length) await sendPush(staff, { title: notice.title, body: clientName, url: alertUrl(notice.title), type, tag: 'alerts' }); return; }
       if (staff.length) await sendPush(staff, { title: notice.title, body: client, url: '/#notifications', type, tag: notice.inquiryId });
       if (owners.length) await sendPush(owners, { title: notice.title, body: client, url: '/#my-clients/' + encodeURIComponent(notice.inquiryId), type, tag: notice.inquiryId });
     } catch (error) { console.error('[push] queue failed:', (error as Error).name); }
-  };
+  });
   try { after(run); } catch { void run(); }
 }

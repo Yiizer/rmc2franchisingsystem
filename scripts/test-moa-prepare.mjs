@@ -160,9 +160,19 @@ const monBefore = await call('emerson', 'monitoring/proposals/employee?user=crys
     wordRes.headers.get('content-type').includes('wordprocessingml.document') &&
     /MOA draft\.docx/.test(wordRes.headers.get('content-disposition') || '') &&
     wordText.includes(rec.moa.fields.company) && wordText.includes('Dr. Maria Santos'));
-  await call('soa', 'inquiries/' + rec.id + '/moa/word', undefined, 403);
-  await call('soa', 'inquiries/' + rec.id + '/moa/file?kind=pdf', undefined, 403);
-  ok('Owners get 403 on staff MOA Word and file routes');
+  const ownerAttachBytes = await textPdf('owner-403');
+  for (const ownerUser of ['soa', 'division-head']) {
+    await call(ownerUser, 'inquiries/' + rec.id + '/moa/word', undefined, 403);
+    await call(ownerUser, 'inquiries/' + rec.id + '/moa/file?kind=pdf', undefined, 403);
+    await moaAct(ownerUser, rec, 'save', { fields: rec.moa.fields, templateId: rec.moa.templateId }, 403);
+    await moaAct(ownerUser, rec, 'generate', {}, 403);
+    await attachMoa(ownerUser, rec, ownerAttachBytes, '[TEST] owner.pdf', 403);
+    await moaAct(ownerUser, rec, 'remove-attachment', {}, 403);
+    await moaAct(ownerUser, rec, 'submit', {}, 403);
+    await moaAct(ownerUser, rec, 'decision', { version: 1, action: 'approve', note: '', flags: [] }, 403);
+    await moaAct(ownerUser, rec, 'self-release', {}, 403);
+  }
+  ok('Owners (soa and division-head) get 403 on every staff MOA GET and POST route');
 
   // Staff file GET validation + download.
   const pdfRes = await callRaw('cryssa', 'inquiries/' + rec.id + '/moa/file?kind=pdf');
@@ -318,6 +328,26 @@ const monBefore = await call('emerson', 'monitoring/proposals/employee?user=crys
     ownDec.history.some(h => h.action === 'Prepared and released MOA v1 — no second approval' && h.actorId === 'zeo') &&
     (await notices('emerson', ownDec.id, 'Released without a second approval')).length === 1 &&
     (await notices('zeo', ownDec.id, 'Released without a second approval')).length === 0);
+
+  // Colleague's prepared MOA released by an approver via self-release: preparer notified, colleague-release audit wording, other approvers notified.
+  let col = await releasedClient('colleague-release');
+  col = await requestMoa(col.id);
+  await startHandling('cryssa', col.id);
+  col = await moaAct('cryssa', col, 'save', { fields: col.moa.fields, templateId: col.moa.templateId });
+  col = await moaAct('cryssa', col, 'generate');
+  await leaveHandling('cryssa', col.id);
+  await startHandling('emerson', col.id);
+  col = await moaAct('emerson', col, 'self-release');
+  const cryssaNotices = await notices('cryssa', col.id, 'MOA released');
+  ok("Approver releasing a colleague's prepared MOA: colleague notified, audit says colleague's MOA, other approvers notified",
+    col.moa.status === 'MOA released' && !!col.moa.submissions[0].delivery &&
+    col.history.some(h => h.action === "Released a colleague's MOA without a second approval" && h.actorId === 'emerson') &&
+    !col.history.some(h => /Prepared and released/.test(h.action)) &&
+    cryssaNotices.length === 1 && cryssaNotices[0].message.includes(col.moa.fields.company) &&
+    (await notices('soa', col.id, 'MOA released')).length === 1 &&
+    (await notices('zeo', col.id, 'Released without a second approval')).length === 1 &&
+    (await notices('emerson', col.id, 'Released without a second approval')).length === 0 &&
+    (await notices('emerson', col.id, 'MOA released')).length === 0);
 }
 
 // 5. Owner cancel race vs staff approve (and vs staff submit) -> 409.
