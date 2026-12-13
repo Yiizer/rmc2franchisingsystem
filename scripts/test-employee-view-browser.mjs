@@ -1,5 +1,5 @@
 // Browser check (Brave) for the Monitoring employee view: plain wording, tiles with "?" help, phone width, PDF columns (PO 2026-12-13).
-// Start the isolated QA server on 5194, then run the check:
+// Start the isolated QA server on 5194, then run the check (delete test-results/employee-view/qa-data first: login rate limit):
 //   RMC2_DATA_DIR=test-results/employee-view/qa-data RMC2_SEED_DEMO=1 RMC2_STAFF_IMPORT=on npx next dev --hostname 127.0.0.1 --port 5194
 //   RMC2_BROWSER_EXECUTABLE="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
 //   RMC2_DATA_DIR=test-results/employee-view/qa-data RMC2_TEST_URL=http://127.0.0.1:5194 node scripts/test-employee-view-browser.mjs
@@ -52,6 +52,7 @@ async function released(user, label) {
   form.append('file', new File([await book.xlsx.writeBuffer()], 'employee-view.xlsx'));
   form.append('sender', label + '.agent@example.com'); form.append('ownerId', 'soa');
   let record = (await call('cryssa', 'intake', form, 201)).inquiry;
+  if (!db.prepare('SELECT 1 FROM inquiries WHERE id=?').get(record.id)) throw new Error('QA server is not using ' + data + ' (start it with RMC2_DATA_DIR set)');
   await call(user, 'inquiries/' + record.id + '/activity', { tab: tabs[user] ??= randomUUID(), action: 'start' });
   record = (await call(user, 'inquiries/' + record.id + '/save', { revision: record.revision, fields: { ...record.fields, employeeAges: '25–58', dependents: '0', payment: 'Annual' }, templateId: 'd024', notes: '', email: record.email, emailOverrides: [] })).inquiry;
   record = await act(user, record, 'generate'); record = await act(user, record, 'submit');
@@ -106,6 +107,9 @@ try {
   await help.focus(); await page.keyboard.press('Enter');
   assert.equal((await dialog.getByRole('note').innerText()).trim(), 'From starting the inquiry to submitting it for approval.');
   assert.equal(await help.getAttribute('aria-expanded'), 'true');
+  const noteId = await dialog.getByRole('note').getAttribute('id');
+  assert.ok(noteId && await help.getAttribute('aria-controls') === noteId, 'the "?" button points at its note');
+  assert.equal(await dialog.getByRole('note').evaluate(el => el.parentElement.tagName), 'DD', 'the note sits inside the <dd>');
   await page.keyboard.press('Space');
   assert.equal(await dialog.getByRole('note').count(), 0);
   await dialog.getByRole('button', { name: 'What is Avg total time (start to sent)?' }).focus(); await page.keyboard.press('Enter');
@@ -130,6 +134,9 @@ try {
   await dialog.getByRole('button', { name: 'Close' }).click();
   const cardW = await nameWidth('.pd-scroll:not(.pd-detail)');
   assert.ok(cardW >= 80, 'Employee cell is readable in the card at 390px: ' + cardW);
+  const clipped = scope => page.evaluate(sel => [...document.querySelectorAll(sel + ' .pd-timing tbody td')].filter(c => c.scrollWidth > c.clientWidth).map(c => c.textContent), scope);
+  assert.deepEqual(await clipped('.pd-dialog'), [], 'no duration cell spills out of the dialog list at 390px');
+  assert.deepEqual(await clipped('.pd-scroll:not(.pd-detail)'), [], 'no duration cell spills out of the card at 390px');
   console.log('name cell widths at 390px: card ' + cardW + ', dialog ' + dlgW);
   pass('No horizontal scroll in the employee view at 390px');
 
@@ -227,6 +234,19 @@ try {
   await page.waitForTimeout(400);
   const jp = await page.evaluate(() => { const j = document.querySelector('.pd-dialog .pd-jump').getBoundingClientRect(), l = document.querySelector('.pd-dialog .pd-jump-wrap').getBoundingClientRect(), d = document.querySelector('.pd-dialog').getBoundingClientRect(); return { dx: Math.round(j.left - l.left), inDlg: j.left >= d.left && j.right <= d.right }; });
   assert.ok(Math.abs(jp.dx) <= 2 && jp.inDlg, 'Jump to panel anchors under the period label: ' + JSON.stringify(jp));
+  await page.keyboard.press('Escape');
+  // A period with nothing in it makes a short dialog: the Month Jump to panel (with Go) must not be clipped.
+  await viewRanges.getByRole('button', { name: 'Month' }).click(); await settled();
+  await viewRanges.getByRole('button', { name: 'Today' }).click(); await settled();
+  await viewRanges.getByRole('button', { name: 'Month' }).click(); await settled();
+  await view.getByText(/did not work on any proposal in this period/).waitFor();
+  await view.locator('.pd-period-label').click();
+  await page.waitForTimeout(400);
+  const go = await view.getByRole('button', { name: 'Go', exact: true }).evaluate(el => {
+    const r = el.getBoundingClientRect(), d = el.closest('dialog').getBoundingClientRect(), mid = document.elementFromPoint(r.left + r.width / 2, r.bottom - 2);
+    return { inViewport: r.top >= 0 && r.bottom <= innerHeight, inDialog: r.bottom <= d.bottom, hit: el.contains(mid) };
+  });
+  assert.ok(go.inViewport && go.hit, 'Jump to (Month) Go button is fully visible in a short dialog: ' + JSON.stringify(go));
   await page.keyboard.press('Escape'); await view.getByRole('button', { name: 'Close' }).click();
   pass('Controls row is inset at 1280px and the Jump panel anchors');
 
