@@ -7,7 +7,7 @@ import { deliveredSubmission } from '@/lib/operations/client-rules';
 import { addresseeName } from '@/lib/operations/proposal-fields';
 import { hasActiveMoa, moaStatus } from '@/lib/operations/moa-state';
 import { moaReleaseChecks } from '@/lib/operations/release-checks';
-import { MOA_REVISION_ITEMS, manilaTime } from '@/lib/operations/types';
+import { MOA_REVISION_ITEMS, REVISION_NOTE_MAX, REVISION_NOTE_MIN, manilaTime } from '@/lib/operations/types';
 import type { CatalogTemplate, FormFields, GeneratedPackage, InquiryRecord, MoaFields, MoaSubmission, Staff } from '@/lib/operations/types';
 import { api, endpoint, filedByDetail, staffName, Modal, MoaStatusBadge } from './operations-common';
 import type { PrimaryAction } from './operations-next-action';
@@ -17,6 +17,12 @@ import SavedProposalPdf from './operations-saved-pdf';
 import { OwnerTemplatePicker } from './operations-owner-template-picker';
 import './operations-release-confirm.css';
 import './operations-moa-panel.css';
+
+/** Division and role of an owner-side filer (SOA or Division Head), shown under their name. */
+function filerDetail(users: Staff[], id: string): ReactNode {
+  const person = users.find(item => item.id === id);
+  return person && (person.role === 'SOA' || person.role === 'DivisionHead') ? <small>{filedByDetail(person)}</small> : null;
+}
 
 // The staff side of the MOA (Memorandum of Agreement) inside the inquiry workspace: review the details, choose the MOA template, generate it or
 // attach the finished PDF, check it, submit it (or release it, for the Head's / an approving Supervisor's own work), approve or return it, or close
@@ -263,7 +269,7 @@ function SubmittedVersion({ work, version }: { work: MoaWork; version: MoaSubmis
 
 /** The MOA section of the inquiry workspace (also Supervisor Review of an MOA). Shown while moaStatus is not 'Not requested'. */
 export default function MoaPanel({ work }: { work: MoaWork }) {
-  const { record, users, state, editable, busy, conflict, fields, proposal, generated, attached, stale, catalog, templateId, suggested, openRequest, openRevision: revision, latest, owner, delivered } = work;
+  const { record, users, state, editable, busy, conflict, fields, proposal, generated, attached, stale, catalog, templateId, suggested, openRequest, openRevision: revision, latest, delivered } = work;
   const moa = record.moa!, lock = !editable || !!busy || conflict;
   const preparedBy = delivered?.submittedBy;
   const workable = work.active && state !== 'MOA awaiting approval';
@@ -275,7 +281,7 @@ export default function MoaPanel({ work }: { work: MoaWork }) {
     <div className="ops-moa-body">
       <p className="ops-moa-preparedby">Proposal prepared by: <b>{preparedBy ? staffName(users, preparedBy) : 'Not recorded'}</b></p>
       {openRequest && <dl className="ops-moa-meta">
-        <div><dt>Requested by</dt><dd>{staffName(users, openRequest.by)} · {manilaTime(openRequest.at)}{owner && owner.id === openRequest.by ? <small>{filedByDetail(owner)}</small> : null}</dd></div>
+        <div><dt>Requested by</dt><dd>{staffName(users, openRequest.by)} · {manilaTime(openRequest.at)}{filerDetail(users, openRequest.by)}</dd></div>
         {openRequest.templateName && <div><dt>Owner’s template pick</dt><dd>{openRequest.templateName}</dd></div>}
         {openRequest.note && <div><dt>Special terms</dt><dd className="ops-moa-pre">{openRequest.note}</dd></div>}
       </dl>}
@@ -284,7 +290,7 @@ export default function MoaPanel({ work }: { work: MoaWork }) {
       {revision && work.active && <section className="ops-moa-revision" role="region" aria-label="Open MOA revision">
         <h3><MessageSquare size={16} aria-hidden="true" />MOA revision requested · version {revision.fromVersion} stays released until the new one is approved</h3>
         <dl className="ops-moa-meta">
-          <div><dt>Requested by</dt><dd>{staffName(users, revision.by)} · {manilaTime(revision.at)}{owner && owner.id === revision.by ? <small>{filedByDetail(owner)}</small> : null}</dd></div>
+          <div><dt>Requested by</dt><dd>{staffName(users, revision.by)} · {manilaTime(revision.at)}{filerDetail(users, revision.by)}</dd></div>
           <div><dt>To change</dt><dd>{MOA_REVISION_ITEMS.filter(entry => revision.items.includes(entry.key)).map(entry => entry.label).join(', ')}</dd></div>
           {revision.items.includes('template') && <div><dt>Owner’s template pick</dt><dd>{revision.templateName || 'Not recorded'}</dd></div>}
           <div><dt>Note</dt><dd className="ops-moa-pre">{revision.note}</dd></div>
@@ -377,11 +383,11 @@ function MoaDialogs({ work }: { work: MoaWork }) {
     </form></Modal>;
   }
   if (dialog === 'close-revision' && canCloseRevision) {
-    const length = reason.trim().length, valid = length >= 10 && length <= 2000;
+    const length = reason.trim().length, valid = length >= REVISION_NOTE_MIN && length <= REVISION_NOTE_MAX;
     return <Modal title="Close the MOA revision request" onClose={close}><form className="ops-pad ops-release-confirm" onSubmit={event => { event.preventDefault(); if (valid) void work.closeRevision(reason.trim()); }}>
       <p>Close this revision request without changes. MOA version {latest?.version} stays released. {owner?.name || 'The Division Head or SOA'} sees your reason in their portal and can ask for a revision again while the client is protected. Any unreleased revised draft is discarded.</p>
-      <label>Reason<textarea rows={4} maxLength={2000} required value={reason} onChange={event => setReason(event.target.value)} aria-describedby={countId} placeholder="For example: the current MOA already shows the right signatory." /></label>
-      <span id={countId} className="ops-char-count">{reason.length} / 2000{length > 0 && length < 10 ? ' · at least 10 characters' : ''}</span>
+      <label>Reason<textarea rows={4} maxLength={REVISION_NOTE_MAX} required disabled={!!busy} value={reason} onChange={event => setReason(event.target.value)} aria-describedby={countId} placeholder="For example: the current MOA already shows the right signatory." /></label>
+      <span id={countId} className="ops-char-count" aria-live="polite">{reason.length} / {REVISION_NOTE_MAX}{length > 0 && length < REVISION_NOTE_MIN ? ` · at least ${REVISION_NOTE_MIN} characters` : ''}</span>
       <div className="ops-actions"><button type="button" className="ops-btn" disabled={!!busy} onClick={close}>Cancel</button><button className="ops-btn primary" disabled={!!busy || !valid}>{busy === 'Closing' ? 'Closing…' : 'Close revision'}</button></div>
     </form></Modal>;
   }

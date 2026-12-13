@@ -76,7 +76,7 @@ export function MoaRevisionDialog({ client, onClose, onRequested }: { client: Ow
       {wantsTemplate && <OwnerTemplatePicker templates={picker.templates} error={picker.error} onRetry={picker.retry} value={templateId} onChange={setTemplateId} currentTemplateId={client.moa.currentTemplateId} disabled={busy}
         legend="Which MOA template should the new version use?" hint="Pick one. Franchising prepares the new version with it." invalid={tried && !templateId} />}
       {wantsTemplate && tried && !templateId && <p role="alert" className="ops-client-error">Choose the template you want.</p>}
-      <label>Note<textarea value={note} onChange={e => setNote(e.target.value)} rows={5} maxLength={REVISION_NOTE_MAX} required aria-invalid={tried && !noteOk || undefined} aria-describedby={hintId + ' ' + countId} />
+      <label>Note<textarea value={note} onChange={e => setNote(e.target.value)} disabled={busy} rows={5} maxLength={REVISION_NOTE_MAX} required aria-invalid={tried && !noteOk || undefined} aria-describedby={hintId + ' ' + countId} />
         <span id={hintId} className="ops-reason-hint">Say what is wrong and what it should be. {REVISION_NOTE_MIN}–{REVISION_NOTE_MAX} characters.</span>
         <span id={countId} className="ops-char-count" aria-live="polite">{note.length} / {REVISION_NOTE_MAX}</span></label>
       {tried && !noteOk && <p role="alert" className="ops-client-error">Write a note of at least {REVISION_NOTE_MIN} characters.</p>}
