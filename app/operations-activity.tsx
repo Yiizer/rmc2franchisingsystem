@@ -27,12 +27,12 @@ export function HandlingBadge({activity,users,currentUserId}:{activity:InquiryAc
 
 export function useInquiryActivity(inquiryId:string,enabled:boolean){
   const [state,setState]=useState<ActivityResponse|null>(null),[error,setError]=useState(false),[pending,setPending]=useState(false),[notice,setNotice]=useState<ActivityNotice|null>(null);
-  const control=useRef<{start:()=>Promise<void>;poll:()=>Promise<void>;release:()=>Promise<void>;command:(action:Command,extra?:object)=>Promise<string|null>}|null>(null);
+  const control=useRef<{start:()=>Promise<void>;poll:()=>Promise<void>;release:()=>Promise<void>;command:(action:Command,extra?:object)=>Promise<string|null>;handOff:(on:boolean)=>void}|null>(null);
   // Turning handling off clears what was shown, during render rather than in the effect.
   const [wasEnabled,setWasEnabled]=useState(enabled);if(wasEnabled!==enabled){setWasEnabled(enabled);if(!enabled){setState(null);setNotice(null);}}
   useEffect(()=>{
     if(!enabled)return;
-    const tab=crypto.randomUUID(),url=endpoint+'/inquiries/'+inquiryId+'/activity';let alive=true,handling=false,queue:Promise<unknown>=Promise.resolve(),lastInput=Date.now();
+    const tab=crypto.randomUUID(),url=endpoint+'/inquiries/'+inquiryId+'/activity';let alive=true,handling=false,handedOff=false,queue:Promise<unknown>=Promise.resolve(),lastInput=Date.now();
     const send=(action:'poll'|'start'|'heartbeat'|'leave')=>{
       const run=queue.then(async()=>{
         if(!alive&&action!=='leave')return;
@@ -75,7 +75,7 @@ export function useInquiryActivity(inquiryId:string,enabled:boolean){
     const start=()=>{lastInput=Date.now();setPending(true);return send('start');};
     // Expired leases require an explicit Start handling; never silently take a released lock.
     const poll=()=>send(handling?'heartbeat':'poll');
-    control.current={start,poll,release:()=>send('leave'),command};void send('poll');
+    control.current={start,poll,release:()=>send('leave'),command,handOff:(on:boolean)=>{handedOff=on;}};void send('poll');
     // The interval keeps running in hidden tabs. After 15 minutes without input in this tab, the lock is released.
     const tick=()=>{
       if(handling&&Date.now()-lastInput>=IDLE_MS){handling=false;setNotice({kind:'inactive'});setState(previous=>previous?{...previous,handling:false}:previous);void send('leave');return;}
@@ -87,12 +87,14 @@ export function useInquiryActivity(inquiryId:string,enabled:boolean){
     const visible=()=>{if(document.visibilityState==='visible')tick();};
     document.addEventListener('visibilitychange',visible);
     // Closing the tab or browser never unmounts React: release the lock directly so colleagues do not wait for the TTL.
-    const gone=()=>{if(handling)void fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tab,action:'leave'}),keepalive:true}).catch(()=>undefined);};
+    // While a caller has a save to send on pagehide (handOff(true), set ahead of time: window listeners run in the order they were added), it releases
+    // the lock itself after that save; a leave sent here first would make the save fail (423).
+    const gone=()=>{if(handling&&!handedOff)void fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tab,action:'leave'}),keepalive:true}).catch(()=>undefined);};
     window.addEventListener('pagehide',gone);
     return()=>{alive=false;clearInterval(timer);control.current=null;void send('leave');document.removeEventListener('visibilitychange',visible);window.removeEventListener('pagehide',gone);for(const name of INPUT_EVENTS)window.removeEventListener(name,touch,{capture:true});};
   },[inquiryId,enabled]);
   const refuse=()=>Promise.resolve<string|null>('Handling status is not ready yet.');
-  return {state,error,pending,notice,canEdit:enabled&&!!state?.handling&&!error&&!pending,start:()=>control.current?.start()||Promise.resolve(),poll:()=>control.current?.poll()||Promise.resolve(),release:()=>control.current?.release()||Promise.resolve(),
+  return {state,error,pending,notice,canEdit:enabled&&!!state?.handling&&!error&&!pending,start:()=>control.current?.start()||Promise.resolve(),poll:()=>control.current?.poll()||Promise.resolve(),release:()=>control.current?.release()||Promise.resolve(),handOff:(on:boolean)=>control.current?.handOff(on),
     requestHandover:()=>control.current?.command('request-handover')||refuse(),keepWorking:()=>control.current?.command('dismiss-handover')||refuse(),takeOver:(targetUserId?:string)=>control.current?.command('take-over',targetUserId?{targetUserId}:undefined)||refuse()};
 }
 

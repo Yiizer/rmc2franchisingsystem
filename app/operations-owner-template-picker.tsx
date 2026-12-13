@@ -26,9 +26,11 @@ export function useOwnerTemplates(enabled = true, route = 'my-templates') {
  * `allowNone` renders a separate "No preference" option above the family chips (Submit inquiry).
  * `currentTemplateId` starts on that template's family and marks its card "Current" and disabled (Request a revision).
  */
-export function OwnerTemplatePicker({ templates, error, onRetry, value, onChange, legend, hint, allowNone = false, noneLabel = 'No preference', noneHint = 'Franchising chooses the template.', currentTemplateId, disabled = false, invalid = false }: {
+export function OwnerTemplatePicker({ templates, error, onRetry, value, onChange, legend, hint, allowNone = false, noneLabel = 'No preference', noneHint = 'Franchising chooses the template.', currentTemplateId, suggestedId, disabled = false, invalid = false }: {
   templates: OwnerTemplate[] | null; error?: string; onRetry?: () => void; value: string; onChange: (id: string) => void;
   legend: string; hint?: string; allowNone?: boolean; noneLabel?: string; noneHint?: string; currentTemplateId?: string | null; disabled?: boolean; invalid?: boolean;
+  /** Marks one card "Suggested" (staff MOA picker: the MOA paired with the released proposal's template). */
+  suggestedId?: string;
 }) {
   const name = useId(), hintId = useId();
   const [chosenFamily, setChosenFamily] = useState('');
@@ -92,6 +94,7 @@ export function OwnerTemplatePicker({ templates, error, onRetry, value, onChange
               <input className="sr-only" type="radio" name={name} value={t.id} checked={selected} disabled={disabled || isCurrent} onChange={() => { if (!isCurrent) onChange(t.id); }} />
               <span className="ops-oc-picker-card-head">
                 <b>{t.variant || t.name}</b>
+                {suggestedId === t.id && <span className="ops-oc-picker-suggested">Suggested</span>}
                 {isCurrent ? <span className="ops-oc-picker-current">Current</span> : selected ? <span className="ops-oc-picker-check" aria-hidden="true"><Check size={13} /></span> : null}
               </span>
               <small>{t.description}</small>

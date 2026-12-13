@@ -39,6 +39,8 @@ import {type PrimaryAction} from './operations-next-action';
 import ActionBar from './operations-action-bar';
 import WorkspaceSteps from './operations-workspace-steps';
 import { useDivisionNames } from './use-division-names';
+import { moaStatus, moaWorkable } from '@/lib/operations/moa-state';
+import MoaPanel, { useMoaWork, type MoaDraft } from './operations-moa-panel';
 import './operations-workspace.css';
 
 /** Attached proposals (PO 2026-12-10): PDF only, up to 15 MB. The server checks the bytes again. */
@@ -65,8 +67,18 @@ export default function InquiryWorkspace({initial,user,users,templates,renderers
   const ownerPerson=record.ownerId?users.find(person=>person.id===record.ownerId):undefined;
   const sourceTerms=sourceTermsChoice?templates.find(t=>t.id===sourceTermsChoice.id)||sourceTermsChoice:null;
   const clientBlocked=!!record.historicalAgentChangeBlocked||clientState.state==='duplicate'||clientState.state==='archived',preparationOpen=(editableStatus(record.status)||record.status==='Supervisor editing')&&!clientBlocked,canHandle=canEditInquiry(user,record)&&preparationOpen;
+  // MOA work on a released proposal (MOA flow): while the MOA is workable the handling lease follows it, not the proposal, which stays read-only.
+  // Mirrors the server's canHandle (Sent + moaWorkable + a preparer); archived protection does not stop MOA work.
+  const moaState=moaStatus(record),moaOn=moaState!=='Not requested',moaHandle=record.status==='Sent'&&moaWorkable(record)&&canPrepareProposal(user)&&!record.closure&&!record.historicalAgentChangeBlocked&&clientState.state!=='duplicate',leaseOn=canHandle||moaHandle;
   // activity.release/poll call the hook's own control ref, so a copy captured by an older closure still reaches the current controller.
-  const activity=useInquiryActivity(record.id,canHandle);
+  const activity=useInquiryActivity(record.id,leaseOn);
+  const moaWork=useMoaWork({record,user,users,proposalTemplates:templates,handle:moaHandle,editable:moaHandle&&activity.canEdit,activity,adopt,onRefresh});
+  const moaDraft=useRef<MoaDraft>(moaWork.draft);
+  useLayoutEffect(()=>{moaDraft.current=moaWork.draft;});
+  // The activity hook's own pagehide leave runs before the save below (window listeners fire in the order added), so tell it ahead of time while
+  // an MOA save is pending: it then leaves the release to that save (or to the lease expiry when the page is already gone).
+  const moaSavePending=moaWork.draft.handle&&moaWork.draft.editable&&moaWork.draft.dirty&&!moaWork.draft.conflict;
+  useEffect(()=>{activity.handOff(moaSavePending);});
   const editable=canHandle&&activity.canEdit,selected=(()=>{const t=templates.find(t=>t.id===templateId),source=record.supervisorEdit?record.submissions.find(s=>s.version===record.supervisorEdit!.version)?.generated:undefined;return t&&source?{...t,...(source.sourceDocx?{sourceHash:source.sourceHash}:{}),active:true}:t;})() /* as chosen() on the server: only a snapshot with its own master pins the hash (an attached PDF has none) */,issues=[...documentIssues(fields,selected,!!customization||!!record.generated?.attached),...proposalChecks(fields,record.source.fields,customization||record.generated?.attached?undefined:selected).filter(check=>check.kind==='error').map(check=>(LABELS[check.field]||'Proposal')+': '+check.message)],latest=record.submissions.at(-1),generated=record.generated;
   const earlierLayout=!!generated&&['browser-print','native-word-legacy'].includes(renderers[generated.id]);
   // An attached PDF does not change with the inquiry fields: it is current while it stays attached for the selected template.
@@ -137,8 +149,14 @@ export default function InquiryWorkspace({initial,user,users,templates,renderers
     const payload=()=>{const v=currentDraft.current;return {revision:v.record.revision,fields:v.fields,templateId:v.templateId,customization:v.customization?{id:v.customization.id,edits:v.customization.edits}:null,notes:v.notes,email:v.email,emailOverrides:v.overrides,checkpoint:{step:v.step,paused:true}};};
     const hasWork=()=>{const v=currentDraft.current;return v.editable&&(v.dirty||v.record.handledBy.includes(user.id)||!!v.record.workProgress?.[user.id]);};
     registerLeave(async()=>{
-      const v=currentDraft.current;
-      if(v.busy){toast.info('Wait for the current action to finish before leaving.');return false;}
+      const v=currentDraft.current,m=moaDraft.current;
+      if(v.busy||m.busy){toast.info('Wait for the current action to finish before leaving.');return false;}
+      // MOA work saves through inquiries/:id/moa/save; the proposal save would 409 on a released (Sent) proposal.
+      if(m.handle){
+        if(m.dirty&&(!m.editable||m.conflict)){sessionStorage.setItem(m.key,JSON.stringify(m.payload()));await activity.release();toast.info('Unsaved MOA edits are kept on this device. Start handling again to continue.');return true;}
+        if(!m.dirty){await activity.release();return true;}
+        try{const result=await api<{inquiry:InquiryRecord}>('inquiries/'+initial.id+'/moa/save',m.payload());m.saved(result.inquiry);await activity.release();await onRefresh();return true;}catch(error){sessionStorage.setItem(m.key,JSON.stringify(m.payload()));toast.error('Your MOA draft could not be saved: '+(error as Error).message);if((error as {status?:number}).status===423)await activity.poll();return false;}
+      }
       if(v.dirty&&(!v.editable||v.conflict)){
         sessionStorage.setItem(key,JSON.stringify(payload()));await activity.release();
         toast.info('Unsaved edits are kept on this device. Start handling again to continue.');return true;
@@ -147,6 +165,13 @@ export default function InquiryWorkspace({initial,user,users,templates,renderers
       try{const result=await api<{inquiry:InquiryRecord}>('inquiries/'+initial.id+'/save',payload());adopt(result.inquiry);sessionStorage.removeItem(key);await activity.release();await onRefresh();return true;}catch(error){sessionStorage.setItem(key,JSON.stringify(payload()));toast.error('Your draft could not be saved: '+(error as Error).message);if((error as {status?:number}).status===423)await activity.poll();return false;}
     });
     const preserve=()=>{
+      const m=moaDraft.current;
+      if(m.handle){
+        if(m.dirty)sessionStorage.setItem(m.key,JSON.stringify(m.payload()));
+        if(!m.dirty||!m.editable||m.conflict||m.busy){void activity.release();return;}
+        void fetch(endpoint+'/inquiries/'+initial.id+'/moa/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(m.payload()),keepalive:true}).then(response=>{if(response.ok)sessionStorage.removeItem(m.key);}).catch(()=>{}).finally(()=>void activity.release());
+        return;
+      }
       const v=currentDraft.current,body=payload();
       if(v.dirty||hasWork())sessionStorage.setItem(key,JSON.stringify(body));
       if(!hasWork()||v.conflict||v.busy){void activity.release();return;}
@@ -188,7 +213,8 @@ export default function InquiryWorkspace({initial,user,users,templates,renderers
   const approvalLocked=!!busy||!!latest?.generated.customization&&(!customReviewed||flags.some(flag=>flag.startsWith('Custom edit ')));
   const approvalReason=busy?'Wait for the current action to finish.':flags.some(flag=>flag.startsWith('Custom edit '))?'Resolve or return the flagged custom changes.':latest?.generated.customization&&!customReviewed?'Confirm the custom changes before approving.':'';
   let nextAction:PrimaryAction|undefined;let nextReason='';
-  if(clientState.state==='archived')nextReason='Archived request · view only';
+  if(moaOn){nextAction=moaWork.barAction;nextReason=moaWork.barReason;}
+  else if(clientState.state==='archived')nextReason='Archived request · view only';
   else if(clientBlocked){nextAction={label:clientState.matches.length?'Open existing inquiry':'Review client match',onClick:()=>{if(clientState.matches[0])onOpenRelated(clientState.matches[0].inquiryId);else{setStep(0);requestAnimationFrame(()=>document.getElementById('client-protection-controls')?.scrollIntoView());}}};}
   else if(owner&&owner.userId!==user.id&&preparationOpen){if(!canHandle)nextReason=staffName(users,owner.userId)+' is handling this inquiry · view only';}
   else if(canHandle&&!editable){nextAction={label:clientState.state==='identify'?'Identify client':activity.pending?'Starting…':'Start handling',tone:clientState.state==='identify'?'action':'start',disabled:!activity.state||activity.error||activity.pending||!!busy,reason:activity.error?'Check the handling status below before continuing.':undefined,onClick:async()=>{await activity.start();if(clientState.state==='identify'){setEditGroup(0);setEditOpen(true);}}};}
@@ -210,14 +236,15 @@ export default function InquiryWorkspace({initial,user,users,templates,renderers
     latest?((latest.generated.templateName||'Template').split('·').at(-1)?.trim()||'Template')+' submitted':selected?(attachedDraft?'Attached PDF · ':customization?'Customized ':'')+variantName+' selected':'Not chosen yet',
     record.status==='Sent'?'Released in the portal':record.status==='Awaiting approval'?'Waiting for approval':submitted?'Approved':generated&&!stale?(generated.attached?'PDF attached':'PDF prepared'):generated?'PDF needs updating':selected?'Not prepared yet':'After template'];
   const waitingToStart=!!nextAction&&nextAction.tone==='start';
-  const barAction:PrimaryAction|undefined=waitingToStart?{label:['Choose template','Continue to preview',record.supervisorEdit?'Save & release':attachedDraft?(selfReleaser?releaseLabel:'Send to supervisor'):emailOn?'Prepare PDF & email':'Prepare PDF'][step],forward:step<2,disabled:true,reason:'Start handling to continue.'}:nextAction;
+  const barAction:PrimaryAction|undefined=waitingToStart&&!moaOn?{label:['Choose template','Continue to preview',record.supervisorEdit?'Save & release':attachedDraft?(selfReleaser?releaseLabel:'Send to supervisor'):emailOn?'Prepare PDF & email':'Prepare PDF'][step],forward:step<2,disabled:true,reason:'Start handling to continue.'}:nextAction;
   return <div className={'ops-simple-workspace ops-workspace-redesign'+(clientState.state==='duplicate'&&step===0?' is-duplicate-review':'')} data-stage={step}>
     <nav className="ops-ws-breadcrumb" aria-label="Breadcrumb"><button aria-label="Back to inquiries" onClick={onBack}>Inquiries</button><span aria-hidden="true">/</span><span>{record.id}</span></nav>
-    <header className="ops-ws-heading"><div><h1>{fields.company||'New inquiry'}</h1><div className="ops-workspace-id"><Status value={record.status}/>{(customization||displayGenerated?.customization)&&<span className="ops-badge customized">Customized</span>}{displayGenerated?.attached&&<span className="ops-badge slate">Attached proposal</span>}<span>{record.id} · Received {receivedDate}</span></div></div><HandlingHeader activity={activity} enabled={canHandle} busy={!!busy} onRelease={onBack} showRelease={false} editingVersion={record.supervisorEdit?.version}/></header>
-    <HandlingBanner activity={activity} user={user} users={users} enabled={canHandle} busy={!!busy} showAction={false}/>
-    <HandoverBanner activity={activity} users={users} enabled={canHandle} busy={!!busy} onRelease={onBack}/>
+    <header className="ops-ws-heading"><div><h1>{fields.company||'New inquiry'}</h1><div className="ops-workspace-id"><Status value={record.status} moa={moaState}/>{(customization||displayGenerated?.customization)&&<span className="ops-badge customized">Customized</span>}{displayGenerated?.attached&&<span className="ops-badge slate">Attached proposal</span>}<span>{record.id} · Received {receivedDate}</span></div></div><HandlingHeader activity={activity} enabled={leaseOn} busy={!!busy||!!moaWork.busy} onRelease={onBack} showRelease={false} editingVersion={record.supervisorEdit?.version}/></header>
+    <HandlingBanner activity={activity} user={user} users={users} enabled={leaseOn} busy={!!busy||!!moaWork.busy} showAction={false}/>
+    <HandoverBanner activity={activity} users={users} enabled={leaseOn} busy={!!busy||!!moaWork.busy} onRelease={onBack}/>
     <WorkspaceSteps step={step} disabled={[false,!!record.supervisorEdit||clientState.state==='identify'||unitBlocked,clientState.state==='identify'||unitBlocked||!selected&&!generated]} complete={[!!latest||!reviewIssues.length&&clientState.state==='clear'&&!unitBlocked,!!latest||!!selected,!!latest||!!generated&&!stale]} details={stepDetails} onStep={setStep}/>
     <div className="ops-workspace-shell"><div className="ops-workspace-main">
+    {moaOn&&<MoaPanel work={moaWork}/>}
     {step!==0&&<div className={'ops-stage-guide'+(showStatus?' is-tight':'')}><h2>{[clientState.state==='duplicate'?'Resolve the client match':clientState.state==='archived'?'Review the archived request':'Review the submitted details','Choose a proposal template',submitted?'Review the submitted proposal':record.supervisorEdit?'Review your proposal changes':'Prepare the proposal'][step]}</h2></div>}
     {sharedMobile&&<div className="ops-message amber ops-shared-mobile" role="note"><CircleAlert size={19}/><div><b>Shared mobile number</b><p>The client’s mobile number is the same as the agent’s. Check that the client details are the client’s own.</p></div></div>}
     {step===0&&<UnitNotSpecified organizationsPage={organizationsPage} record={record} state={clientState} user={user} users={users} editable={editable} busy={!!busy||conflict} onCorrect={correctName} onRequest={()=>setDetailsOpen(true)} onChange={adopt} onRefresh={onRefresh}/>}
@@ -285,7 +312,7 @@ export default function InquiryWorkspace({initial,user,users,templates,renderers
         {record.supervisorEdit&&<section className="ops-supervisor-edit-actions" aria-label="Supervisor editing"><h3>Supervisor editing</h3><button className="ops-btn secondary" disabled={!editable||!!busy} onClick={()=>run('Canceling edits',current=>action('cancel-review-edit',current))}>Discard supervisor edits</button>{!editable&&<small>Start handling to discard this copy.</small>}</section>}
       </section>
     </aside></div>{step===0&&clientState.state!=='duplicate'&&<div className="ops-request-footer" aria-label="Request actions"><RegistrationActions emailOn={emailOn} templateName={selected?.name} record={record} state={clientState} user={user} locked={dirty||!!busy||conflict} lockedReason={conflict?'Reload the latest version before declining.':dirty?'Save your changes before declining.':undefined} onChange={adopt} onRefresh={onRefresh}/></div>}
-    <ActionBar action={barAction} reason={barAction?undefined:nextReason} left={<><HandlingControl activity={activity} user={user} enabled={canHandle} busy={!!busy} onRelease={onBack}/>{saveControl}</>} right={record.status==='Awaiting approval'&&latest&&user.canApprove&&clientState.state==='clear'?<><button className="ops-btn secondary" disabled={!!busy} onClick={()=>setReturnOpen(true)}>Return for correction</button><button className="ops-btn secondary" disabled={!!busy} onClick={beginReview}>Edit before approval</button></>:uncertain&&canConfirmDelivery(user)?<><button className="ops-btn secondary" disabled={!!busy} onClick={()=>{setConfirmReason('');setNotReceivedOpen(true);}}>Not received…</button><button className="ops-btn secondary" disabled={!!busy} onClick={()=>{setConfirmReason('');setConfirmOpen(true);}}>Confirm sent…</button></>:isReplyDry?<a className="ops-btn secondary" href={endpoint+'/file/'+record.id+'/eml?dryRun=1'}>Download dry-run email</a>:undefined}/>
+    <ActionBar action={barAction} reason={barAction?undefined:nextReason} left={<><HandlingControl activity={activity} user={user} enabled={leaseOn} busy={!!busy||!!moaWork.busy} onRelease={onBack}/>{moaOn?moaWork.saveControl:saveControl}</>} right={moaOn?moaWork.barRight:record.status==='Awaiting approval'&&latest&&user.canApprove&&clientState.state==='clear'?<><button className="ops-btn secondary" disabled={!!busy} onClick={()=>setReturnOpen(true)}>Return for correction</button><button className="ops-btn secondary" disabled={!!busy} onClick={beginReview}>Edit before approval</button></>:uncertain&&canConfirmDelivery(user)?<><button className="ops-btn secondary" disabled={!!busy} onClick={()=>{setConfirmReason('');setNotReceivedOpen(true);}}>Not received…</button><button className="ops-btn secondary" disabled={!!busy} onClick={()=>{setConfirmReason('');setConfirmOpen(true);}}>Confirm sent…</button></>:isReplyDry?<a className="ops-btn secondary" href={endpoint+'/file/'+record.id+'/eml?dryRun=1'}>Download dry-run email</a>:undefined}/>
     {historyOpen&&<Modal drawer title="Activity & versions" onClose={()=>setHistoryOpen(false)}><div className="ops-pad">{record.submissions.length>0&&<div className="ops-versions">{record.submissions.map(submission=><button className="ops-btn" key={submission.version} onClick={()=>{setHistoryOpen(false);setPreviewVersion(submission.version);}}>Version {submission.version} · {submission.decision?.action==='return'?'Returned':submission.delivery?'Sent':submission.decision?'Approved':'Submitted'}</button>)}</div>}{record.detailRequests.map((request,index)=>request.channel==='app'?<div className="ops-reqd-history" key={request.at}><b>Details request · {manilaTime(request.at)}</b><span>Asked in the app for: {(request.items||[]).map(key=>detailLabel(key)).join(', ')}</span>{request.note&&<small>{request.note}</small>}{request.answeredAt&&<small>Answered {manilaTime(request.answeredAt)} by {staffName(users,request.answeredBy||'')}</small>}</div>:<a className="ops-link ops-details-link" key={request.at} href={endpoint+'/file/'+record.id+'/details?index='+index}>Details request · {manilaTime(request.at)} <Download size={14}/></a>)}{[...record.history].reverse().map(event=><article className="ops-history-event" key={event.id}><span className="ops-history-dot"/><b>{event.action}</b><small>{event.actor} · {manilaTime(event.at)}</small>{event.changes&&<details><summary>View changed values</summary>{event.changes.map((change,index)=><p key={index}><b>{change.field}:</b> {change.before||'(blank)'} → {change.after||'(blank)'}</p>)}</details>}</article>)}</div></Modal>}
     {closeRevOpen&&<Modal title="Close the revision request without changes" onClose={()=>{if(!busy)setCloseRevOpen(false);}}><form className="ops-pad ops-release-confirm" onSubmit={async event=>{event.preventDefault();const done=await run('Closing',async current=>{const result=await action('close-revision',current,{reason:closeRevReason.trim()});toast.success('Revision request closed. The Division Head or SOA is told why in the app.');return result;});if(done)setCloseRevOpen(false);}}>
       <p>The released proposal stays as it is, and so does the protection. {ownerPerson?.name||'The Division Head or SOA'} sees your reason in their portal and can ask again.</p>
