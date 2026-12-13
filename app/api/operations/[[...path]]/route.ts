@@ -9,6 +9,7 @@ import { setInquiryOwner } from '@/lib/operations/owners';
 import { getOrganizationList } from '@/lib/operations/organization-list';
 import { answerDetails } from '@/lib/operations/owner-details';
 import { requestRevision, closeRevisionWithoutChanges } from '@/lib/operations/revision-requests';
+import { requestMoa, cancelMoaRequest } from '@/lib/operations/moa-requests';
 import { excludeOrganization, linkOrganization, organizationSuggestions, readOrganizations, saveOrganizations, unlinkOrganization } from '@/lib/operations/organization-store';
 import { declineInquiry, transferWithBor, decideAgentTransfer, requestExpiredTransfer, requestBorFromOwner } from '@/lib/operations/registration-actions';
 import { beginSupervisorEdit, cancelSupervisorEdit } from '@/lib/operations/supervisor-edit';
@@ -74,6 +75,8 @@ async function staff(request:NextRequest):Promise<Staff> {
 }
 function response(data:unknown,status=200){return NextResponse.json(data,{status,headers:{'Cache-Control':'no-store'}});}
 /** A body that is not JSON is the caller's mistake (400), not a server failure: no log entry, no alert. */
+/** An empty body counts as {} (a cancel button posts nothing). */
+const optionalJson=async(request:NextRequest):Promise<unknown>=>{const text=await request.text();if(!text.trim())return {};try{return JSON.parse(text);}catch{throw new AppError('The request could not be read.',400);}};
 const json=(request:NextRequest):Promise<unknown>=>request.json().catch(()=>{throw new AppError('The request could not be read.',400);});
 /** Which request failed, for the App errors log and the IT Admin's alert (filled in as the handler learns it). */
 type Failing={method:'GET'|'POST';route:string[];user?:Staff};
@@ -193,11 +196,14 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     assertOwnerScopedRoute(user,'POST',route);
     if(route[0]==='owner-details'&&route.length===1){const saved=await answerDetails(user,await json(request));return response({client:await ownerClient(user,saved.id)});}
     if(route[0]==='my-clients'&&route[2]==='revision-request')return response({client:await requestRevision(route[1],user,await json(request))},201);
+    if(route[0]==='my-clients'&&route[2]==='moa-request'&&route.length===3)return response({client:await requestMoa(route[1],user,await json(request))},201);
+    if(route[0]==='my-clients'&&route[2]==='moa-cancel'&&route.length===3)return response({client:await cancelMoaRequest(route[1],user,await optionalJson(request))});
     if(route[0]==='my-clients'&&route[2]==='bor'&&route.length===3){await requestBorFromOwner(route[1],user,await resolveUploads(user,await request.formData()));return response({client:await ownerClient(user,route[1])},201);}
     if(route[0]==='my-clients'){const form=await resolveUploads(user,await request.formData()),file=form.get('file');const text=(name:string)=>{const value=form.get(name);return typeof value==='string'&&value.trim()?value:undefined;};await addProgressReport(route[1],user,{requestId:text('requestId'),sentAt:text('sentAt'),summary:form.get('summary'),reference:form.get('reference')},file instanceof File?file:undefined);return response({client:await ownerClient(user,route[1])},201);}
   }
   // Revision requests are for the owning Division Head / SOA only; staff roles are refused here.
   if(route[0]==='my-clients'&&route[2]==='revision-request'&&route.length===3)throw new AppError('Only the Division Head or SOA who owns this client can request a revision.',403);
+  if(route[0]==='my-clients'&&(route[2]==='moa-request'||route[2]==='moa-cancel')&&route.length===3)throw new AppError('Only the Division Head or SOA who owns this client can request or cancel an MOA.',403);
   if(route[0]==='uploads'&&route[1]==='start'&&route.length===2)return response(await startUpload(user,await json(request)));
   if(route[0]==='inbound'&&route[1]==='check'){if(!canRunInboxCheck(user))throw new AppError('Your role cannot review incoming email.',403);return response(await checkInbox());}
   if(route[0]==='inbound'&&route[1]&&route[2]==='import'){if(!staffImportOn())throw new AppError(STAFF_IMPORT_OFF,403);const body=z.object({index:z.number().int().min(0).max(50)}).parse(await json(request));return response({inquiry:await importInbound(user,route[1],body.index)},201);}

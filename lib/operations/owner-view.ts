@@ -9,8 +9,9 @@ import { recordServerError } from './problem-reports';
 import { jsonText } from './sql-dialect';
 import { getDivisionTable } from './division-table';
 import { divisionBranches, listedBranch, visibleOwnerIds } from './owner-access';
-import { REVISION_ITEMS, openRevisionRequest, reportStatus } from './types';
-import type { CatalogTemplate, ClientState, InquiryRecord, Notice, RevisionItem, Staff } from './types';
+import { MOA_REVISION_ITEMS, REVISION_ITEMS, openRevisionRequest, reportStatus } from './types';
+import { hasActiveMoa, moaRequestBlocked, moaReleased, moaRevisionBlocked, prefillMoaFields, suggestedMoaTemplate } from './moa-rules';
+import type { CatalogTemplate, ClientState, InquiryRecord, MoaRevisionItem, Notice, RevisionItem, Staff } from './types';
 
 // Everything a Division Head / SOA may see. Nothing here returns an InquiryRecord: each value is copied field by field into a small DTO, so a field
 // added to the record later can never leak by accident. NOT in the DTO: notes, chat, history, other agents, client-review matches, other inquiries'
@@ -30,10 +31,16 @@ export type OwnerClient = {
   /** The details franchising asked for in the app, still unanswered; null otherwise. `revision` is the inquiry revision `POST owner-details` expects. No staff name. */
   /** Newest first. */ revisionRequests:OwnerRevision[];
   /** True only while the proposal is released, protection is active and no request is open (the server re-checks on POST). */ canRequestRevision:boolean;
+  /** The MOA card. Always present (status 'none' with defaults before any request) so the request dialog can pre-fill. */ moa:OwnerMoa;
+  /** True only for a released proposal with active protection, no open proposal revision and no MOA request open (the server re-checks on POST). */ canRequestMoa:boolean;
   detailsRequest:null|{ revision:number; askedAt:string; note:string; items:{ key:string; label:string; value:string }[] };
 };
 /** One revision request as the owner sees it: labels, never staff names. */
 export type OwnerRevision = { id:string; at:string; items:{ key:RevisionItem; label:string }[]; note:string; /** The template picked with "Different template / plan". */ template:string|null; status:'open'|'done'|'lapsed'|'closed'; /** Why franchising closed it without changes. */ closedReason:string|null; doneAt:string|null; fromVersion:number; doneVersion:number|null };
+/** One MOA revision request as the owner sees it: labels, never staff names. */
+export type OwnerMoaRevision = { id:string; at:string; items:{ key:MoaRevisionItem; label:string }[]; note:string; template:string|null; status:'open'|'done'|'lapsed'|'closed'; closedReason:string|null; doneAt:string|null; fromVersion:number; doneVersion:number|null };
+/** The MOA as the owner sees it. 'released' once any MOA is released (also while a revision is open); 'requested' only before the first release. */
+export type OwnerMoa = { status:'none'|'requested'|'released'|'closed'|'cancelled'; requestedAt:string|null; releasedAt:string|null; version:number|null; closedReason:string|null; revisionRequests:OwnerMoaRevision[]; canCancel:boolean; canRequestRevision:boolean; defaultSignatory:string; defaultDesignation:string; suggestedTemplateId:string|null; currentTemplateId:string|null };
 export type OwnerNotice = { id:string; inquiryId:string; title:string; message:string; at:string; read:boolean };
 export type OwnerUser = Pick<Staff,'id'|'name'|'email'|'role'|'position'|'division'|'phone'|'username'|'mustChangePassword'> & { /** SOA: their branch when listed today. */ branch?:string; /** Division Head: the branches they pick from when submitting. */ branches?:string[] };
 
@@ -65,7 +72,20 @@ export function ownerStatusLabel(record:InquiryRecord,state:ClientState):string{
     default:return 'Received';
   }
 }
-export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.now(),viewer?:string):OwnerClient{
+/** Built by an explicit allow-list: no staff names or ids, notes, warnings, return notes, storage keys, hashes or template content. */
+export function ownerMoaDto(record:InquiryRecord,state:ClientState,now=Date.now(),moas:CatalogTemplate[]=[]):OwnerMoa{
+  const track=record.moa,released=moaReleased(record),lastDelivered=track?.submissions?.filter(item=>item.delivery).at(-1),lastRequest=track?.requests?.at(-1),fill=prefillMoaFields(record);
+  const status:OwnerMoa['status']=released?'released':hasActiveMoa(record)?'requested':lastRequest?.status==='closed'?'closed':lastRequest?.status==='cancelled'?'cancelled':'none';
+  const proposalTemplate=sentSubmission(record)?.generated.templateId||record.templateId;
+  return {
+    status,requestedAt:lastRequest?.at||null,releasedAt:lastDelivered?.delivery?.at||null,version:lastDelivered?.version??null,closedReason:status==='closed'?lastRequest?.closedReason||null:null,
+    revisionRequests:[...(track?.revisionRequests||[])].reverse().map(item=>({id:item.id,at:item.at,items:item.items.map(key=>({key,label:MOA_REVISION_ITEMS.find(entry=>entry.key===key)?.label||key})),note:item.note,template:item.templateName||null,status:item.status==='open'?(state.state==='archived'||record.closure?'lapsed' as const:'open' as const):item.status==='cancelled'?'lapsed' as const:item.status==='closed'?'closed' as const:'done' as const,closedReason:item.status==='closed'?item.closedReason||null:null,doneAt:item.doneAt||(item.status==='closed'?item.closedAt:undefined)||null,fromVersion:item.fromVersion,doneVersion:item.doneVersion??null})),
+    canCancel:hasActiveMoa(record)&&!released,canRequestRevision:!moaRevisionBlocked(record,now),
+    defaultSignatory:fill.signatory,defaultDesignation:fill.designation,
+    suggestedTemplateId:suggestedMoaTemplate(proposalTemplate,moas)?.id||null,currentTemplateId:released?track?.templateId||null:null
+  };
+}
+export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.now(),viewer?:string,moas:CatalogTemplate[]=[]):OwnerClient{
   const protection=protectionFor(record),sent=sentSubmission(record),open=detailsRequestAnswerable(record)?openDetailsRequest(record):undefined;
   return {
     id:record.id,client:record.fields.company||'Client details pending',status:ownerStatusLabel(record,state),createdAt:record.createdAt,lastActivityAt:lastActivityAt(record),
@@ -78,6 +98,7 @@ export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.n
     hasSentProposal:!!sent,sentAt:sent?.delivery?.at||null,currentTemplateId:sent?.generated.templateId||null,
     revisionRequests:(record.revisionRequests||[]).map(item=>({id:item.id,at:item.at,items:item.items.map(key=>({key,label:REVISION_ITEMS.find(entry=>entry.key===key)?.label||key})),note:item.note,template:item.templateName||null,status:item.status==='open'?(state.state==='archived'||record.closure?'lapsed' as const:'open' as const):item.status==='cancelled'?'lapsed' as const:item.status==='closed'?'closed' as const:'done' as const,closedReason:item.status==='closed'?item.closedReason||null:null,doneAt:item.doneAt||(item.status==='closed'?item.closedAt:undefined)||null,fromVersion:item.fromVersion,doneVersion:item.doneVersion??null})).sort((a,b)=>b.at.localeCompare(a.at)),
     canRequestRevision:!revisionBlocked(record,now),
+    moa:ownerMoaDto(record,state,now,moas),canRequestMoa:!moaRequestBlocked(record,now),
     detailsRequest:open?{revision:record.revision,askedAt:open.updatedAt||open.at,note:open.note||'',items:(open.items||[]).map(key=>({key,label:detailLabel(key,!!state.unit),value:record.fields[key]||''}))}:null,
   };
 }
@@ -101,8 +122,8 @@ async function owned(user:Staff):Promise<InquiryRecord[]>{
 }
 async function dtos(records:InquiryRecord[],viewer?:string):Promise<OwnerClient[]>{
   await synchronizeInquiryIndex(); // a write: before the reads below
-  const now=Date.now(),result:OwnerClient[]=[];
-  for(const record of records)result.push(ownerClientDto(record,await stateFor(record,false,now),now,viewer));
+  const now=Date.now(),result:OwnerClient[]=[],moas=await moaCatalog();
+  for(const record of records)result.push(ownerClientDto(record,await stateFor(record,false,now),now,viewer,moas));
   return result.sort((a,b)=>b.lastActivityAt.localeCompare(a.lastActivityAt)||a.id.localeCompare(b.id));
 }
 /**
@@ -188,6 +209,12 @@ export async function ownerProposalFile(user:Staff,id:string){
   const record=await ownedRecord(user,id),sent=sentSubmission(record);
   if(!sent?.generated.pdf)throw notFound();
   return {record,storage:sent.generated.pdf,name:(sent.generated.filename||'Proposal')+'.pdf'};
+}
+/** The released MOA PDF only (never a draft or one awaiting approval). */
+export async function ownerMoaFile(user:Staff,id:string){
+  const record=await ownedRecord(user,id),sent=record.moa?.submissions?.filter(item=>item.delivery).at(-1);
+  if(!sent?.generated.pdf)throw notFound();
+  return {record,storage:sent.generated.pdf,name:sent.delivery!.filename};
 }
 export async function ownerReportFile(user:Staff,id:string,reportId:string){
   const record=await ownedRecord(user,id),report=record.progressReports?.find(item=>item.id===reportId);

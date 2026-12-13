@@ -1,3 +1,4 @@
+import { proposalLockedByMoa } from './moa-state';
 import { isSampleForm, openRevisionRequest, reportStatus } from './types';
 import { companyName, normalizeClient } from './company-names';
 import { matchOrganization } from './organizations';
@@ -44,6 +45,7 @@ export const REVISION_ALREADY_OPEN='A revision request for this client is alread
 /** Why the owner cannot ask for a revision now (the 409 text), or undefined when they can: released, protection active (not closed, past its end or archived), none open yet. */
 export function revisionBlocked(record:InquiryRecord,now=Date.now()):string|undefined{
   if(openRevisionRequest(record))return REVISION_ALREADY_OPEN;
+  if(proposalLockedByMoa(record))return 'The proposal is final once an MOA is requested.';
   if(record.status!=='Sent'||!deliveredSubmission(record))return 'Only a released proposal can be revised.';
   if(!protectionFor(record)||isClientArchived(record,now))return 'Protection for this client has ended, so a revision cannot be requested.';
   return undefined;
