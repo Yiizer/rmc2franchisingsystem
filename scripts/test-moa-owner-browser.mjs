@@ -203,15 +203,18 @@ try {
   await page.getByRole('region', { name: 'MOA', exact: true }).getByRole('button', { name: 'Request MOA', exact: true }).click();
   await page.getByRole('dialog', { name: 'Request MOA' }).getByRole('button', { name: 'Request MOA', exact: true }).click();
   await page.getByText('MOA requested · Franchising is preparing it').waitFor();
-  // Staff close route arrives with Task 5, so close the open request straight in the QA database.
+  // The Head closes the open request through the staff route (Task 5).
+  const current = await apiCall(emerson, 'inquiries/' + closedRec.id);
+  assert.equal(current.status, 200, 'read inquiry: ' + current.text);
+  const closedRes = await apiCall(emerson, `inquiries/${closedRec.id}/moa/close-request`, { revision: current.json.inquiry.revision, reason: '[TEST] The template does not fit this client.' });
+  assert.equal(closedRes.status, 200, 'close-request: ' + closedRes.text);
+  // A request closed without any reason cannot come from the route (3–500 characters); the card must still read cleanly, so that edge stays a QA-database edit.
   const db = qa();
   const closeWith = reason => {
     const stored = JSON.parse(db.prepare('SELECT data FROM inquiries WHERE id=?').get(closedRec.id).data);
-    stored.moa.status = 'Not requested';
-    Object.assign(stored.moa.requests.at(-1), { status: 'closed', closedReason: reason, closedAt: new Date().toISOString() });
+    Object.assign(stored.moa.requests.at(-1), { closedReason: reason });
     db.prepare('UPDATE inquiries SET data=? WHERE id=?').run(JSON.stringify(stored), closedRec.id);
   };
-  closeWith('[TEST] The template does not fit this client.');
   for (const [width, height, tag] of [[1280, 900, '1280'], [390, 844, '390']]) {
     await page.setViewportSize({ width, height });
     await open(closedRec.id); await page.reload(); await page.getByRole('heading', { name: 'Proposal', exact: true }).waitFor();

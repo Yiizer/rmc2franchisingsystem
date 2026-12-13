@@ -10,6 +10,7 @@ import { getOrganizationList } from '@/lib/operations/organization-list';
 import { answerDetails } from '@/lib/operations/owner-details';
 import { requestRevision, closeRevisionWithoutChanges } from '@/lib/operations/revision-requests';
 import { requestMoa, cancelMoaRequest } from '@/lib/operations/moa-requests';
+import { closeMoaRequest } from '@/lib/operations/moa-staff';
 import { excludeOrganization, linkOrganization, organizationSuggestions, readOrganizations, saveOrganizations, unlinkOrganization } from '@/lib/operations/organization-store';
 import { declineInquiry, transferWithBor, decideAgentTransfer, requestExpiredTransfer, requestBorFromOwner } from '@/lib/operations/registration-actions';
 import { beginSupervisorEdit, cancelSupervisorEdit } from '@/lib/operations/supervisor-edit';
@@ -276,6 +277,8 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     if(!(file instanceof File))throw new AppError(ATTACH_COPY.choose,400);
     return response({inquiry:await withHistoricalHold(await attachProposal(route[1],user,{revision:typeof revision==='string'&&/^\d{1,12}$/.test(revision)?Number(revision):NaN,file,signal:request.signal}))});
   }
+  // MOA staff routes are 4 segments (inquiries/:id/moa/:action): matched before the 3-segment JSON handler below.
+  if(route[0]==='inquiries'&&route[1]&&route[2]==='moa'&&route[3]==='close-request'&&route.length===4)return response({inquiry:await withHistoricalHold(await closeMoaRequest(route[1],user,await json(request)))});
   if(route[0]==='inquiries'&&route[1]){const id=route[1],action=route[2],body=await json(request);
     if(action==='activity')return response(await updateInquiryActivity(id,user,tokenHash(request.cookies.get('rmc2_session')!.value),body));
     const result=action==='request-expired-transfer'?await requestExpiredTransfer(id,user,body):action==='review-historical'?await reviewHistorical(id,user,body):action==='agent-transfer-decision'?await decideAgentTransfer(id,user,body):action==='decline'?await declineInquiry(id,user,body):action==='begin-review-edit'?await beginSupervisorEdit(id,user,body):action==='cancel-review-edit'?await cancelSupervisorEdit(id,user,body):action==='review-client'?await reviewClientRegistration(id,user,body):action==='customize'?await customize(id,user,body):action==='remove-attachment'?await removeAttachment(id,user,body):action==='save'?await saveDraft(id,user,body):action==='generate'?await generate(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='self-release'?await selfRelease(id,user,body):action==='close-revision'?await closeRevisionWithoutChanges(id,user,body):action==='submit'?await submit(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='decision'?await decide(id,user,body):action==='release'?await releaseStuck(id,user,body):action==='retry'?await retry(id,user,z.object({revision:z.number().int()}).parse(body).revision):action==='owner'?await setInquiryOwner(id,user,body):action==='request-details'?await requestDetails(id,user,body):action==='confirm-sent'?await confirmSent(id,user,body):action==='confirm-not-sent'?await confirmNotSent(id,user,body):null;

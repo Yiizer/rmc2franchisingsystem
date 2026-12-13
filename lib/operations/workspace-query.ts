@@ -13,8 +13,9 @@ import { organizationsPageOn } from './organizations-page';
 import { recoverStuckMail } from './service';
 import { canApproveProposal, canDecideProgressReport } from './permissions';
 import { nextWorkAction, unfinishedWork } from './work-progress';
+import { hasActiveMoa, moaStatus } from './moa-state';
 import type { OrganizationList } from './organizations';
-import type { InquiryRecord, InquirySummary, Notice, PageInfo, PendingProgressReport, Staff, WorkspaceUpdate } from './types';
+import type { InquiryRecord, InquirySummary, MoaStatus, Notice, PageInfo, PendingProgressReport, Staff, WorkspaceUpdate } from './types';
 import { reportStatus } from './types';
 
 // Identifies this deployment in cursors and metadata versions: shared by every instance of one Vercel deployment, fresh per local process.
@@ -32,6 +33,11 @@ const querySchema = z.object({
 }).transform(query => query.view==='History' ? {...query, view:'Archives', filter:query.filter==='All statuses'?'Released':query.filter} : query);
 const preparing = ['Preparing proposal', 'Needs correction', 'Revision requested', 'Waiting for agent details'];
 const reviewing = ['Awaiting approval', 'Supervisor editing'];
+// MOA work on a released client (its stored status stays 'Sent'). An active MOA is live work even after protection ended (hasActiveMoa):
+// it stays in the active lists until the MOA is released or the request is closed, and is never in Archives meanwhile.
+const moaPreparing: MoaStatus[] = ['MOA requested', 'Preparing MOA', 'MOA needs correction', 'MOA revision requested'];
+const moaToPrepare = (record: InquirySummary) => moaPreparing.includes(moaStatus(record));
+const moaAwaiting = (record: InquirySummary) => moaStatus(record) === 'MOA awaiting approval';
 const versions = async () => Object.fromEntries(((await db.all('SELECT scope,version FROM workspace_versions')) as {scope:string;version:number}[]).map(row => [row.scope,row.version]));
 let cache: {version:number; orgStamp:string; until:number; today:string; summaries:InquirySummary[]; states:ReturnType<typeof clientStates>; pendingReports:Omit<PendingProgressReport,'ownerName'>[]} | undefined;
 
@@ -106,22 +112,31 @@ async function workspaceSnapshot(user: Staff, query: z.infer<typeof querySchema>
   const cursor = createHash('sha256').update(JSON.stringify([epoch,user.id,revision,orgs.updatedAt??'',query.view,query.search,query.filter,query.division,query.sort,query.page,query.noticePage,query.selected,data.until,data.today,activity.map(a=>[a.inquiryId,a.userId,a.startedAt])])).digest('hex');
   if (query.cursor === cursor && query.metadataVersion === metadataVersion) return {unchanged:true,cursor};
   const users = await allUsers(), names = new Map(users.map(person=>[person.id,person.name]));
-  const active = data.summaries.filter(record=>data.states[record.id].state!=='archived');
-  const pending = active.filter(record=>reviewing.includes(record.status)&&data.states[record.id].state==='clear');
+  const active = data.summaries.filter(record=>data.states[record.id].state!=='archived'||hasActiveMoa(record));
+  const pending = active.filter(record=>reviewing.includes(record.status)&&data.states[record.id].state==='clear'||moaAwaiting(record));
+  // Proposal or MOA preparation ("To prepare"), and proposal or MOA approval ("Awaiting approval").
+  const toPrepare = (record:InquirySummary) => preparing.includes(record.status)&&data.states[record.id].state==='clear'||moaToPrepare(record);
+  const awaiting = (record:InquirySummary) => record.status==='Awaiting approval'||moaAwaiting(record);
+  const returned = (record:InquirySummary) => record.status==='Needs correction'||moaStatus(record)==='MOA needs correction';
+  // Mine: what the user handled, is handling now, or is preparing as an MOA.
+  const isMine = (record:InquirySummary) => record.handledBy.includes(user.id)||activity.some(a=>a.inquiryId===record.id&&a.userId===user.id)||hasActiveMoa(record)&&record.moaPreparedBy===user.id;
+  // The Approval Queue waits on the submission it shows: the MOA version for an MOA, else the proposal version.
+  const queuedAt = (record:InquirySummary) => (moaAwaiting(record)?record.moaSubmittedAt:record.submittedAt)||record.createdAt;
   // Released = a delivered proposal whose client is still protected (stored status 'Sent'); once protection ends it is archived and reads Expired.
   // Disjoint sets: a Sent record whose protection date has passed (even if a pending report keeps it open) is Expired, not Released.
+  // An active MOA is in neither (nor in Archives), so released + declined + expired + transferred still equals archived.
   const pastEnd = (state:{protection?:{expiresAt:string}|null}) => !!state.protection&&Date.parse(state.protection.expiresAt)<=now;
-  const releasedNow = (record:InquirySummary,state:Parameters<typeof pastEnd>[0]&{state:string}) => record.status==='Sent'&&state.state!=='archived'&&!pastEnd(state);
-  const isExpired = (record:InquirySummary,state:Parameters<typeof pastEnd>[0]&{state:string}) => !['Declined','Transferred'].includes(record.status)&&(state.state==='archived'||record.status==='Sent'&&pastEnd(state));
-  const archives = data.summaries.filter(record=>data.states[record.id].state==='archived'||record.status==='Sent');
+  const releasedNow = (record:InquirySummary,state:Parameters<typeof pastEnd>[0]&{state:string}) => record.status==='Sent'&&state.state!=='archived'&&!pastEnd(state)&&!hasActiveMoa(record);
+  const isExpired = (record:InquirySummary,state:Parameters<typeof pastEnd>[0]&{state:string}) => !['Declined','Transferred'].includes(record.status)&&(state.state==='archived'||record.status==='Sent'&&pastEnd(state))&&!hasActiveMoa(record);
+  const archives = data.summaries.filter(record=>(data.states[record.id].state==='archived'||record.status==='Sent')&&!hasActiveMoa(record));
   let records = query.view==='Archives' ? archives
-    : query.view==='Returned Proposals' ? active.filter(record=>record.status==='Needs correction')
-    : query.view==='Approval Queue' ? (canApproveProposal(user)?pending.slice().sort((a,b)=>(a.submittedAt||a.createdAt).localeCompare(b.submittedAt||b.createdAt)||a.id.localeCompare(b.id)):[])
-    : query.view==='My Inquiries' ? active.filter(record=>record.handledBy.includes(user.id)||activity.some(a=>a.inquiryId===record.id&&a.userId===user.id)) : active;
+    : query.view==='Returned Proposals' ? active.filter(returned)
+    : query.view==='Approval Queue' ? (canApproveProposal(user)?pending.slice().sort((a,b)=>queuedAt(a).localeCompare(queuedAt(b))||a.id.localeCompare(b.id)):[])
+    : query.view==='My Inquiries' ? active.filter(isMine) : active;
   const search = query.search.trim().toLowerCase();
   records = records.filter(record=>{
     const state = data.states[record.id];
-    return (query.filter==='All statuses'||query.view==='Archives'&&(query.filter==='Released'&&releasedNow(record,state)||query.filter==='Expired'&&isExpired(record,state))||query.filter==='To prepare'&&preparing.includes(record.status)&&state.state==='clear'||query.filter==='Sent today'&&record.status==='Sent'&&day(record.deliveredAt||record.updatedAt)===data.today||query.filter==='Duplicate client'&&state.state==='duplicate'||query.filter==='Expiring protection'&&!!state.protection&&protectionDaysLeft(state.protection,now)<=7||record.status===query.filter)
+    return (query.filter==='All statuses'||query.view==='Archives'&&(query.filter==='Released'&&releasedNow(record,state)||query.filter==='Expired'&&isExpired(record,state))||query.filter==='To prepare'&&toPrepare(record)||query.filter==='Awaiting approval'&&awaiting(record)||query.filter==='MOA'&&moaStatus(record)!=='Not requested'||query.filter==='Sent today'&&record.status==='Sent'&&day(record.deliveredAt||record.updatedAt)===data.today||query.filter==='Duplicate client'&&state.state==='duplicate'||query.filter==='Expiring protection'&&!!state.protection&&protectionDaysLeft(state.protection,now)<=7||record.status===query.filter)
       && (query.division==='All divisions'||(record.fields.division||'Unconfirmed')===query.division)
       && (!search || [record.id,record.fields.company,record.fields.contactName,record.fields.addressee,record.fields.agentName,...record.handledBy.map(id=>names.get(id)||id)].join(' ').toLowerCase().includes(search));
   });
@@ -132,27 +147,31 @@ async function workspaceSnapshot(user: Staff, query: z.infer<typeof querySchema>
   }
   const listViews = ['My Inquiries','Inquiries','Archives','Approval Queue','Returned Proposals'];
   // Tab counts for the list pages (whole view, before search/division filters).
-  const mine = active.filter(record=>record.handledBy.includes(user.id)||activity.some(a=>a.inquiryId===record.id&&a.userId===user.id));
+  const mine = active.filter(isMine);
   const tabCounts = listViews.includes(query.view) ? {
     mine:mine.length, all:active.length,
-    toPrepare:active.filter(record=>preparing.includes(record.status)&&data.states[record.id].state==='clear').length,
-    awaiting:active.filter(record=>record.status==='Awaiting approval').length,
+    toPrepare:active.filter(toPrepare).length,
+    awaiting:active.filter(awaiting).length,
     onHold:active.filter(record=>data.states[record.id].state==='duplicate').length,
+    moa:active.filter(record=>moaStatus(record)!=='Not requested').length,
     archived:archives.length,
     released:archives.filter(record=>releasedNow(record,data.states[record.id])).length,
     declined:archives.filter(record=>record.status==='Declined').length,
     expired:archives.filter(record=>isExpired(record,data.states[record.id])).length,
     transferred:archives.filter(record=>record.status==='Transferred').length,
     waiting:canApproveProposal(user)?pending.length:0,
-    returned:active.filter(record=>record.status==='Needs correction').length,
+    returned:active.filter(returned).length,
   } : undefined;
   const listing = paginate(listViews.includes(query.view)?records:[],query.page);
-  const urgency:Record<string,number>={'Needs correction':0,'Approved — email failed':1,'New inquiry':2};
-  const needsAttention = active.filter(record=>record.status!=='Sent'&&(record.status!=='Awaiting approval'||canApproveProposal(user)));
-  const attention = query.view==='Dashboard'?needsAttention.slice().sort((a,b)=>(urgency[a.status]??3)-(urgency[b.status]??3)||b.createdAt.localeCompare(a.createdAt)||a.id.localeCompare(b.id)).slice(0,7):[];
-  const resume = query.view==='Dashboard'?active.filter(record=>['New inquiry',...preparing].includes(record.status)&&(record.workProgress?.[user.id]||record.handledBy.includes(user.id))&&data.states[record.id].state==='clear').sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id)).slice(0,4).map(record=>({...record})):[];
+  const urgency:Record<string,number>={'Needs correction':0,'MOA needs correction':0,'Approved — email failed':1,'New inquiry':2,'MOA requested':2};
+  // The work an item waits on: its MOA while one is active, else its proposal.
+  const work = (record:InquirySummary):string => hasActiveMoa(record)?moaStatus(record):record.status;
+  const needsAttention = active.filter(record=>(record.status!=='Sent'||hasActiveMoa(record))&&(!awaiting(record)||canApproveProposal(user)));
+  const attention = query.view==='Dashboard'?needsAttention.slice().sort((a,b)=>(urgency[work(a)]??3)-(urgency[work(b)]??3)||b.createdAt.localeCompare(a.createdAt)||a.id.localeCompare(b.id)).slice(0,7):[];
+  const resume = query.view==='Dashboard'?active.filter(record=>['New inquiry',...preparing].includes(record.status)&&(record.workProgress?.[user.id]||record.handledBy.includes(user.id))&&data.states[record.id].state==='clear'||moaToPrepare(record)&&record.moaPreparedBy===user.id).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id)).slice(0,4).map(record=>({...record})):[];
   const templates = await catalog();
   for (const record of resume) {
+    if (hasActiveMoa(record)) { record.nextAction = 'Continue the MOA'; continue; }
     const full = await inquiry(record.id);
     // A fresh object avoids changing cached list summaries for another session.
     record.nextAction = unfinishedWork(full,user.id)?nextWorkAction(full,templates.find(t=>t.id===full.templateId)):'Open inquiry';
@@ -179,7 +198,7 @@ async function workspaceSnapshot(user: Staff, query: z.infer<typeof querySchema>
     activity, notifications, noticePagination:{page:noticePage,pageSize:25,total:noticeCounts.total,pages:noticePages},
     unreadCount:noticeCounts.unread, pendingCount:pending.length,
     divisions:[...new Set(data.summaries.map(record=>record.fields.division||'Unconfirmed'))].sort(),
-    stats:{'New inquiry':active.filter(record=>record.status==='New inquiry').length,'To prepare':active.filter(record=>preparing.includes(record.status)&&data.states[record.id].state==='clear').length,'Awaiting approval':active.filter(record=>record.status==='Awaiting approval').length,'Sent':active.filter(record=>record.status==='Sent'&&day(record.deliveredAt||record.updatedAt)===data.today).length},
+    stats:{'New inquiry':active.filter(record=>record.status==='New inquiry').length,'To prepare':active.filter(toPrepare).length,'Awaiting approval':active.filter(awaiting).length,'Sent':active.filter(record=>record.status==='Sent'&&day(record.deliveredAt||record.updatedAt)===data.today).length},
     ...(canDecideProgressReport(user)?{pendingProgressReports:data.pendingReports.map(item=>({...item,ownerName:item.ownerId?names.get(item.ownerId)||'Division Head / SOA':'Unlinked'}))}:{}),
     attention, attentionCount:needsAttention.length, resume, ...(tabCounts?{tabCounts}:{}),
   };

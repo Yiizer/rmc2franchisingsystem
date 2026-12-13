@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, Inbox, X } from 'lucide-react';
-import type { Staff, WorkflowStatus } from '@/lib/operations/types';
+import type { MoaStatus, Staff, WorkflowStatus } from '@/lib/operations/types';
+import { hasActiveMoa } from '@/lib/operations/moa-state';
 export const endpoint='/api/operations';
 /** Files over this size skip the app's 4.5 MB request limit online: they go straight to private storage (see lib/operations/large-files.ts). */
 const DIRECT_UPLOAD_LIMIT=4*1024*1024;
@@ -31,7 +32,11 @@ export const initials=(name:string)=>name.split(' ').map(w=>w[0]).slice(0,2).joi
 /** Owner/staff-facing name of a workflow status: a released proposal reads "Released" (the stored status stays "Sent"). */
 export const statusLabel=(value:string)=>value==='Sent'?'Released':value==='Sent today'?'Released today':value;
 /** `expired`: a released proposal whose protection has ended reads "Expired" (Archives › Expired, PO 2026-12-11); the stored status stays Sent. */
-export function Status({value,expired=false}:{value:WorkflowStatus;expired?:boolean}){if(expired)return <span className="ops-badge slate"><span className="ops-dot"/>Expired</span>;const tone=value==='Needs correction'?'red':value==='Revision requested'?'amber':value==='Preparing proposal'?'preparing':value==='New inquiry'?'blue':value==='Sent'?'green':['Awaiting approval','Supervisor editing'].includes(value)?'purple':value.includes('failed')||value==='Waiting for agent details'?'amber':'slate';return <span className={'ops-badge '+tone}><span className="ops-dot"/>{statusLabel(value)}</span>;}
+/** MOA status badge tones, matching the proposal statuses they mirror. */
+const MOA_TONE:Record<MoaStatus,string>={'Not requested':'slate','MOA requested':'blue','Preparing MOA':'preparing','MOA awaiting approval':'purple','MOA needs correction':'red','MOA revision requested':'amber','MOA released':'green'};
+export function MoaStatusBadge({value}:{value:MoaStatus}){return <span className={'ops-badge '+MOA_TONE[value]}><span className="ops-dot"/>{value}</span>;}
+/** `moa`: while an MOA is active the row reads its MOA status (the released proposal is final meanwhile), never "Released" or "Expired". */
+export function Status({value,expired=false,moa}:{value:WorkflowStatus;expired?:boolean;moa?:MoaStatus}){if(hasActiveMoa({moaStatus:moa}))return <MoaStatusBadge value={moa!}/>;if(expired)return <span className="ops-badge slate"><span className="ops-dot"/>Expired</span>;const tone=value==='Needs correction'?'red':value==='Revision requested'?'amber':value==='Preparing proposal'?'preparing':value==='New inquiry'?'blue':value==='Sent'?'green':['Awaiting approval','Supervisor editing'].includes(value)?'purple':value.includes('failed')||value==='Waiting for agent details'?'amber':'slate';return <span className={'ops-badge '+tone}><span className="ops-dot"/>{statusLabel(value)}</span>;}
 export function Modal({title,onClose,children,wide=false,drawer=false}:{title:string;onClose:()=>void;children:React.ReactNode;wide?:boolean;drawer?:boolean}){
   const dialog=useRef<HTMLElement>(null),close=useRef(onClose);useLayoutEffect(()=>{close.current=onClose;});
   useEffect(()=>{

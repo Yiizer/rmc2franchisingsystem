@@ -4,6 +4,7 @@ import { getOrganizationList } from './organization-list';
 import type { OrganizationList } from './organizations';
 import { isSampleForm, reportStatus } from './types';
 import { hasSharedMobile } from './phone';
+import { moaStatus } from './moa-state';
 import type { ClientReview, ClientState, InquiryRecord, InquirySummary } from './types';
 import type { SqlParam } from './store';
 
@@ -22,6 +23,12 @@ export function inquirySummary(record: InquiryRecord): InquirySummary {
     approvedBy: record.submissions.at(-1)?.decision?.action==='approve'?record.submissions.at(-1)?.decision?.actorId:undefined,
     sentBy: record.submissions.at(-1)?.delivery?.sentBy,
     ...(hasSharedMobile(record) ? {sharedMobile: true as const} : {}),
+    // The MOA track (lists, Approval Queue, Archives badge). moaPreparedBy: who submitted the latest MOA version, else who is preparing it.
+    moaStatus: moaStatus(record),
+    ...(record.moa ? {
+      moaPreparedBy: record.moa.submissions.at(-1)?.submittedBy ?? record.moa.preparedBy ?? record.moa.handledBy?.at(-1),
+      moaSubmittedAt: record.moa.submissions.at(-1)?.at,
+    } : {}),
   };
 }
 

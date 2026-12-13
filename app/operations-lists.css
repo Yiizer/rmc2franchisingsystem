@@ -13,3 +13,6 @@
 .ops-dashboard .dash-queue .ops-shared-chip{display:inline-flex;margin-top:4px}
 .ops-shared-mobile{margin-bottom:12px}
 .ops-preview-status .ops-shared-chip{margin:0 0 0 8px}
+/* MOA tag on Approval Queue rows, and "MOA released" on released clients (Archives). Theme tokens only. */
+.ops-moa-chip{display:inline-flex;align-items:center;margin:4px 6px 0 0;padding:2px 8px;border-radius:999px;background:var(--ops-review-tint);color:var(--ops-review);font-size:11px;font-weight:600;line-height:1.5;white-space:nowrap}
+.ops-moa-chip.released{background:var(--ops-done-tint);color:var(--ops-done)}

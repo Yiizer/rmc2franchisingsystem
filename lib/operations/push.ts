@@ -31,8 +31,9 @@ export const pushConfigured = () => !!keys();
 /** Which notifications go to phones, by their in-app title. Anything not listed stays in-app only. */
 export function pushTypeForTitle(title: string): PushType | null {
   if (isAlertTitle(title)) return 'alerts';
-  if (/^(New inquir|Duplicate import received|Client details needed|Duplicate client|New email)/.test(title)) return 'inquiry';
+  if (/^(New inquir|Duplicate import received|Client details needed|Duplicate client|New email|MOA requested$|MOA revision requested$)/.test(title)) return 'inquiry';
   if (/awaiting approval/i.test(title)) return 'approval';
+  if (/^(MOA needs correction|MOA released|MOA request closed)$/.test(title)) return 'decision';
   if (/^(Progress report (approved|rejected)|Proposal approved|Proposal needs correction|Request declined|Approved reply sent|Approved email|Agent change rejected|Details needed|Details received|Request closed — same organization|Client given to another agent)/.test(title)) return 'decision';
   if (/^(Protection ending soon|Client linked to you)/.test(title)) return 'protection';
   if (/^(Handover requested|Inquiry taken over|Inquiry assigned to you|Still being handled)/.test(title)) return 'handover';

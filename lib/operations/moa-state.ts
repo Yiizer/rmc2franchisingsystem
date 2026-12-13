@@ -3,9 +3,11 @@ import type { InquiryRecord, MoaStatus, MoaTrack } from './types';
 
 // Pure and client-safe; depends on types only. Every reader treats record.moa === undefined as "Not requested".
 type MoaRecord = Pick<InquiryRecord, 'moa'>;
-export const moaStatus = (record: MoaRecord): MoaStatus => record.moa?.status ?? 'Not requested';
+/** A full record (its `moa` track) or a list summary (its projected `moaStatus`): the status readers accept either, so lists use the same predicate. */
+type MoaStatusSource = { moa?: Pick<MoaTrack, 'status'>; moaStatus?: MoaStatus };
+export const moaStatus = (record: MoaStatusSource): MoaStatus => record.moa?.status ?? record.moaStatus ?? 'Not requested';
 export const moaReleased = (record: MoaRecord): boolean => !!record.moa?.submissions?.some(item => item.delivery);
-export const hasActiveMoa = (record: MoaRecord): boolean => MOA_ACTIVE.includes(moaStatus(record));
+export const hasActiveMoa = (record: MoaStatusSource): boolean => MOA_ACTIVE.includes(moaStatus(record));
 export const proposalLockedByMoa = (record: MoaRecord): boolean => hasActiveMoa(record) || moaReleased(record);
 
 /** Drops everything of an MOA attempt that was never released: the draft package, an undelivered submission and any correction note. Shared by the owner's cancel and the closed-client clean-up. */

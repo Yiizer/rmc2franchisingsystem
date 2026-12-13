@@ -69,7 +69,7 @@ export type Notice = { id: string; inquiryId: string; title: string; message: st
 export type InquiryActivity = { inquiryId:string; userId:string; startedAt:string; seenAt:string; reserved?:boolean; reservedBy?:string };
 export type HandoverRequest = { id:string; requesterId:string; at:string };
 export type WorkspaceData = { mail?: MailStatus; organizationsPage?: boolean; clientStates:Record<string,ClientState>; packageRenderers:Record<string,ProposalRenderer>; user: Staff; users: Staff[]; inquiries: InquiryRecord[]; activity:InquiryActivity[]; templates: CatalogTemplate[]; notifications: Notice[]; integrations: { database: string; gmail: string; documents: string } };
-export type InquirySummary = Pick<InquiryRecord,'id'|'revision'|'status'|'createdAt'|'updatedAt'|'fields'|'templateId'|'handledBy'|'workProgress'|'ownerId'> & {moaStatus?:MoaStatus;pendingReportCount?:number;lastActivityAt?:string;historicalMatchCount?:number;preparedBy?:string;approvedBy?:string;sentBy?:string;customized:boolean; submittedAt?:string; deliveredAt?:string; nextAction?:string; /** Client mobile equals the agent mobile (warning only, never blocks). */ sharedMobile?:true};
+export type InquirySummary = Pick<InquiryRecord,'id'|'revision'|'status'|'createdAt'|'updatedAt'|'fields'|'templateId'|'handledBy'|'workProgress'|'ownerId'> & {moaStatus?:MoaStatus; /** Latest MOA submitter, else who is preparing it. */ moaPreparedBy?:string; moaSubmittedAt?:string; pendingReportCount?:number;lastActivityAt?:string;historicalMatchCount?:number;preparedBy?:string;approvedBy?:string;sentBy?:string;customized:boolean; submittedAt?:string; deliveredAt?:string; nextAction?:string; /** Client mobile equals the agent mobile (warning only, never blocks). */ sharedMobile?:true};
 export type PageInfo = {page:number; pageSize:number; total:number; pages:number};
 /** A progress report waiting for the Head or a Supervisor (Approval Queue → Progress reports). */
 export type PendingProgressReport = { inquiryId:string; company:string; ownerId?:string; ownerName:string; division:string; reportId:string; submittedAt:string; summary:string; reference:string; sentAt:string; hasAttachment:boolean; protectionExpiresAt?:string };
@@ -77,7 +77,7 @@ export type WorkspaceView = Omit<WorkspaceData,'inquiries'> & {pendingProgressRe
   inquiries:InquirySummary[]; current?:InquiryRecord; cursor:string; metadataVersion:string;
   pagination:PageInfo; noticePagination:PageInfo; unreadCount:number; pendingCount:number;
   divisions:string[]; stats:Record<string,number>; attention:InquirySummary[]; attentionCount:number; resume:InquirySummary[];
-  tabCounts?:{mine:number;all:number;toPrepare:number;awaiting:number;onHold:number;archived:number;released:number;declined:number;expired:number;transferred:number;waiting:number;returned:number};
+  tabCounts?:{mine:number;all:number;toPrepare:number;awaiting:number;onHold:number;moa:number;archived:number;released:number;declined:number;expired:number;transferred:number;waiting:number;returned:number};
 };
 export type WorkspaceUpdate = Omit<WorkspaceView,'users'|'templates'|'integrations'> & Partial<Pick<WorkspaceView,'users'|'templates'|'integrations'>>;
 

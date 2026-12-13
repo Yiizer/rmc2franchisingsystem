@@ -4,6 +4,7 @@ import {Search,SlidersHorizontal,Columns3,X,ChevronLeft,ChevronRight,ArrowUp,Arr
 import type {InquirySummary,Staff,WorkspaceData,WorkspaceView} from '@/lib/operations/types';
 import {ageLabel,manilaTime} from '@/lib/operations/types';
 import {canDecideProgressReport,canImportInquiry} from '@/lib/operations/permissions';
+import {hasActiveMoa,moaStatus} from '@/lib/operations/moa-state';
 import {Status,filedByDetail,initials,staffName,statusLabel} from './operations-common';
 import {HandlingBadge,heldFor} from './operations-activity';
 import {ProtectionIndicator} from './operations-client-protection';
@@ -20,12 +21,15 @@ const columnSets:Record<string,{all:Column[];defaults:string[]}>={
  queue:{all:[{key:'status',label:'Status'},{key:'prepared',label:'Prepared by'},{key:'agent',label:'Agent'},{key:'filedBy',label:'Filed by'},{key:'waiting',label:'Waiting'},{key:'protection',label:'Protection'},{key:'received',label:'Received'},{key:'division',label:'Division'}],defaults:['status','agent','filedBy','waiting','protection']},
 };
 export const listGroup=(view:string)=>view==='Archives'?'closed':['Approval Queue','Returned Proposals'].includes(view)?'queue':'inquiries';
-const tabStatus=new Set(['To prepare','Awaiting approval','Duplicate client','Needs correction']);
+const tabStatus=new Set(['To prepare','Awaiting approval','Duplicate client','Needs correction','MOA']);
 const archiveTabStatus=new Set(['Released','Declined','Expired','Transferred']);
 /** Saved column choices; a list saved before "Filed by" existed gets it once, after Agent (removing it later sticks). */
 function readColumns(group:string){try{const store=window.localStorage,v=JSON.parse(store.getItem('rmc2.columns.'+group)||'null');if(Array.isArray(v)){const cols=v as string[],seen='rmc2.columns.'+group+'.filedBy';if(!cols.includes('filedBy')&&!store.getItem(seen)){const at=cols.indexOf('agent');cols.splice(at<0?cols.length:at+1,0,'filedBy');store.setItem('rmc2.columns.'+group,JSON.stringify(cols));}store.setItem(seen,'1');return cols;}}catch{/* storage blocked */}return columnSets[group].defaults;}
 
+/** The next step of an active MOA (it carries on after protection ends, so it comes before the archived check). */
+const MOA_STEP:Record<string,(canApprove:boolean)=>string>={'MOA requested':()=>'Prepare the MOA','Preparing MOA':()=>'Continue the MOA','MOA awaiting approval':canApprove=>canApprove?'Review submitted MOA':'Waiting for supervisor','MOA needs correction':()=>'Review MOA correction note','MOA revision requested':()=>'Revise the MOA'};
 export function nextStepLabel(record:InquirySummary,state:WorkspaceData['clientStates'][string]|undefined,canApprove:boolean){
+ if(hasActiveMoa(record))return MOA_STEP[moaStatus(record)](canApprove);
  return state?.state==='archived'?'View archived inquiry':state?.state==='duplicate'?'Review the client match':state?.state==='identify'?'Identify the client':record.status==='Awaiting approval'?(canApprove?'Review submitted proposal':'Waiting for supervisor'):record.status==='Sent'?'View released proposal':record.status==='Needs correction'?'Review correction note':record.status==='New inquiry'?'Review the submitted form':'Continue the proposal';
 }
 
@@ -39,7 +43,7 @@ export default function InquiryList({view,filter,data,user,search,searching,load
  const saveColumns=(next:string[])=>{setColumnMap(m=>({...m,[group]:next}));try{window.localStorage.setItem('rmc2.columns.'+group,JSON.stringify(next));}catch{/* not persisted */}};
  const tabs:Tab[]=group==='closed'?[{label:'All',view:'Archives',filter:'All statuses',count:counts?.archived??0},{label:'Released',view:'Archives',filter:'Released',count:counts?.released??0},{label:'Declined',view:'Archives',filter:'Declined',count:counts?.declined??0},{label:'Expired',view:'Archives',filter:'Expired',count:counts?.expired??0},{label:'Transferred',view:'Archives',filter:'Transferred',count:counts?.transferred??0}]
   :group==='queue'?[{label:'Waiting',view:'Approval Queue',filter:'All statuses',count:counts?.waiting??0},{label:'Returned for correction',view:'Returned Proposals',filter:'All statuses',count:counts?.returned??0},...(canDecideProgressReport(user)?[{label:'Progress reports',view:'Progress Reports',filter:'All statuses',count:data.pendingProgressReports?.length??0}]:[])]
-  :[{label:'Mine',view:'My Inquiries',filter:'All statuses',count:counts?.mine??0},{label:'All',view:'Inquiries',filter:'All statuses',count:counts?.all??0},{label:'To prepare',view:'Inquiries',filter:'To prepare',count:counts?.toPrepare??0},{label:'Awaiting approval',view:'Inquiries',filter:'Awaiting approval',count:counts?.awaiting??0},{label:'On hold',view:'Inquiries',filter:'Duplicate client',count:counts?.onHold??0}];
+  :[{label:'Mine',view:'My Inquiries',filter:'All statuses',count:counts?.mine??0},{label:'All',view:'Inquiries',filter:'All statuses',count:counts?.all??0},{label:'To prepare',view:'Inquiries',filter:'To prepare',count:counts?.toPrepare??0},{label:'Awaiting approval',view:'Inquiries',filter:'Awaiting approval',count:counts?.awaiting??0},{label:'On hold',view:'Inquiries',filter:'Duplicate client',count:counts?.onHold??0},{label:'MOA',view:'Inquiries',filter:'MOA',count:counts?.moa??0}];
  const tabFilter=view==='Inquiries'&&tabStatus.has(filter)||view==='Archives'&&archiveTabStatus.has(filter);
  const activeTab=(t:Tab)=>t.view===view&&(t.filter===filter||(!tabFilter&&t.filter==='All statuses'));
  const statusChoices=group==='closed'||group==='queue'?[]:['New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Revision requested','Supervisor editing','Approved — email failed','Sent','Sent today','Expiring protection'];
@@ -50,7 +54,7 @@ export default function InquiryList({view,filter,data,user,search,searching,load
  const busy=loading||searching;
  const title=group==='closed'?'Archives':group==='queue'?'Approval Queue':'Inquiries';
  const emailOn=data.mail?.proposalEmail===true,staffImport=data.mail?.staffImport===true;
- const subtitle=group==='closed'?(view==='Archives'?'Released, declined, expired and transferred registrations, with their original files and history.':emailOn?'Approved replies and their retained proposal versions.':'Released proposals and their retained versions.'):group==='queue'?'Submitted proposals waiting for a decision, oldest first.':view==='My Inquiries'?'Inquiries you have started, edited or are handling.':'Every inquiry and its current handler.';
+ const subtitle=group==='closed'?(view==='Archives'?'Released, declined, expired and transferred registrations, with their original files and history.':emailOn?'Approved replies and their retained proposal versions.':'Released proposals and their retained versions.'):group==='queue'?'Submitted proposals and MOAs waiting for a decision, oldest first.':view==='My Inquiries'?'Inquiries you have started, edited or are handling.':'Every inquiry and its current handler.';
  const empty:Record<string,string>={'My Inquiries':'Inquiries you start or edit will show here.',Inquiries:'No inquiries match this view.','Approval Queue':'Nothing waiting for approval.','Returned Proposals':'No proposals are waiting for corrections.',Archives:'Released, declined, expired and transferred requests will show here.'};
  const archiveEmpty:Record<string,string>={Released:'No released proposals yet.',Declined:'No declined requests yet.',Expired:'No expired registrations yet.',Transferred:'No transferred registrations yet.'};
  return <div className="dir-page dir-full-page ops-inquiry-list">
@@ -72,7 +76,7 @@ export default function InquiryList({view,filter,data,user,search,searching,load
    <div className="dir-table-scroll" tabIndex={0} role="region" aria-label={title+' list, scroll for more columns'}>
     {busy?<SkeletonTable label="Loading inquiries…" rows={8} columns={Math.min(visible.length+1,6)}/>:records.length?<table className="dir-table ops-inq-table"><thead><tr><th>Inquiry</th>{visible.map(c=><th key={c.key}>{c.label}</th>)}<th className="dir-open-column"><span className="sr-only">Preview</span></th></tr></thead>
      <tbody>{records.map(record=>{const state=data.clientStates[record.id];return <tr key={record.id} className={detail===record.id?'is-selected':''} tabIndex={0} role="link" aria-label={'Open '+(record.fields.company||record.id)} onClick={()=>onOpen(record)} onKeyDown={e=>{if(e.target!==e.currentTarget)return;if(e.key==='Enter'){e.preventDefault();onOpen(record);}if(e.key===' '){e.preventDefault();setDetail(record.id);}}}>
-      <th scope="row"><b className="dir-client-name" title={record.fields.company}>{record.fields.company||'Account name missing'}</b><small>{record.id}{record.customized?' · Customized':''}{record.historicalMatchCount?' · Historical match':''}</small>{record.sharedMobile&&<span className="ops-shared-chip" title="The client’s mobile number is the same as the agent’s">Shared mobile</span>}</th>
+      <th scope="row"><b className="dir-client-name" title={record.fields.company}>{record.fields.company||'Account name missing'}</b><small>{record.id}{record.customized?' · Customized':''}{record.historicalMatchCount?' · Historical match':''}</small>{group==='queue'&&hasActiveMoa(record)&&<span className="ops-moa-chip" title="MOA work on a released proposal">MOA</span>}{moaStatus(record)==='MOA released'&&<span className="ops-moa-chip released">MOA released</span>}{record.sharedMobile&&<span className="ops-shared-chip" title="The client’s mobile number is the same as the agent’s">Shared mobile</span>}</th>
       {visible.map(c=><td key={c.key} data-label={c.label} className={'dir-cell-'+c.key}><Cell column={c.key} record={record} data={data} user={user} now={now}/></td>)}
       <td className="dir-open-column"><button className="ops-preview-btn" aria-label={'Preview '+(record.fields.company||record.id)} data-tip="Preview" onClick={e=>{e.stopPropagation();setDetail(record.id);}}><PanelRight size={16}/></button></td></tr>;})}</tbody></table>
      :<div className="dir-empty"><h3>No inquiries in this view</h3><p>{view==='Archives'&&archiveEmpty[filter]?archiveEmpty[filter]:empty[view]||'Try changing your search or filters.'}</p>{view==='My Inquiries'&&!search&&(counts?.all??0)>0&&<button className="ops-btn primary" onClick={()=>onGo('Inquiries','All statuses')}>View all {counts?.all} inquiries</button>}{(statusFilter||division!=='All divisions'||search)&&<button className="ops-btn" onClick={()=>{onSearch('');onDivision('All divisions');if(statusFilter)onFilter('All statuses');}}>Clear filters</button>}</div>}
@@ -85,7 +89,7 @@ export default function InquiryList({view,filter,data,user,search,searching,load
 
 function Cell({column,record,data,user,now}:{column:string;record:InquirySummary;data:WorkspaceView;user:Staff;now:number}){
  const state=data.clientStates[record.id];
- if(column==='status')return <><Status value={record.status} expired={record.status==='Sent'&&state?.state==='archived'}/><small>{nextStepLabel(record,state,user.canApprove)}</small></>;
+ if(column==='status')return <><Status value={record.status} moa={record.moaStatus} expired={record.status==='Sent'&&state?.state==='archived'}/><small>{nextStepLabel(record,state,user.canApprove)}</small></>;
  if(column==='handler'){const handler=data.activity.find(a=>a.inquiryId===record.id),person=data.users.find(u=>u.id===handler?.userId);return handler?<div className="ops-handler-cell"><span className="ops-avatar small">{initials(person?.name||handler.userId)}</span><HandlingBadge activity={[handler]} users={data.users} currentUserId={user.id}/></div>:<HandlerFree record={record} state={state}/>;}
  if(column==='agent')return <>{record.fields.agentName||'Not recorded'}<small>{record.fields.branch||''}</small></>;
  if(column==='filedBy'){const person=record.ownerId?data.users.find(u=>u.id===record.ownerId):undefined;return person?<>{person.name}<small>{filedByDetail(person)}</small></>:record.ownerId?<>Division Head / SOA</>:<span className="ops-muted">Not linked</span>;}
@@ -94,11 +98,14 @@ function Cell({column,record,data,user,now}:{column:string;record:InquirySummary
  if(column==='updated')return <>{manilaTime(record.updatedAt)}<small>{ageLabel(record.updatedAt,now)}</small></>;
  if(column==='division')return <>{record.fields.division||'Unconfirmed'}</>;
  if(column==='sent')return <>{record.sentBy?staffName(data.users,record.sentBy):'—'}<small>{record.deliveredAt?manilaTime(record.deliveredAt):''}</small></>;
- if(column==='prepared')return record.preparedBy?<>{staffName(data.users,record.preparedBy)}</>:<span className="ops-muted">Not recorded</span>;
- if(column==='waiting'){const overdue=!!record.submittedAt&&now-Date.parse(record.submittedAt)>=86400000;return <span className={overdue?'ops-wait-overdue':''}>{record.submittedAt?<span title={manilaTime(record.submittedAt)}>{ageLabel(record.submittedAt,now)}</span>:'Not recorded'}</span>;}
+ if(column==='prepared'){const by=hasActiveMoa(record)?record.moaPreparedBy:record.preparedBy;return by?<>{staffName(data.users,by)}</>:<span className="ops-muted">Not recorded</span>;}
+ if(column==='waiting'){const since=moaStatus(record)==='MOA awaiting approval'?record.moaSubmittedAt:record.submittedAt,overdue=!!since&&now-Date.parse(since)>=86400000;return <span className={overdue?'ops-wait-overdue':''}>{since?<span title={manilaTime(since)}>{ageLabel(since,now)}</span>:'Not recorded'}</span>;}
  return null;
 }
+/** MOA statuses someone can pick up (everything active except waiting for approval). */
+const moaWorkable=(record:InquirySummary)=>hasActiveMoa(record)&&moaStatus(record)!=='MOA awaiting approval';
 function HandlerFree({record,state}:{record:InquirySummary;state?:WorkspaceData['clientStates'][string]}){
+ if(hasActiveMoa(record))return moaWorkable(record)?<span className="ops-handler-free">Available</span>:<span className="ops-muted">—</span>;
  if(state?.state==='archived')return <span className="ops-muted">View only</span>;
  if(state?.state==='duplicate')return <span className="ops-handler-free other">On hold</span>;
  return ['New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Revision requested'].includes(record.status)?<span className="ops-handler-free">Available</span>:<span className="ops-muted">—</span>;
@@ -117,13 +124,13 @@ function InquiryPreview({record,data,user,now,onClose,onOpen,onPrevious,onNext}:
  const panel=useRef<HTMLElement>(null),state=data.clientStates[record.id],f=record.fields;
  useEffect(()=>{panel.current?.focus();},[record.id]);
  const handler=data.activity.find(a=>a.inquiryId===record.id),mine=handler?.userId===user.id;
- const tone=handler?(mine?'mine':'other'):state?.state==='clear'&&['New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Revision requested'].includes(record.status)?'avail':'';
- const review=user.canApprove&&['Awaiting approval','Supervisor editing'].includes(record.status);
- const label=review?'Review proposal':mine?'Continue':'Open inquiry';
+ const tone=handler?(mine?'mine':'other'):moaWorkable(record)||!hasActiveMoa(record)&&state?.state==='clear'&&['New inquiry','Preparing proposal','Waiting for agent details','Needs correction','Revision requested'].includes(record.status)?'avail':'';
+ const reviewMoa=user.canApprove&&moaStatus(record)==='MOA awaiting approval',review=reviewMoa||user.canApprove&&['Awaiting approval','Supervisor editing'].includes(record.status);
+ const label=reviewMoa?'Review MOA':review?'Review proposal':mine?'Continue':'Open inquiry';
  const facts:[string,string|undefined][]=useMemo(()=>[['Agent',f.agentName],['Agent email',f.agentEmail],['Client contact',f.contactName||f.addressee],['Division',f.division||'Unconfirmed'],['Requested plan',f.requestedPlan],['Employees',f.employees],['Received',manilaTime(record.createdAt)],['Last updated',ageLabel(record.updatedAt,now)]],[f,record.createdAt,record.updatedAt,now]);
  return <aside ref={panel} className="dir-side-panel ops-inquiry-preview" role="dialog" aria-modal="false" aria-label="Inquiry preview" tabIndex={-1} onKeyDown={e=>{if(e.key==='Escape')onClose();if(e.target===panel.current&&e.key==='ArrowUp')onPrevious?.();if(e.target===panel.current&&e.key==='ArrowDown')onNext?.();}}>
   <div className="dir-panel-controls"><span>INQUIRY PREVIEW</span><div><button className="ops-btn" aria-label="Previous inquiry" disabled={!onPrevious} onClick={onPrevious}><ArrowUp size={17}/></button><button className="ops-btn" aria-label="Next inquiry" disabled={!onNext} onClick={onNext}><ArrowDown size={17}/></button><button className="ops-btn" aria-label="Close inquiry preview" onClick={onClose}><X size={18}/></button></div></div>
-  <div className="dir-panel-heading"><h2>{f.company||'Account name missing'}</h2><div className="ops-preview-status"><Status value={record.status} expired={record.status==='Sent'&&state?.state==='archived'}/><span>{record.id}</span>{record.sharedMobile&&<span className="ops-shared-chip" title="The client’s mobile number is the same as the agent’s">Shared mobile</span>}</div></div>
+  <div className="dir-panel-heading"><h2>{f.company||'Account name missing'}</h2><div className="ops-preview-status"><Status value={record.status} moa={record.moaStatus} expired={record.status==='Sent'&&state?.state==='archived'}/><span>{record.id}</span>{record.sharedMobile&&<span className="ops-shared-chip" title="The client’s mobile number is the same as the agent’s">Shared mobile</span>}</div></div>
   <div className="dir-panel-body">
    {tone&&<div className={'ops-handling-card '+tone}><div>{tone==='mine'?<CheckCircle2 size={18}/>:tone==='other'?<LockKeyhole size={18}/>:<Users size={18}/>}<span><b>{tone==='mine'?'You’re handling this':tone==='other'?(handler!.reserved?'Reserved for '+staffName(data.users,handler!.userId):staffName(data.users,handler!.userId)+' is handling this · '+heldFor(handler!.startedAt)):'Available to pick up'}</b><small>{tone==='other'?'View only until they release it.':tone==='mine'?'Continue where you left off.':'Open it and choose Start handling.'}</small></span></div></div>}
    <div className="ops-preview-row"><span>Next step</span><b>{nextStepLabel(record,state,user.canApprove)}</b></div>
@@ -131,6 +138,6 @@ function InquiryPreview({record,data,user,now,onClose,onOpen,onPrevious,onNext}:
    <div className="ops-preview-row"><span>Filed by</span><b>{record.ownerId?staffName(data.users,record.ownerId):'Not linked'}</b></div>
    <dl className="dir-facts">{facts.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v||'Not recorded'}</dd></div>)}</dl>
   </div>
-  <div className="ops-preview-actions"><button className={'ops-btn '+(tone==='other'||state?.state==='archived'?'secondary':'primary')} onClick={onOpen}>{tone==='other'?'View inquiry':label}<ArrowRight size={16}/></button></div>
+  <div className="ops-preview-actions"><button className={'ops-btn '+(tone==='other'||state?.state==='archived'&&!hasActiveMoa(record)?'secondary':'primary')} onClick={onOpen}>{tone==='other'?'View inquiry':label}<ArrowRight size={16}/></button></div>
  </aside>;
 }
