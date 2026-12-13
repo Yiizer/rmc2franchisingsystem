@@ -68,10 +68,10 @@ ok('The list and bootstrap carry moa and canRequestMoa for every client',listed.
   const clean=await released('clean');
   for(const [name,body] of [['RLO in the signatory',{...BODY,signatory:'Juan ‮ac Cruz'}],['zero-width in the designation',{...BODY,designation:'Pres​ident'}],['bidi isolate',{...BODY,signatory:'A⁦B'}],['LRM',{...BODY,signatory:'A‎B'}],['control-only signatory',{...BODY,signatory:'\u0001\u0007\u009f'}],['line-break-only designation',{...BODY,designation:' \r\n\t '}],['bidi in the note',{...BODY,note:'x‮y'}]]){const refused=await ask('soa',clean.id,body,400);assert.ok(refused.error,name);}
   ok('Bidi/zero-width characters and control-only values are refused (400), nothing written',row(clean.id).moa===undefined);
-  await ask('soa',clean.id,{...BODY,signatory:'  [TEST]\u0000\ufeff Juan\r\n\u2060  Dela\u0085Cruz\u000bJr.\u000cII\u2028III\u2029IV\u180e',designation:'[TEST]\tPresident\u0007\u2060  ',note:'  line one\r\nline\ttwo\u0000\u009f\u2060\ufeff\u180e\u000b\u000cword\u0085end\n'});
+  await ask('soa',clean.id,{...BODY,signatory:'  [TEST]\u0000\ufeff Juan\r\n\u2060  Dela\u0085Cruz\u000bJr.\u000cII\u2028III\u2029IV\u180e',designation:'[TEST]\tPresident\u0007\u2060  ',note:'  line one\r\nline\ttwo\u0000\u009f\u2060\ufeff\u180e\u000b\u000cword\u0085end\n    - keep  two spaces\n'});
   const stored=row(clean.id).moa;
   ok('Signatory and designation: U+2060/FEFF/180E stripped, VT/FF/NEL/LS/PS become spaces and collapse',stored.fields.signatory==='[TEST] Juan Dela Cruz Jr. II III IV'&&stored.fields.designation==='[TEST] President'&&stored.requests[0].fields.signatory==='[TEST] Juan Dela Cruz Jr. II III IV');
-  ok('The note keeps newlines and tabs, strips U+2060/FEFF/180E/CR/controls, and turns VT/FF/NEL into spaces',stored.requests[0].note==='line one\nline\ttwo word end');
+  ok('The note keeps newlines and tabs, strips U+2060/FEFF/180E/CR/controls, and turns VT/FF/NEL into spaces; the owner\'s own spacing and indentation stay',stored.requests[0].note==='line one\nline\ttwo word end\n    - keep  two spaces');
   await cancel('soa',clean.id);
 }
 

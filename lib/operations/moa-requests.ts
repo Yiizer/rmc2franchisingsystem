@@ -16,7 +16,7 @@ import type { InquiryRecord, MoaRequest, MoaRevisionItem, MoaRevisionRequest, Mo
 export { cancelStaleMoa } from './moa-state';
 
 // Printed on a legal MOA and placed in the DOCX: bidi and zero-width characters are refused (a right-to-left override could make a name read differently),
-// control characters, BOM/word-joiner/MVS and XML-1.0-invalid non-characters are stripped, line breaks (including VT/FF/NEL/LS/PS) become spaces, whitespace collapses. Shared with staff MOA saves.
+// control characters, BOM/word-joiner/MVS and XML-1.0-invalid non-characters are stripped, in one-line fields line breaks (including VT/FF/NEL/LS/PS) become spaces and whitespace collapses; notes keep newlines, tabs and their own spacing. Shared with staff MOA saves.
 const HIDDEN = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/;
 const cleanLine = (value: string) => value
   .replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u0084\u0086-\u009f\u180e\u2060\ufeff\ufffe\uffff]/g, '')
@@ -25,8 +25,7 @@ const cleanLine = (value: string) => value
   .trim();
 const cleanNote = (value: string) => value
   .replace(/[\u0000-\u0008\u000d-\u001f\u007f-\u0084\u0086-\u009f\u180e\u2060\ufeff\ufffe\uffff]/g, '')
-  .replace(/[\u000b\u000c\u0085\u2028\u2029]+/g, ' ')
-  .replace(/ {2,}/g, ' ')
+  .replace(/ *[\u000b\u000c\u0085\u2028\u2029]+ */g, ' ') // only the spaces these breaks create collapse; the owner's own spacing stays
   .trim();
 export const moaLine = (max: number, min = 1) => z.string().max(max * 4).refine(value => !HIDDEN.test(value), 'Remove hidden direction or zero-width characters.').transform(cleanLine).pipe(z.string().min(min).max(max));
 export const moaNote = (max: number) => z.string().max(max * 4).refine(value => !HIDDEN.test(value), 'Remove hidden direction or zero-width characters.').transform(cleanNote).pipe(z.string().max(max));
