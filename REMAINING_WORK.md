@@ -80,6 +80,35 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## MOA, Stage C: franchising prepares and approves the MOA 2026-12-14 (commits `87dad10`..`9c54ab8` on branch `portal-round`, live on deployment `rmc2-preview-4kahx42k1`, aliased to rmc2-test)
+
+- **Built jointly by Claude and Antigravity, each reviewing the other's work:**
+  - **Task 5, lists (Claude):** MOA requests appear in Inquiries (MOA tab and filter), To prepare, Approval Queue (MOA tag), Returned and the Dashboard queue, including clients whose protection expired mid-MOA. The Head or an approving Supervisor can close a request with a reason, and the owner sees that reason.
+  - **Task 6, server (Antigravity):**
+    - Exclusive handling ("Started handling MOA", which is kept out of proposal Monitoring) and the review form.
+    - Generate from the paired MOA template (the signing month is the release month) or attach a finished PDF; pre-filled Word download.
+    - Checks: changed fields and the plan matching the proposal.
+    - Submit, then approve or return. The Head's or an approving Supervisor's own work releases without a second approval, with the same notices as proposals.
+    - Release gives a running MOA number and never touches protection.
+  - **Task 10, staff UI (Claude):** an MOA panel in the Inquiry Workspace and Supervisor Review, with a Close request dialog.
+- **Fixed after review:**
+  - Progress reports stay blocked on expired clients even while an MOA is active.
+  - Phone pushes are sent only after the change is saved.
+  - A colleague is told when an approver releases the MOA they prepared.
+  - MOA routes are listed in the problem-report route words.
+- **Database:** no migration. `PROJECTION_VERSION` 4 rebuilds the inquiry summaries (adding the MOA status) the first time the list loads on TEST.
+- **Checked locally:**
+  - Browser: `test-moa-staff-browser` 18 checks.
+  - Server and lists: `test-moa-prepare` 49, `test-moa-lists` 51.
+  - Push tests, `test-app-alerts`, the proposal regressions (revision requests, attached proposals, exclusive handling, proposal stats and others).
+  - typecheck, lint, theme check and build.
+  - The security review found nothing Critical, High or Medium; its three Low items were fixed.
+- **Online read-only smoke check (signed out):** home 200, manifest 200; bootstrap, workspace, moa/word, moa/file and POST moa/save return 401.
+- **Owners can't download the MOA yet:** that is Stage D. On TEST an approved MOA shows as released.
+- [ ] PO questions from the security review:
+  - (1) If protection expires and another agent registers the same client while an MOA is still being prepared on the old record, the MOA still releases to the old owner. Is that right?
+  - (2) Changing a protected client's owner mid-MOA sends the release to the new owner (existing behaviour).
+
 ## MOA, Stage B: owner requests an MOA 2026-12-13 (commits `30d2131`..`b62cb48` on branch `portal-round`, live on deployment `rmc2-preview-5kyq1ubjg`, aliased to rmc2-test)
 
 - **Built** (Tasks 4 and 9a):
