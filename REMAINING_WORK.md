@@ -80,6 +80,16 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## Monitoring employee view: own dates and plain wording 2026-12-13 (commits `ca46e99`..`6d1888e` on branch `portal-round`, live on deployment `rmc2-preview-9n2nq6ss7`, aliased to rmc2-test)
+
+- **Built** (plan `docs/superpowers/plans/2026-12-13-employee-view-periods.md`):
+  - The employee view has its own Today · Week · Month · Year buttons and its own ‹ › / Jump to / Back to current. It opens on the dashboard's period and never changes the dashboard.
+  - Durations are in words, on screen and in the PDF ("Under a minute later", "Took 2 min to prepare", "3 hr 5 min").
+  - Tiles are "Avg time to prepare" and "Avg total time (start to sent)", each with a "?" help.
+- **Checked locally:** `test-employee-view` and `test-employee-view-browser` (12 checks, Brave, isolated QA server), `test-proposal-stats`, typecheck, lint (0 errors), theme check and `next build`. Per-task reviews and the whole-branch review were done and their findings fixed.
+- **Online read-only smoke check (signed out):** home 200, manifest 200; bootstrap, monitoring/proposals and monitoring/proposals/employee return 401. There are no TEST credentials on this Mac, so no sign-ins were run online.
+- [ ] Not in this round: single-letter units outside Monitoring (`heldFor` "5m", `ageLabel` "4h 5m ago"), and the top bar overflowing at 390px.
+
 ## Portal round, full check and fixes 2026-12-13 (branch `portal-round`, live on rmc2-test)
 
 - Full check (PO request, split with Antigravity): 74/74 static, in-process and HTTP suites; 8/8 Postgres (local Postgres 17) and online suites (security read-only on TEST, storage self-cleaning on the TEST bucket); 15 browser suites plus a 25-feature walk-through across all five roles, 0 JS errors. Not run: 4 browser suites that need the real historical directory (kept off this PC). 15 older browser suites still target the pre-revamp / email-era screens and need retiring or rewriting (PO to decide).
