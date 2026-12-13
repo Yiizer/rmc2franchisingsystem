@@ -8,7 +8,7 @@ import type { CatalogTemplate, InquiryRecord, Notice, Staff } from './types';
 import { cancelStaleRevisionRequest, defaultEmail } from './types';
 import { cancelStaleMoa } from './moa-state';
 import { cancelStaleDetailsRequest } from './detail-items';
-import { isOwnerScoped } from './permissions';
+import { canPrepareProposal, isOwnerScoped } from './permissions';
 import { installWorkspaceIndexes } from './workspace-schema';
 import { createSqliteStore } from './store';
 import { createPostgresStore } from './store-postgres';
@@ -153,7 +153,7 @@ export async function persist(record:InquiryRecord, expected?:number) {
   cancelStaleDetailsRequest(record); // an open in-app details request never outlives the stages it can be answered in
   if(expected===undefined)await db.run('INSERT INTO inquiries (id,revision,data) VALUES (?,?,?)',record.id,record.revision,jsonParam(record));
   else { const result=await db.run('UPDATE inquiries SET revision=?,data=? WHERE id=? AND revision=?',record.revision,jsonParam(record),record.id,expected);if(!result.changes)throw new AppError('Another colleague updated this inquiry. Reload to review their changes before saving.',409); }
-  if(staleMoa?.notify.length){const isRevision=staleMoa.subject==='revision';await notify(record,isRevision?'MOA revision cancelled':'MOA request cancelled',(record.fields.company||record.id)+(staleMoa.kind==='transferred'?' was transferred':' was closed')+(isRevision?', so the MOA revision request was cancelled.':', so the MOA request was cancelled.'),staleMoa.notify);}
+  if(staleMoa?.notify.length){const staff=new Set((await allUsers()).filter(person=>person.active&&canPrepareProposal(person)).map(person=>person.id));const recipients=staleMoa.notify.filter(id=>staff.has(id));if(recipients.length){const isRevision=staleMoa.subject==='revision';await notify(record,isRevision?'MOA revision cancelled':'MOA request cancelled',(record.fields.company||record.id)+(staleMoa.kind==='transferred'?' was transferred':' was closed')+(isRevision?', so the MOA revision request was cancelled.':', so the MOA request was cancelled.'),recipients);}}
 }
 export function audit(record:InquiryRecord, staff:Staff, action:string, changes?:{field:string;before:string;after:string}[]) { const at=new Date().toISOString();record.updatedAt=at;record.revision++;record.handledBy=[...new Set([...record.handledBy,staff.id])];record.history.push({id:randomUUID(),at,actorId:staff.id,actor:staff.name,action,changes}); }
 function newNotice(record:InquiryRecord,title:string,message:string,recipientIds:string[]):Notice { return {id:randomUUID(),inquiryId:record.id,title,message,at:new Date().toISOString(),recipientIds:[...new Set(recipientIds)],readBy:[]}; }

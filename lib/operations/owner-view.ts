@@ -73,13 +73,13 @@ export function ownerStatusLabel(record:InquiryRecord,state:ClientState):string{
   }
 }
 /** Built by an explicit allow-list: no staff names or ids, notes, warnings, return notes, storage keys, hashes or template content. */
-export function ownerMoaDto(record:InquiryRecord,state:ClientState,now=Date.now(),moas:CatalogTemplate[]=[]):OwnerMoa{
+export function ownerMoaDto(record:InquiryRecord,now=Date.now(),moas:CatalogTemplate[]=[]):OwnerMoa{
   const track=record.moa,released=moaReleased(record),lastDelivered=track?.submissions?.filter(item=>item.delivery).at(-1),lastRequest=track?.requests?.at(-1),fill=prefillMoaFields(record);
   const status:OwnerMoa['status']=released?'released':hasActiveMoa(record)?'requested':lastRequest?.status==='closed'?'closed':lastRequest?.status==='cancelled'?'cancelled':'none';
   const proposalTemplate=sentSubmission(record)?.generated.templateId||record.templateId;
   return {
     status,requestedAt:lastRequest?.at||null,releasedAt:lastDelivered?.delivery?.at||null,version:lastDelivered?.version??null,closedReason:status==='closed'?lastRequest?.closedReason||null:null,
-    revisionRequests:[...(track?.revisionRequests||[])].reverse().map(item=>({id:item.id,at:item.at,items:item.items.map(key=>({key,label:MOA_REVISION_ITEMS.find(entry=>entry.key===key)?.label||key})),note:item.note,template:item.templateName||null,status:item.status==='open'?(state.state==='archived'||record.closure?'lapsed' as const:'open' as const):item.status==='cancelled'?'lapsed' as const:item.status==='closed'?'closed' as const:'done' as const,closedReason:item.status==='closed'?item.closedReason||null:null,doneAt:item.doneAt||(item.status==='closed'?item.closedAt:undefined)||null,fromVersion:item.fromVersion,doneVersion:item.doneVersion??null})),
+    revisionRequests:[...(track?.revisionRequests||[])].reverse().map(item=>({id:item.id,at:item.at,items:item.items.map(key=>({key,label:MOA_REVISION_ITEMS.find(entry=>entry.key===key)?.label||key})),note:item.note,template:item.templateName||null,status:item.status==='open'?(record.closure?'lapsed' as const:'open' as const):item.status==='cancelled'?'lapsed' as const:item.status==='closed'?'closed' as const:'done' as const,closedReason:item.status==='closed'?item.closedReason||null:null,doneAt:item.doneAt||(item.status==='closed'?item.closedAt:undefined)||null,fromVersion:item.fromVersion,doneVersion:item.doneVersion??null})),
     canCancel:hasActiveMoa(record)&&!released,canRequestRevision:!moaRevisionBlocked(record,now),
     defaultSignatory:fill.signatory,defaultDesignation:fill.designation,
     suggestedTemplateId:suggestedMoaTemplate(proposalTemplate,moas)?.id||null,currentTemplateId:released?lastDelivered?.generated.templateId||null:null
@@ -98,7 +98,7 @@ export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.n
     hasSentProposal:!!sent,sentAt:sent?.delivery?.at||null,currentTemplateId:sent?.generated.templateId||null,
     revisionRequests:(record.revisionRequests||[]).map(item=>({id:item.id,at:item.at,items:item.items.map(key=>({key,label:REVISION_ITEMS.find(entry=>entry.key===key)?.label||key})),note:item.note,template:item.templateName||null,status:item.status==='open'?(state.state==='archived'||record.closure?'lapsed' as const:'open' as const):item.status==='cancelled'?'lapsed' as const:item.status==='closed'?'closed' as const:'done' as const,closedReason:item.status==='closed'?item.closedReason||null:null,doneAt:item.doneAt||(item.status==='closed'?item.closedAt:undefined)||null,fromVersion:item.fromVersion,doneVersion:item.doneVersion??null})).sort((a,b)=>b.at.localeCompare(a.at)),
     canRequestRevision:!revisionBlocked(record,now),
-    moa:ownerMoaDto(record,state,now,moas),canRequestMoa:!moaRequestBlocked(record,now),
+    moa:ownerMoaDto(record,now,moas),canRequestMoa:!moaRequestBlocked(record,now),
     detailsRequest:open?{revision:record.revision,askedAt:open.updatedAt||open.at,note:open.note||'',items:(open.items||[]).map(key=>({key,label:detailLabel(key,!!state.unit),value:record.fields[key]||''}))}:null,
   };
 }

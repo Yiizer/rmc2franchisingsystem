@@ -48,7 +48,6 @@ const startHandling = (user, id) => call(user, 'inquiries/' + id + '/activity', 
 const leaveHandling = (user, id) => call(user, 'inquiries/' + id + '/activity', { tab: tabs[user] ??= randomUUID(), action: 'leave' });
 const login = (user, email, password = PASSWORD) => call(user, 'login', { email: email || (user === 'division-head' ? 'divisionhead@rmc2.local' : user + '@rmc2.local'), password });
 const notices = async (user, id, title) => (await call(user, 'bootstrap')).notifications.filter(n => n.inquiryId === id && (!title || n.title === title));
-const ownerNotices = async (user, id, title) => (await call(user, 'bootstrap')).notifications.filter(n => n.inquiryId === id && (!title || n.title === title));
 const view = (user, params) => call(user, 'workspace?' + new URLSearchParams(params));
 const filenameOf = headers => {
   const cd = headers.get('content-disposition') || '';
@@ -163,9 +162,11 @@ async function releasedMoa(label, opts = {}) {
   // Notifies moa.preparedBy (cryssa) only, not other preparers or owner.
   const cryssaNotes = await notices('cryssa', rec.id, 'MOA revision requested');
   const jeffNotes = await notices('jefferson', rec.id, 'MOA revision requested');
-  const soaNotes = await ownerNotices('soa', rec.id, 'MOA revision requested');
-  ok('Revision request notifies moa.preparedBy (cryssa), not unrelated preparers or owner',
-    cryssaNotes.length === 1 && cryssaNotes[0].message.includes('Signatory') && jeffNotes.length === 0 && soaNotes.length === 0);
+  const soaNotes = await notices('soa', rec.id, 'MOA revision requested');
+  ok('Revision request notifies moa.preparedBy (cryssa) naming the requester, not unrelated preparers or owner',
+    cryssaNotes.length === 1 &&
+    cryssaNotes[0].message === `${rec.fields.company} · SOA asked to revise the MOA: Signatory. Note: ${NOTE}` &&
+    jeffNotes.length === 0 && soaNotes.length === 0);
 
   // Staff list shows MOA revision requested in To prepare and MOA filter, and leaves Archives.
   const toPrepare = await view('emerson', { view: 'Inquiries', filter: 'To prepare' });
@@ -184,8 +185,8 @@ async function releasedMoa(label, opts = {}) {
 
   // Second open MOA revision -> 409.
   const secondRev = await askRevision('soa', rec.id, { items: ['address'], note: '[TEST] Another open revision request.' }, 409);
-  ok('Second open MOA revision -> 409, nothing added',
-    secondRev.error === 'Only a released MOA can be revised.' && row(rec.id).moa.revisionRequests.length === 1);
+  ok('Second open MOA revision -> 409 An MOA revision request for this client is already open., nothing added',
+    secondRev.error === 'An MOA revision request for this client is already open.' && row(rec.id).moa.revisionRequests.length === 1);
 
   // Owner cannot cancel an MOA revision (409).
   const cancelRev = await call('soa', 'my-clients/' + rec.id + '/moa-cancel', {}, 409);
@@ -247,7 +248,7 @@ async function releasedMoa(label, opts = {}) {
     notices('jefferson', rec.id, 'MOA revision requested'),
     notices('emerson', rec.id, 'MOA revision requested'),
     notices('zeo', rec.id, 'MOA revision requested'),
-    ownerNotices('soa', rec.id, 'MOA revision requested'),
+    notices('soa', rec.id, 'MOA revision requested'),
   ]);
   ok('When moa.preparedBy is missing, fallback notifies everyone with canPrepareProposal (never the owner)',
     cN.length === 1 && jN.length === 1 && eN.length === 1 && zN.length === 1 && oN.length === 0);
@@ -353,10 +354,13 @@ async function releasedMoa(label, opts = {}) {
     note: '  [TEST] Line one\r\nLine\ttwo\u0000\u0007  ',
   }, 201);
   const afterDh = row(rec.id);
-  ok('Division Head acts on behalf of SOA, note is cleaned (CR/controls stripped, \\n/\\t kept), handledBy unchanged',
+  const dhNotes = await notices('cryssa', rec.id, 'MOA revision requested');
+  ok('Division Head acts on behalf of SOA, notice names requester on behalf, note is cleaned (CR/controls stripped, \\n/\\t kept), handledBy unchanged',
     dhRes.client.moa.revisionRequests[0].note === '[TEST] Line one\nLine\ttwo' &&
     afterDh.moa.revisionRequests[0].by === 'division-head' &&
     afterDh.history.at(-1).action.includes('on behalf of SOA') &&
+    dhNotes.length === 1 &&
+    dhNotes[0].message.startsWith(`${rec.fields.company} · Division Head on behalf of SOA asked to revise the MOA: `) &&
     !afterDh.handledBy.includes('division-head'));
 
   // Concurrent revision requests -> exactly one 201 and one 409.
@@ -384,10 +388,13 @@ async function releasedMoa(label, opts = {}) {
     expErr.error === 'Protection for this client has ended, so an MOA revision cannot be requested.' &&
     row(exp.id).moa.revisionRequests.length === 0);
 
-  // Protection expires AFTER revision was requested -> staff still finish and release v2.
+  // Protection expires AFTER revision was requested -> owner DTO keeps revision open; staff still finish and release v2.
   let carry = await releasedMoa('expired-mid-rev');
   await askRevision('soa', carry.id, { items: ['designation'], note: '[TEST] Update designation to CEO.' }, 201);
   edit(carry.id, r => { r.protection = { ...r.protection, startedAt: iso(-40 * day), activityAt: iso(-40 * day), expiresAt: iso(-2 * day) }; });
+  const carryDto = (await call('soa', 'my-clients/' + carry.id)).client;
+  ok('Owner DTO keeps an open MOA revision as open (not lapsed) after protection expires mid-way',
+    carryDto.moa.status === 'released' && carryDto.moa.revisionRequests[0].status === 'open');
   await startHandling('cryssa', carry.id);
   carry = row(carry.id);
   carry = await moaAct('cryssa', carry, 'save', { fields: { ...carry.moa.fields, designation: '[TEST] CEO' }, templateId: carry.moa.templateId });
@@ -440,7 +447,7 @@ async function releasedMoa(label, opts = {}) {
   const closed = await moaAct('zeo', row(rec.id), 'close-revision', { reason: closeReason });
   const leaseAfter = db.prepare('SELECT COUNT(*) n FROM inquiry_activity WHERE inquiry_id=?').get(rec.id).n;
   const ownerAfterClose = (await call('soa', 'my-clients/' + rec.id)).client;
-  const ownerCloseNotes = await ownerNotices('soa', rec.id, 'MOA revision closed');
+  const ownerCloseNotes = await notices('soa', rec.id, 'MOA revision closed');
   const staffCloseNotes = await notices('cryssa', rec.id, 'MOA revision closed');
   ok('close-revision returns status to MOA released, restores v1 template/fields, clears lease, shows reason to owner, notifies owner + staff, proposal stays locked',
     closed.moa.status === 'MOA released' &&
@@ -481,6 +488,9 @@ async function releasedMoa(label, opts = {}) {
 {
   const company = '[TEST] MOA REV BOR ' + randomUUID().slice(0, 6);
   let held = await releasedMoa('bor-rev', { company, ownerId: 'division-head', agentName: '[TEST] Agent Alpha', agentPhone: '09170000111' });
+  const v1Signatory = held.moa.fields.signatory;
+  const v1Tpl = held.moa.templateId;
+  assert.equal(v1Signatory, '[TEST] Juan Dela Cruz');
   await askRevision('division-head', held.id, { items: ['signatory'], note: '[TEST] Change signatory before transfer.' }, 201);
   // Staff prepares an undelivered v2 submission so we also verify undelivered attempt cleanup while v1 stays preserved.
   await startHandling('cryssa', held.id);
@@ -490,6 +500,11 @@ async function releasedMoa(label, opts = {}) {
   held = await moaAct('cryssa', held, 'submit');
   assert.equal(held.moa.status, 'MOA awaiting approval');
   assert.equal(held.moa.submissions.length, 2);
+
+  // Add an inactive preparer plus non-preparers to handledBy to verify auto-cancel filters recipients to active canPrepareProposal users.
+  const inactiveUser = { id: 'inactive-moa-rev', name: 'Inactive Coordinator', email: 'inactive.moarev@rmc2.local', role: 'Employee', position: 'Coordinator', active: false, canApprove: false };
+  db.prepare('INSERT OR REPLACE INTO users(id,data,password) VALUES (?,?,?)').run(inactiveUser.id, JSON.stringify(inactiveUser), 'x');
+  edit(held.id, r => { r.moa.handledBy = [...new Set([...(r.moa.handledBy || []), inactiveUser.id, 'soa', 'admin'])]; });
 
   // Incoming rival client submits BOR and Head approves transfer -> closes `held` as 'transferred'.
   const incoming = (await call('soa', 'intake-fields', {
@@ -515,12 +530,18 @@ async function releasedMoa(label, opts = {}) {
 
   const closed = row(held.id);
   const staffCancelNotes = await notices('cryssa', held.id, 'MOA revision cancelled');
-  const ownerCancelNotes = await ownerNotices('division-head', held.id, 'MOA revision cancelled');
+  const ownerCancelNotes = await notices('division-head', held.id, 'MOA revision cancelled');
+  const rawCancelNotice = db.prepare('SELECT data FROM notifications').all()
+    .map(r => JSON.parse(r.data))
+    .find(n => n.inquiryId === held.id && n.title === 'MOA revision cancelled');
+  db.prepare('DELETE FROM users WHERE id=?').run(inactiveUser.id);
   const ownerClosedView = (await call('division-head', 'my-clients/' + held.id)).client;
-  ok('Controller ruling (BOR transfer during open MOA revision): revision cancelled, status returns to MOA released, v1 preserved, undelivered v2 dropped, system history added, staff notified MOA revision cancelled',
+  ok('Controller ruling (BOR transfer during open MOA revision): revision cancelled, status returns to MOA released, v1 fields/template restored, undelivered v2 dropped, system history added, only active preparers notified MOA revision cancelled',
     closed.status === 'Transferred' &&
     closed.closure?.kind === 'transferred' &&
     closed.moa.status === 'MOA released' &&
+    closed.moa.templateId === v1Tpl &&
+    closed.moa.fields.signatory === '[TEST] Juan Dela Cruz' &&
     closed.moa.submissions.length === 1 &&
     !!closed.moa.submissions[0].delivery &&
     closed.moa.generated === undefined &&
@@ -530,6 +551,7 @@ async function releasedMoa(label, opts = {}) {
     closed.history.some(h => h.actorId === 'system' && h.action === 'MOA revision request cancelled automatically: the client was closed.') &&
     staffCancelNotes.length === 1 &&
     staffCancelNotes[0].message === `${company} was transferred, so the MOA revision request was cancelled.` &&
+    !!rawCancelNotice && JSON.stringify(rawCancelNotice.recipientIds) === JSON.stringify(['cryssa']) &&
     ownerCancelNotes.length === 0 &&
     ownerClosedView.moa.status === 'released' &&
     ownerClosedView.moa.canRequestRevision === false &&

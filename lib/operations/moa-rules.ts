@@ -17,9 +17,9 @@ export function moaRequestBlocked(record: InquiryRecord, now = Date.now()): stri
 }
 
 export function moaRevisionBlocked(record: InquiryRecord, now = Date.now()): string | undefined {
+  if (record.moa?.revisionRequests?.some(item => item.status === 'open')) return 'An MOA revision request for this client is already open.';
   if (moaStatus(record) !== 'MOA released') return 'Only a released MOA can be revised.';
   if (!protectionFor(record) || isClientArchived(record, now)) return 'Protection for this client has ended, so an MOA revision cannot be requested.';
-  if (record.moa?.revisionRequests?.some(item => item.status === 'open')) return 'An MOA revision request for this client is already open.';
   return undefined;
 }
 

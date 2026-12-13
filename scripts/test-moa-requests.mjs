@@ -219,7 +219,9 @@ ok('Cancelling the second request notifies nobody from the first attempt',(await
   edit(held.id,r=>{r.fields={...r.fields,agentName:'[TEST] Agent Alpha',agentPhone:'09170000111'};r.source.fields={...r.source.fields,agentName:'[TEST] Agent Alpha',agentPhone:'09170000111'};});
   held=await act('emerson',await prepared(row(held.id)),'decision',{version:1,action:'approve',note:'',flags:[]});
   await ask('division-head',held.id,BODY);
-  edit(held.id,r=>{r.moa.handledBy=['cryssa'];r.moa.returnNote='[TEST] fix the date';r.moa.returnFlags=['date'];r.moa.submissions=[{version:1,at:new Date().toISOString(),submittedBy:'cryssa',fields:r.moa.fields,generated:{templateId:r.moa.templateId,filename:'x',pdf:'moa/x.pdf'},notes:'',warnings:[]}];r.moa.status='MOA awaiting approval';});
+  const inactiveUser={id:'inactive-moa-req',name:'Inactive Coordinator',email:'inactive.moareq@rmc2.local',role:'Employee',position:'Coordinator',active:false,canApprove:false};
+  db.prepare('INSERT OR REPLACE INTO users(id,data,password) VALUES (?,?,?)').run(inactiveUser.id,JSON.stringify(inactiveUser),'x');
+  edit(held.id,r=>{r.moa.handledBy=['cryssa',inactiveUser.id,'admin','soa'];r.moa.returnNote='[TEST] fix the date';r.moa.returnFlags=['date'];r.moa.submissions=[{version:1,at:new Date().toISOString(),submittedBy:'cryssa',fields:r.moa.fields,generated:{templateId:r.moa.templateId,filename:'x',pdf:'moa/x.pdf'},notes:'',warnings:[]}];r.moa.status='MOA awaiting approval';});
   ok('Fixture: the held client has an open MOA request, an undelivered submission and a note',row(held.id).moa.status==='MOA awaiting approval');
   const incoming=(await call('soa','intake-fields',{fields:{company,sector:'Private',industry:'Services',address:'Antipolo City',branch:'Antipolo',requestDate:'2026-12-13',agentName:'[TEST] Agent Beta',agentPhone:'09170000222',contactName:'Contact '+company,contactEmail:'contact@example.test',contactPhone:'09985550002',contactPosition:'HR',addressee:'Contact '+company,addresseePosition:'HR',requestedPlan:'Group Plan',existingProvider:'None',payment:'Annual',employees:'20',dependents:'0',employeeAges:'22-55',dependentAges:'N/A',hospitals:'St. Luke’s',dental:'Smile Dental'},idempotencyKey:randomUUID(),referenceName:'[TEST] Reference',referencePhone:'0917 555 7788'},201)).client;
   const pdf=await PDFDocument.create();pdf.addPage([300,200]);
@@ -233,7 +235,9 @@ ok('Cancelling the second request notifies nobody from the first attempt',(await
   ok('The same clean-up as an owner cancel: no undelivered submission, draft, correction note or flags',closed.moa.submissions.length===0&&closed.moa.generated===undefined&&closed.moa.returnNote===''&&closed.moa.returnFlags.length===0);
   ok('The auto-cancel left a system history entry and no revision bump of its own',closed.history.some(h=>h.action==='MOA request cancelled automatically: the client was closed.'&&h.actorId==='system'));
   const transferNotes=await notices('cryssa',held.id,'MOA request cancelled');
-  ok("The MOA's handler is told: <company> was transferred, so the MOA request was cancelled.",transferNotes.length===1&&transferNotes[0].message===`${company} was transferred, so the MOA request was cancelled.`&&(await notices('zeo',held.id,'MOA request cancelled')).length===0&&(await notices('division-head',held.id,'MOA request cancelled')).length===0);
+  const rawTransferNotice=db.prepare('SELECT data FROM notifications').all().map(r=>JSON.parse(r.data)).find(n=>n.inquiryId===held.id&&n.title==='MOA request cancelled');
+  db.prepare('DELETE FROM users WHERE id=?').run(inactiveUser.id);
+  ok("The MOA's active handler is told (inactive/non-preparers excluded): <company> was transferred, so the MOA request was cancelled.",transferNotes.length===1&&transferNotes[0].message===`${company} was transferred, so the MOA request was cancelled.`&&!!rawTransferNotice&&JSON.stringify(rawTransferNotice.recipientIds)===JSON.stringify(['cryssa'])&&(await notices('zeo',held.id,'MOA request cancelled')).length===0&&(await notices('division-head',held.id,'MOA request cancelled')).length===0);
   const view=(await call('division-head','my-clients/'+held.id)).client;
   ok('The owner sees it cancelled, with nothing to cancel or request',view.moa.status==='cancelled'&&view.moa.canCancel===false&&view.canRequestMoa===false);
 }

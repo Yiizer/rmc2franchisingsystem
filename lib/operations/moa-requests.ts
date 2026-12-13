@@ -165,7 +165,7 @@ export async function requestMoaRevision(id: string, user: Staff, input: unknown
     const preparers = (await allUsers()).filter(person => person.active && canPrepareProposal(person)).map(person => person.id);
     const preparerSet = new Set(preparers);
     const recipients = record.moa.preparedBy && preparerSet.has(record.moa.preparedBy) ? [record.moa.preparedBy] : preparers;
-    await notify(record, 'MOA revision requested', `${record.fields.company || record.id} · ${behalf ? user.name + ' asked' + behalf : 'the agent asked'} to revise the MOA: ${labels}. Note: ${body.note}`, recipients);
+    await notify(record, 'MOA revision requested', `${record.fields.company || record.id} · ${user.name}${behalf} asked to revise the MOA: ${labels}. Note: ${body.note}`, recipients);
     return record;
   });
   return ownerClient(user, saved.id);
