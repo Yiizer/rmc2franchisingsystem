@@ -1,25 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { AppError, allUsers, audit, db, inquiry, lockInquiryRows, moaCatalog, notify, persist, transaction } from './database';
+import { AppError, activePreparerIds, audit, db, inquiry, lockInquiryRows, moaCatalog, notify, persist, transaction } from './database';
 import { visibleOwnerIds } from './owner-access';
 import { lockedInquiry } from './inquiry-index';
-import { canFileProgressReport, canPrepareProposal } from './permissions';
+import { canFileProgressReport } from './permissions';
 import { ownerClient } from './owner-view';
 import type { OwnerClient } from './owner-view';
 import { moaRequestBlocked, moaRevisionBlocked, prefillMoaFields, suggestedMoaTemplate } from './moa-rules';
 import { deliveredSubmission } from './client-rules';
 import { assertClientReady } from './client-service';
-import { discardOpenMoaAttempt, hasActiveMoa, moaReleased } from './moa-state';
+import { discardOpenMoaAttempt, hasActiveMoa, moaReleased, releasedMoa } from './moa-state';
 import { MOA_REVISION_ITEMS, REVISION_NOTE_MAX, REVISION_NOTE_MIN } from './types';
 import type { InquiryRecord, MoaRequest, MoaRevisionItem, MoaRevisionRequest, MoaTrack, Staff } from './types';
 
 export { cancelStaleMoa } from './moa-state';
 
 // Printed on a legal MOA and placed in the DOCX: bidi and zero-width characters are refused (a right-to-left override could make a name read differently),
-// control characters, XML-1.0-invalid non-characters and line breaks are removed or turned into spaces, whitespace collapses. Shared with staff MOA saves.
-export const HIDDEN = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/;
-export const cleanLine = (value: string) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ufffe\uffff]/g, '').replace(/[\r\n\t\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
-export const cleanNote = (value: string) => value.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\ufffe\uffff]/g, '').trim();
+// control characters, BOM/word-joiner/MVS and XML-1.0-invalid non-characters are stripped, line breaks (including VT/FF/NEL/LS/PS) become spaces, whitespace collapses. Shared with staff MOA saves.
+const HIDDEN = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/;
+const cleanLine = (value: string) => value
+  .replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u0084\u0086-\u009f\u180e\u2060\ufeff\ufffe\uffff]/g, '')
+  .replace(/[\r\n\t\u000b\u000c\u0085\u2028\u2029]+/g, ' ')
+  .replace(/\s+/g, ' ')
+  .trim();
+const cleanNote = (value: string) => value
+  .replace(/[\u0000-\u0008\u000d-\u001f\u007f-\u0084\u0086-\u009f\u180e\u2060\ufeff\ufffe\uffff]/g, '')
+  .replace(/[\u000b\u000c\u0085\u2028\u2029]+/g, ' ')
+  .replace(/ {2,}/g, ' ')
+  .trim();
 export const moaLine = (max: number, min = 1) => z.string().max(max * 4).refine(value => !HIDDEN.test(value), 'Remove hidden direction or zero-width characters.').transform(cleanLine).pipe(z.string().min(min).max(max));
 export const moaNote = (max: number) => z.string().max(max * 4).refine(value => !HIDDEN.test(value), 'Remove hidden direction or zero-width characters.').transform(cleanNote).pipe(z.string().max(max));
 export const moaEffectiveDate = z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter the effective date as YYYY-MM-DD.')]).refine(value => !value || !Number.isNaN(Date.parse(value + 'T00:00:00Z')) && new Date(value + 'T00:00:00Z').toISOString().startsWith(value), 'Enter a real calendar date.');
@@ -65,19 +73,24 @@ export async function requestMoa(id: string, user: Staff, input: unknown): Promi
     const request: MoaRequest = { id: randomUUID(), at, by: user.id, fields: { signatory: body.signatory, designation: body.designation, effectiveDate }, ...(template ? { templateId: template.id, templateName: template.name } : {}), note: body.note || '', status: 'open' };
     const fields = { ...prefillMoaFields(record), signatory: body.signatory, designation: body.designation, effectiveDate };
     const previous = record.moa;
-    // Before any MOA was released, a new request starts clean: the earlier attempt's handlers, preparer and draft do not carry over.
-    const fresh = previous && !moaReleased(record) ? { handledBy: [] as string[], preparedBy: undefined, returnNote: '', returnFlags: [] as string[] } : {};
-    const track: MoaTrack = previous
-      ? { ...previous, ...fresh, status: 'MOA requested', fields, templateId, requests: [...(previous.requests || []), request], returnNote: '', returnFlags: [] }
-      : { status: 'MOA requested', requests: [request], fields, templateId, submissions: [], revisionRequests: [], handledBy: [], returnNote: '', returnFlags: [] };
-    if (!previous || !moaReleased(record)) discardOpenMoaAttempt(track); // a cancelled request's draft package never carries into the next one
-    else delete track.generated;
-    if (track.preparedBy === undefined) delete track.preparedBy;
+    // moaRequestBlocked already refused any released MOA, so a new request always starts clean: earlier handlers, preparer, notes and drafts do not carry over.
+    const track: MoaTrack = {
+      status: 'MOA requested',
+      requests: [...(previous?.requests || []), request],
+      fields,
+      templateId,
+      submissions: [],
+      revisionRequests: previous?.revisionRequests || [],
+      handledBy: [],
+      returnNote: '',
+      returnFlags: [],
+    };
+    discardOpenMoaAttempt(track);
     record.moa = track;
     audit(record, user, `Requested an MOA${onBehalf(record, user)}${template ? ' (' + template.name + ')' : ''}: signatory ${body.signatory}, ${body.designation}.${body.note ? ' Note: ' + body.note : ''}`);
     record.handledBy = handled; // an owner never becomes one of the staff who handled the client
     await persist(record, revision);
-    const staff = (await allUsers()).filter(person => person.active && canPrepareProposal(person)).map(person => person.id);
+    const staff = await activePreparerIds();
     await notify(record, 'MOA requested', `${user.name} asked for an MOA for ${record.fields.company || record.id}.`, staff);
     return record;
   });
@@ -107,7 +120,7 @@ export async function cancelMoaRequest(id: string, user: Staff, input: unknown):
     record.handledBy = handled;
     await persist(record, revision);
     await db.run('DELETE FROM inquiry_activity WHERE inquiry_id=?', id); await db.run('DELETE FROM inquiry_handover WHERE inquiry_id=?', id);
-    const staff = new Set((await allUsers()).filter(person => person.active && canPrepareProposal(person)).map(person => person.id));
+    const staff = new Set(await activePreparerIds());
     await notify(record, 'MOA request cancelled', `${user.name} cancelled the MOA request for ${record.fields.company || record.id}.`, notified.filter(person => staff.has(person)));
     return record;
   });
@@ -141,7 +154,7 @@ export async function requestMoaRevision(id: string, user: Staff, input: unknown
     const blocked = moaRevisionBlocked(record);
     if (blocked) throw new AppError(blocked, 409);
     await assertClientReady(record, false, false, 'an MOA revision can be requested');
-    const latest = record.moa?.submissions?.filter(item => item.delivery).at(-1);
+    const latest = releasedMoa(record.moa);
     if (!record.moa || !latest) throw new AppError('Only a released MOA can be revised.', 409);
     if (template && latest.generated.templateId === template.id) throw new AppError(CURRENT_MOA_TEMPLATE, 400);
     const at = new Date().toISOString(), revision = record.revision, handled = [...record.handledBy];
@@ -153,6 +166,7 @@ export async function requestMoaRevision(id: string, user: Staff, input: unknown
     if (template) record.moa.templateId = template.id;
     record.moa.fields = { ...latest.fields };
     delete record.moa.generated; // v2 must be generated or attached fresh; v1 remains on latest.generated for owner download
+    delete record.moa.notes;
     record.moa.returnNote = '';
     record.moa.returnFlags = [];
     record.moa.revisionRequests = [...(record.moa.revisionRequests || []), request];
@@ -162,7 +176,7 @@ export async function requestMoaRevision(id: string, user: Staff, input: unknown
     audit(record, user, `MOA revision requested${behalf} on v${latest.version}: ${labels}. Note: ${body.note}`);
     record.handledBy = handled; // an owner never becomes one of the staff who handled the client
     await persist(record, revision);
-    const preparers = (await allUsers()).filter(person => person.active && canPrepareProposal(person)).map(person => person.id);
+    const preparers = await activePreparerIds();
     const preparerSet = new Set(preparers);
     const recipients = record.moa.preparedBy && preparerSet.has(record.moa.preparedBy) ? [record.moa.preparedBy] : preparers;
     await notify(record, 'MOA revision requested', `${record.fields.company || record.id} · ${user.name}${behalf} asked to revise the MOA: ${labels}. Note: ${body.note}`, recipients);

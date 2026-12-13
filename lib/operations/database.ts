@@ -93,7 +93,7 @@ export const transaction:Store['transaction']=(run,opts)=>db.transaction(run,opt
 /** Schema version the code expects in app_meta (supabase/migrations). A different version means the migrations and the app are out of step. */
 export const EXPECTED_SCHEMA_VERSION = '1';
 /** Bump when inquiry-index.ts changes what inquiry_summaries / inquiry_keys hold; a mismatch with app_meta re-queues every inquiry. */
-export const PROJECTION_VERSION = '4'; // 2: inquiry summaries carry sharedMobile (feedback round 2026-11-07). 3: inquiry_keys carry ['group', organization id] keys (organization list, 2026-12-10). 4: inquiry summaries carry moaStatus, moaPreparedBy and moaSubmittedAt (MOA flow, 2026-12-13); summaries are JSON, so no migration
+export const PROJECTION_VERSION = '5'; // 2: inquiry summaries carry sharedMobile (feedback round 2026-11-07). 3: inquiry_keys carry ['group', organization id] keys (organization list, 2026-12-10). 4: inquiry summaries carry moaStatus, moaPreparedBy and moaSubmittedAt (MOA flow, 2026-12-13); summaries are JSON, so no migration. 5: moaPreparedBy prefers moa.preparedBy while workable instead of the previous submission's submitter.
 /** Queues every inquiry for re-projection (the next synchronizeInquiryIndex rebuilds summaries and keys). Safe to repeat. */
 export async function enqueueFullReindex() {
   await db.transaction(async()=>{
@@ -145,6 +145,8 @@ export async function hashPassword(password: string) { const salt=randomBytes(16
 export async function checkPassword(password: string, stored: string) { const [salt,hash]=stored.split(':');const actual=await scryptAsync(password,salt),expected=Buffer.from(hash,'hex');return actual.length===expected.length&&timingSafeEqual(actual,expected); }
 export const tokenHash=(token:string)=>createHash('sha256').update(token).digest('hex');
 export async function allUsers():Promise<Staff[]> { return (await db.all<{data:string}>('SELECT data FROM users')).map(r=>JSON.parse(r.data)); }
+/** Active staff accounts that can prepare proposals and MOAs (Employees, Supervisors, Head). */
+export async function activePreparerIds():Promise<string[]> { return (await allUsers()).filter(person=>person.active&&canPrepareProposal(person)).map(person=>person.id); }
 export async function inquiries():Promise<InquiryRecord[]> { return (await db.all<{data:string}>('SELECT data FROM inquiries')).map(r=>JSON.parse(r.data) as InquiryRecord).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)); }
 export async function inquiry(id:string):Promise<InquiryRecord> { const row=await db.get<{data:string}>('SELECT data FROM inquiries WHERE id=?',id);if(!row)throw new AppError('Inquiry not found',404);return JSON.parse(row.data); }
 export async function persist(record:InquiryRecord, expected?:number) {
@@ -153,7 +155,7 @@ export async function persist(record:InquiryRecord, expected?:number) {
   cancelStaleDetailsRequest(record); // an open in-app details request never outlives the stages it can be answered in
   if(expected===undefined)await db.run('INSERT INTO inquiries (id,revision,data) VALUES (?,?,?)',record.id,record.revision,jsonParam(record));
   else { const result=await db.run('UPDATE inquiries SET revision=?,data=? WHERE id=? AND revision=?',record.revision,jsonParam(record),record.id,expected);if(!result.changes)throw new AppError('Another colleague updated this inquiry. Reload to review their changes before saving.',409); }
-  if(staleMoa?.notify.length){const staff=new Set((await allUsers()).filter(person=>person.active&&canPrepareProposal(person)).map(person=>person.id));const recipients=staleMoa.notify.filter(id=>staff.has(id));if(recipients.length){const isRevision=staleMoa.subject==='revision';await notify(record,isRevision?'MOA revision cancelled':'MOA request cancelled',(record.fields.company||record.id)+(staleMoa.kind==='transferred'?' was transferred':' was closed')+(isRevision?', so the MOA revision request was cancelled.':', so the MOA request was cancelled.'),recipients);}}
+  if(staleMoa?.notify.length){const staff=new Set(await activePreparerIds());const recipients=staleMoa.notify.filter(id=>staff.has(id));if(recipients.length){const isRevision=staleMoa.subject==='revision';await notify(record,isRevision?'MOA revision cancelled':'MOA request cancelled',(record.fields.company||record.id)+(staleMoa.kind==='transferred'?' was transferred':' was closed')+(isRevision?', so the MOA revision request was cancelled.':', so the MOA request was cancelled.'),recipients);}}
 }
 export function audit(record:InquiryRecord, staff:Staff, action:string, changes?:{field:string;before:string;after:string}[]) { const at=new Date().toISOString();record.updatedAt=at;record.revision++;record.handledBy=[...new Set([...record.handledBy,staff.id])];record.history.push({id:randomUUID(),at,actorId:staff.id,actor:staff.name,action,changes}); }
 function newNotice(record:InquiryRecord,title:string,message:string,recipientIds:string[]):Notice { return {id:randomUUID(),inquiryId:record.id,title,message,at:new Date().toISOString(),recipientIds:[...new Set(recipientIds)],readBy:[]}; }

@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { AppError, allUsers, audit, catalog, db, inquiry, notify, persist, transaction } from './database';
+import { AppError, activePreparerIds, audit, catalog, db, inquiry, notify, persist, transaction } from './database';
 import { visibleOwnerIds } from './owner-access';
 import { lockedInquiry } from './inquiry-index';
 import { assertClientReady } from './client-service';
 import { deliveredSubmission, revisionBlocked } from './client-rules';
-import { canApproveProposal, canFileProgressReport, canPrepareProposal } from './permissions';
+import { canApproveProposal, canFileProgressReport } from './permissions';
 import { colleagueHolding } from './activity';
 import { ownerClient } from './owner-view';
 import type { OwnerClient } from './owner-view';
@@ -59,7 +59,7 @@ export async function requestRevision(id: string, user: Staff, input: unknown): 
     audit(record, user, `Revision requested${onBehalf} on v${latest.version}: ${labels}. Note: ${body.note}`);
     record.handledBy = handled; // an owner never becomes one of the staff who handled the client
     await persist(record, revision);
-    const staff = new Set((await allUsers()).filter(person => person.active && canPrepareProposal(person)).map(person => person.id));
+    const staff = new Set(await activePreparerIds());
     const recipients = [...new Set([latest.submittedBy, ...record.handledBy.filter(person => staff.has(person))])];
     await notify(record, 'Revision requested', `${record.fields.company || record.id} · ${onBehalf ? user.name + ' asked' + onBehalf : 'the agent asked'} to change: ${labels}. Note: ${body.note}`, recipients);
     return record;

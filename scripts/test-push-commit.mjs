@@ -189,6 +189,115 @@ try {
     t.pass('Postgres store outsideTransaction runs cleanly on the pool even from a rolled-back ALS snapshot');
   }
 
+  // 5. Push titles for MOA notices: MOA revision closed -> decision; cancelled titles stay in-app only (matching proposals).
+  {
+    assert.equal(push.pushTypeForTitle('MOA requested'), 'inquiry');
+    assert.equal(push.pushTypeForTitle('MOA revision requested'), 'inquiry');
+    assert.equal(push.pushTypeForTitle('MOA awaiting approval'), 'approval');
+    assert.equal(push.pushTypeForTitle('MOA needs correction'), 'decision');
+    assert.equal(push.pushTypeForTitle('MOA released'), 'decision');
+    assert.equal(push.pushTypeForTitle('MOA request closed'), 'decision');
+    assert.equal(push.pushTypeForTitle('MOA revision closed'), 'decision');
+    assert.equal(push.pushTypeForTitle('MOA request cancelled'), null);
+    assert.equal(push.pushTypeForTitle('MOA revision cancelled'), null);
+    t.pass('pushTypeForTitle maps MOA revision closed -> decision and leaves cancelled titles in-app only');
+  }
+
+  // 6. selfReleaseMoa failure catch: if owner cancels between submitMoa and decideMoa, do NOT notify approvers or say "waiting in the Approval Queue";
+  //    if still MOA awaiting approval (e.g., decideMoa fails for another reason), DO notify approvers and say "waiting in the Approval Queue".
+  {
+    const { createHash } = await import('node:crypto');
+    const makePreparingMoa = async (tag) => {
+      const id = 'INQ-2026-' + tag;
+      const fields = {
+        company: '[TEST] SelfRelease Catch ' + tag, sector: 'Private', industry: 'Services', address: 'Antipolo City, Rizal',
+        division: 'Division 4', branch: 'Antipolo', requestDate: '2026-12-13', agentName: 'Andrea Mendoza',
+        agentEmail: 'agent@example.test', agentPhone: '09171234567', contactName: 'Ariana Santos',
+        contactEmail: 'contact@example.test', contactPhone: '09981234567', contactPosition: 'HR Manager',
+        addressee: 'Ariana Santos', addresseePosition: 'HR Manager', requestedPlan: 'Group healthcare',
+        existingProvider: 'None', payment: 'Annual', employees: '20', dependents: '0',
+        employeeAges: '25–50', dependentAges: '', hospitals: '', dental: '',
+      };
+      const moaFields = { company: fields.company, address: fields.address, signatory: '[TEST] Juan Dela Cruz', designation: 'President', effectiveDate: '' };
+      const sha = createHash('sha256').update('pdf-' + tag).digest('hex');
+      const fp = createHash('sha256').update(JSON.stringify({ attached: sha, templateId: '' })).digest('hex');
+      const gen = {
+        id: randomUUID(), renderer: 'attached', templateId: '', sourceHash: sha,
+        pdf: 'generated/' + randomUUID() + '.pdf', docx: '', filename: 'MOA', generatedAt: now,
+        preparedBy: emerson.id, fingerprint: fp, fields: moaFields, pageCount: 2,
+        attached: { filename: 'moa.pdf', size: 1234, sha256: sha, text: 'yes' },
+      };
+      const record = {
+        id, revision: 3, status: 'Sent', createdAt: now, updatedAt: now, ownerId: soa.id,
+        fields, source: { filename: 'sample.xlsx', storage: '', sheet: 'Sheet1', cells: [], fields, receivedAt: now },
+        email: { to: 'agent@example.test', subject: 'Proposal', body: '' }, emailOverrides: [], templateId: 'd024',
+        submissions: [{ version: 1, at: now, submittedBy: emerson.id, fields, email: { to: '', subject: '', body: '' }, emailOverrides: [], generated: gen, notes: '', warnings: [], delivery: { id: 'del-' + tag, at: now, mode: 'in-app', file: '' } }],
+        handledBy: [emerson.id], history: [], chat: [], notes: '', returnNote: '', returnFlags: [], detailRequests: [],
+        moa: {
+          status: 'Preparing MOA',
+          requests: [{ id: 'req-' + tag, at: now, by: soa.id, fields: { signatory: moaFields.signatory, designation: moaFields.designation, effectiveDate: '' }, note: '', status: 'open' }],
+          fields: moaFields, templateId: '', generated: gen,
+          submissions: [], revisionRequests: [], handledBy: [emerson.id], preparedBy: emerson.id, returnNote: '', returnFlags: [],
+        },
+      };
+      await t.db.run('INSERT INTO inquiries(id,revision,data) VALUES (?,?,?)', id, record.revision, JSON.stringify(record));
+      const tok = await t.session(emerson);
+      await t.db.run('INSERT INTO inquiry_activity(session,tab,inquiry_id,user_id,started_at,seen_at) VALUES (?,?,?,?,?,?)', tok, 'tab-' + tag, id, emerson.id, now, now);
+      return record;
+    };
+
+    // Case A: owner cancels between submitMoa and decideMoa.
+    const recA = await makePreparingMoa('90011');
+    const origTx = t.db.transaction.bind(t.db);
+    let txCount = 0;
+    t.db.transaction = async (run, opts) => {
+      const idx = ++txCount;
+      const result = await origTx(run, opts);
+      if (idx === 1) {
+        // Simulate owner cancelling the MOA request right after submitMoa committed.
+        const current = await t.get(recA.id);
+        current.moa.status = 'Not requested';
+        current.moa.requests[0].status = 'cancelled';
+        current.moa.submissions = [];
+        delete current.moa.generated;
+        current.revision += 1;
+        await t.db.run('UPDATE inquiries SET revision=?,data=? WHERE id=?', current.revision, JSON.stringify(current), recA.id);
+      }
+      return result;
+    };
+    let errA;
+    try {
+      await moaStaff.selfReleaseMoa(recA.id, emerson, { revision: recA.revision });
+    } catch (e) { errA = e; } finally { t.db.transaction = origTx; }
+    assert.ok(errA && errA.status === 409, 'selfReleaseMoa fails with 409 after concurrent cancel');
+    assert.ok(!/Approval Queue/i.test(errA.message), 'must NOT claim waiting in the Approval Queue when cancelled: ' + errA.message);
+    const noticesA = (await t.db.all('SELECT data FROM notifications')).map(r => JSON.parse(r.data)).filter(n => n.inquiryId === recA.id && n.title === 'MOA awaiting approval');
+    assert.equal(noticesA.length, 0, 'must NOT notify approvers when MOA is no longer awaiting approval');
+    t.pass('selfReleaseMoa catch: when cancelled mid-flight, rethrows plain message and sends 0 MOA awaiting approval notices');
+
+    // Case B: still MOA awaiting approval when decideMoa fails (e.g., ownerId removed mid-flight).
+    const recB = await makePreparingMoa('90012');
+    txCount = 0;
+    t.db.transaction = async (run, opts) => {
+      const idx = ++txCount;
+      const result = await origTx(run, opts);
+      if (idx === 1) {
+        const current = await t.get(recB.id);
+        delete current.ownerId;
+        await t.db.run('UPDATE inquiries SET data=? WHERE id=?', JSON.stringify(current), recB.id);
+      }
+      return result;
+    };
+    let errB;
+    try {
+      await moaStaff.selfReleaseMoa(recB.id, emerson, { revision: recB.revision });
+    } catch (e) { errB = e; } finally { t.db.transaction = origTx; }
+    assert.ok(errB && /waiting in the Approval Queue/i.test(errB.message), 'still awaiting approval -> mentions Approval Queue: ' + errB?.message);
+    const noticesB = (await t.db.all('SELECT data FROM notifications')).map(r => JSON.parse(r.data)).filter(n => n.inquiryId === recB.id && n.title === 'MOA awaiting approval');
+    assert.equal(noticesB.length, 1, 'still awaiting approval -> notifies approvers');
+    t.pass('selfReleaseMoa catch: when still MOA awaiting approval, notifies approvers and mentions Approval Queue');
+  }
+
   console.log(`\n${t.checks.length}/${t.checks.length} push commit checks passed.`);
 } finally {
   webpush.sendNotification = originalSend;

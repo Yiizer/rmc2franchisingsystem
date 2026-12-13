@@ -24,7 +24,7 @@ const cancel=(user,id,expected=200)=>call(user,'my-clients/'+id+'/moa-cancel',{}
 const revise=(user,id,expected)=>call(user,'my-clients/'+id+'/revision-request',{items:['address'],note:'Please fix the address.'},expected);
 const notices=async(user,id,title)=>(await call(user,'bootstrap')).notifications.filter(n=>n.inquiryId===id&&(!title||n.title===title));
 const BODY={signatory:'[TEST] Juan Dela Cruz',designation:'[TEST] President',effectiveDate:'2027-01-15',note:'[TEST] Please use the standard terms.'};
-const OWNER_MOA_KEYS='canCancel,canRequestRevision,closedReason,currentTemplateId,defaultDesignation,defaultSignatory,releasedAt,requestedAt,revisionRequests,status,suggestedTemplateId,version';
+const OWNER_MOA_KEYS='canCancel,canRequestRevision,closedReason,currentTemplateId,defaultDesignation,defaultSignatory,releaseCount,releasedAt,requestedAt,revisionRequests,status,suggestedTemplateId,version';
 const ALREADY='An MOA request for this client is already open.';
 
 for(const [id,email] of Object.entries({cryssa:'cryssa@rmc2.local',emerson:'emerson@rmc2.local',zeo:'zeo@rmc2.local',soa:'soa@rmc2.local','division-head':'divisionhead@rmc2.local'}))await call(id,'login',{email,password:'Rmc2Local!2026'});
@@ -68,10 +68,10 @@ ok('The list and bootstrap carry moa and canRequestMoa for every client',listed.
   const clean=await released('clean');
   for(const [name,body] of [['RLO in the signatory',{...BODY,signatory:'Juan ‮ac Cruz'}],['zero-width in the designation',{...BODY,designation:'Pres​ident'}],['bidi isolate',{...BODY,signatory:'A⁦B'}],['LRM',{...BODY,signatory:'A‎B'}],['control-only signatory',{...BODY,signatory:'\u0001\u0007\u009f'}],['line-break-only designation',{...BODY,designation:' \r\n\t '}],['bidi in the note',{...BODY,note:'x‮y'}]]){const refused=await ask('soa',clean.id,body,400);assert.ok(refused.error,name);}
   ok('Bidi/zero-width characters and control-only values are refused (400), nothing written',row(clean.id).moa===undefined);
-  await ask('soa',clean.id,{...BODY,signatory:'  [TEST]\u0000 Juan\r\n  Dela\u0085 Cruz‌'.replace('‌',''),designation:'[TEST]\tPresident\u0007  ',note:'  line one\r\nline\ttwo\u0000\u009f\n'});
+  await ask('soa',clean.id,{...BODY,signatory:'  [TEST]\u0000\ufeff Juan\r\n\u2060  Dela\u0085Cruz\u000bJr.\u000cII\u2028III\u2029IV\u180e',designation:'[TEST]\tPresident\u0007\u2060  ',note:'  line one\r\nline\ttwo\u0000\u009f\u2060\ufeff\u180e\u000b\u000cword\u0085end\n'});
   const stored=row(clean.id).moa;
-  ok('Signatory and designation: controls removed, line breaks and tabs become one space, whitespace collapsed',stored.fields.signatory==='[TEST] Juan Dela Cruz'&&stored.fields.designation==='[TEST] President'&&stored.requests[0].fields.signatory==='[TEST] Juan Dela Cruz');
-  ok('The note keeps newlines and tabs but loses other controls (including CR)',stored.requests[0].note==='line one\nline\ttwo');
+  ok('Signatory and designation: U+2060/FEFF/180E stripped, VT/FF/NEL/LS/PS become spaces and collapse',stored.fields.signatory==='[TEST] Juan Dela Cruz Jr. II III IV'&&stored.fields.designation==='[TEST] President'&&stored.requests[0].fields.signatory==='[TEST] Juan Dela Cruz Jr. II III IV');
+  ok('The note keeps newlines and tabs, strips U+2060/FEFF/180E/CR/controls, and turns VT/FF/NEL into spaces',stored.requests[0].note==='line one\nline\ttwo word end');
   await cancel('soa',clean.id);
 }
 
@@ -144,14 +144,15 @@ const extra=await call('soa','my-clients/'+rec.id+'/moa-cancel',{note:'x'},400);
 // 7. Request again after a cancel; the draft of the first request is gone; the owner's template pick is kept.
 const mine=(await call('soa','my-moa-templates')).templates;
 const pick=mine.find(t=>t.id!==asked.client.moa.suggestedTemplateId)||mine[0];
-edit(rec.id,r=>{Object.assign(r.moa,{handledBy:['cryssa'],preparedBy:'cryssa',returnNote:'[TEST] old note',returnFlags:['x']});});
+edit(rec.id,r=>{Object.assign(r.moa,{handledBy:['cryssa'],preparedBy:'cryssa',notes:'[TEST] stale preparer note',returnNote:'[TEST] old note',returnFlags:['x']});});
 const second=await ask('soa',rec.id,{...BODY,effectiveDate:'',templateId:pick.id,note:undefined});
 const again2=row(rec.id);
 ok('A new request after a cancel: two requests, the owner\'s template, a blank effective date allowed',again2.moa.requests.length===2&&again2.moa.requests[1].status==='open'&&again2.moa.templateId===pick.id&&again2.moa.fields.effectiveDate===''&&second.client.moa.status==='requested');
 const fresh=row(rec.id).moa;
-ok('A new request before any release starts clean: no earlier handler, preparer, draft or correction note',fresh.handledBy.length===0&&fresh.preparedBy===undefined&&fresh.generated===undefined&&fresh.returnNote===''&&fresh.returnFlags.length===0);
+ok('A new request before any release starts clean: no earlier handler, preparer, draft, notes or correction note',fresh.handledBy.length===0&&fresh.preparedBy===undefined&&fresh.generated===undefined&&fresh.notes===undefined&&fresh.returnNote===''&&fresh.returnFlags.length===0);
+edit(rec.id,r=>{r.moa.notes='[TEST] note before cancel';});
 await cancel('soa',rec.id);
-ok('Cancelling the second request notifies nobody from the first attempt',(await notices('cryssa',rec.id,'MOA request cancelled')).length===0);
+ok('Cancelling clears moa.notes and notifies nobody from the first attempt',row(rec.id).moa.notes===undefined&&(await notices('cryssa',rec.id,'MOA request cancelled')).length===0);
 
 // 8. A Division Head acts on the SOA's client, on behalf; the staff notice names them; the owner never joins handledBy.
 {

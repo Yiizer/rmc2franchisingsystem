@@ -434,9 +434,9 @@ async function releasedMoa(label, opts = {}) {
   ok('close-revision validates reason (10–2000, no hidden chars, strict) and stale revision (409)',
     row(rec.id).moa.status === 'MOA revision requested');
 
-  // Colleague holds lease -> 423; staff save moves to Preparing MOA -> after colleague leaves, approver can still close before submit.
+  // Colleague holds lease -> 423; staff save (with notes) moves to Preparing MOA -> after colleague leaves, approver can still close before submit.
   await startHandling('cryssa', rec.id);
-  rec = await moaAct('cryssa', row(rec.id), 'save', { fields: { ...rec.moa.fields, signatory: '[TEST] Draft Signatory' }, templateId: otherTpl.id });
+  rec = await moaAct('cryssa', row(rec.id), 'save', { fields: { ...rec.moa.fields, signatory: '[TEST] Draft Signatory' }, templateId: otherTpl.id, notes: '[TEST] Draft revision note to clear on close' });
   const heldErr = await moaAct('zeo', rec, 'close-revision', { reason: '[TEST] The current signatory is already correct.' }, 423);
   ok('close-revision returns 423 when a colleague holds the MOA handling lease',
     /colleague is handling/i.test(heldErr.error) && row(rec.id).moa.status === 'Preparing MOA');
@@ -449,11 +449,12 @@ async function releasedMoa(label, opts = {}) {
   const ownerAfterClose = (await call('soa', 'my-clients/' + rec.id)).client;
   const ownerCloseNotes = await notices('soa', rec.id, 'MOA revision closed');
   const staffCloseNotes = await notices('cryssa', rec.id, 'MOA revision closed');
-  ok('close-revision returns status to MOA released, restores v1 template/fields, clears lease, shows reason to owner, notifies owner + staff, proposal stays locked',
+  ok('close-revision returns status to MOA released, restores v1 template/fields, clears notes & lease, shows reason to owner, notifies owner + staff, proposal stays locked',
     closed.moa.status === 'MOA released' &&
     closed.moa.templateId === v1Tpl &&
     closed.moa.fields.signatory === '[TEST] Juan Dela Cruz' &&
     closed.moa.generated === undefined &&
+    closed.moa.notes === undefined &&
     closed.moa.revisionRequests[0].status === 'closed' &&
     closed.moa.revisionRequests[0].closedBy === 'zeo' &&
     closed.moa.revisionRequests[0].closedReason === closeReason &&
@@ -668,5 +669,87 @@ async function releasedMoa(label, opts = {}) {
   }
 }
 
-ok('No outbox emails were created', db.prepare('SELECT COUNT(*) n FROM outbox').get().n === outboxBefore);
+  // 11. Final-fix assertions:
+  //   (a) moaPreparedBy projection (I1): B picks up a returned MOA and a v2 revision -> B's Dashboard resume shows it (not A's), list column shows B.
+  //   (b) moa.notes cleared on requestMoaRevision (I2).
+  //   (c) Owner DTO releaseCount / doneRelease (item 10): return v1 then release v2 (releaseCount 1), revision v3 returned then v4 released (doneRelease 2, file REV001).
+  {
+    let rec = await releasedProposal('handoff-release-count');
+    await call('soa', 'my-clients/' + rec.id + '/moa-request', {
+      signatory: '[TEST] Juan Dela Cruz',
+      designation: '[TEST] President',
+      effectiveDate: '',
+      note: '',
+    }, 201);
+    rec = row(rec.id);
+
+    // Employee A (cryssa) prepares v1 with notes and submits -> Head returns v1.
+    await startHandling('cryssa', rec.id);
+    rec = await moaAct('cryssa', rec, 'save', { fields: rec.moa.fields, templateId: rec.moa.templateId, notes: '[TEST] v1 approver note' });
+    rec = await moaAct('cryssa', rec, 'generate');
+    rec = await moaAct('cryssa', rec, 'submit');
+    rec = await moaAct('emerson', rec, 'decision', { version: 1, action: 'return', note: '[TEST] Please revise signatory.', flags: ['Signatory'] });
+
+    // Employee B (jefferson) picks up the returned MOA and saves.
+    await startHandling('jefferson', rec.id);
+    rec = await moaAct('jefferson', rec, 'save', { fields: { ...rec.moa.fields, signatory: '[TEST] Juan Dela Cruz Jr.' }, templateId: rec.moa.templateId, notes: '[TEST] v2 note for first release' });
+    const dashBReturned = await view('jefferson', { view: 'Dashboard' });
+    const dashAReturned = await view('cryssa', { view: 'Dashboard' });
+    const listReturned = await view('emerson', { view: 'Inquiries', filter: 'MOA' });
+    const rowReturned = listReturned.inquiries.find(i => i.id === rec.id);
+    ok('I1 returned MOA handoff: B saves -> B Dashboard resume shows it (not A), list moaPreparedBy is B',
+      dashBReturned.resume.some(i => i.id === rec.id) &&
+      !dashAReturned.resume.some(i => i.id === rec.id) &&
+      rowReturned?.moaPreparedBy === 'jefferson');
+
+    // B generates & submits v2; Head approves -> first release (internal v2, releaseCount 1, no REV suffix).
+    rec = await moaAct('jefferson', rec, 'generate');
+    rec = await moaAct('jefferson', rec, 'submit');
+    const awaitingRow = (await view('emerson', { view: 'Inquiries', filter: 'MOA' })).inquiries.find(i => i.id === rec.id);
+    assert.equal(awaitingRow?.moaPreparedBy, 'jefferson');
+    rec = await moaAct('emerson', rec, 'decision', { version: 2, action: 'approve', note: '', flags: [] });
+    const ownerFirst = (await call('soa', 'my-clients/' + rec.id)).client;
+    ok('Item 10 first release after return: owner DTO has version 2, releaseCount 1, filename has no REV suffix',
+      ownerFirst.moa.version === 2 &&
+      ownerFirst.moa.releaseCount === 1 &&
+      !/REV\d{3}/.test(rec.moa.submissions[1].delivery.filename));
+
+    // Owner requests MOA revision -> I2: moa.notes from v2 must be cleared!
+    await askRevision('soa', rec.id, { items: ['designation'], note: '[TEST] Update the signatory designation.' }, 201);
+    ok('I2 requestMoaRevision clears stale moa.notes', row(rec.id).moa.notes === undefined);
+
+    // Employee A (cryssa) picks up the v2 revision (when jefferson submitted the previous version!) and saves -> A's Dashboard resume shows it (not B's), list shows A.
+    await startHandling('cryssa', rec.id);
+    rec = await moaAct('cryssa', row(rec.id), 'save', { fields: { ...row(rec.id).moa.fields, designation: '[TEST] Managing Director' }, templateId: row(rec.id).moa.templateId });
+    const dashARev = await view('cryssa', { view: 'Dashboard' });
+    const dashBRev = await view('jefferson', { view: 'Dashboard' });
+    const listRev = await view('emerson', { view: 'Inquiries', filter: 'MOA' });
+    const rowRev = listRev.inquiries.find(i => i.id === rec.id);
+    ok('I1 revision handoff: A picks up revision after B submitted v2 -> A Dashboard resume shows it (not B), list moaPreparedBy is A',
+      dashARev.resume.some(i => i.id === rec.id) &&
+      !dashBRev.resume.some(i => i.id === rec.id) &&
+      rowRev?.moaPreparedBy === 'cryssa');
+
+    // A submits v3 -> Head returns v3 -> A fixes & submits v4 -> Head approves v4 -> doneRelease 2, releaseCount 2, file REV001!
+    rec = await moaAct('cryssa', rec, 'generate');
+    rec = await moaAct('cryssa', rec, 'submit');
+    assert.equal(rec.moa.submissions.at(-1).notes, '', 'v3 submission has empty notes (stale v2 note cleared)');
+    rec = await moaAct('emerson', rec, 'decision', { version: 3, action: 'return', note: '[TEST] One more tweak.', flags: ['Designation'] });
+    await startHandling('cryssa', rec.id);
+    rec = await moaAct('cryssa', row(rec.id), 'save', { fields: { ...row(rec.id).moa.fields, designation: '[TEST] Executive Director' }, templateId: row(rec.id).moa.templateId });
+    rec = await moaAct('cryssa', rec, 'generate');
+    rec = await moaAct('cryssa', rec, 'submit');
+    rec = await moaAct('emerson', rec, 'decision', { version: 4, action: 'approve', note: '', flags: [] });
+    const ownerSecond = (await call('soa', 'my-clients/' + rec.id)).client;
+    const revEntry = ownerSecond.moa.revisionRequests[0];
+    ok('Item 10 revision released after return: releaseCount 2, version 4, doneVersion 4, doneRelease 2, file ends REV001.pdf',
+      ownerSecond.moa.releaseCount === 2 &&
+      ownerSecond.moa.version === 4 &&
+      revEntry.status === 'done' &&
+      revEntry.doneVersion === 4 &&
+      revEntry.doneRelease === 2 &&
+      rec.moa.submissions[3].delivery.filename.endsWith(' - REV001.pdf'));
+  }
+
+  ok('No outbox emails were created', db.prepare('SELECT COUNT(*) n FROM outbox').get().n === outboxBefore);
 process.stdout.write(`\n${checks.length} checks passed.\n`);

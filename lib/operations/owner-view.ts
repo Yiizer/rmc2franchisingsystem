@@ -10,7 +10,7 @@ import { jsonText } from './sql-dialect';
 import { getDivisionTable } from './division-table';
 import { divisionBranches, listedBranch, visibleOwnerIds } from './owner-access';
 import { MOA_REVISION_ITEMS, REVISION_ITEMS, openRevisionRequest, reportStatus } from './types';
-import { hasActiveMoa, moaRequestBlocked, moaReleased, moaRevisionBlocked, prefillMoaFields, suggestedMoaTemplate } from './moa-rules';
+import { hasActiveMoa, moaRequestBlocked, moaReleased, moaRevisionBlocked, prefillMoaFields, releasedMoa, suggestedMoaTemplate } from './moa-rules';
 import type { CatalogTemplate, ClientState, InquiryRecord, MoaRevisionItem, Notice, RevisionItem, Staff } from './types';
 
 // Everything a Division Head / SOA may see. Nothing here returns an InquiryRecord: each value is copied field by field into a small DTO, so a field
@@ -38,9 +38,9 @@ export type OwnerClient = {
 /** One revision request as the owner sees it: labels, never staff names. */
 export type OwnerRevision = { id:string; at:string; items:{ key:RevisionItem; label:string }[]; note:string; /** The template picked with "Different template / plan". */ template:string|null; status:'open'|'done'|'lapsed'|'closed'; /** Why franchising closed it without changes. */ closedReason:string|null; doneAt:string|null; fromVersion:number; doneVersion:number|null };
 /** One MOA revision request as the owner sees it: labels, never staff names. */
-export type OwnerMoaRevision = { id:string; at:string; items:{ key:MoaRevisionItem; label:string }[]; note:string; template:string|null; status:'open'|'done'|'lapsed'|'closed'; closedReason:string|null; doneAt:string|null; fromVersion:number; doneVersion:number|null };
+export type OwnerMoaRevision = { id:string; at:string; items:{ key:MoaRevisionItem; label:string }[]; note:string; template:string|null; status:'open'|'done'|'lapsed'|'closed'; closedReason:string|null; doneAt:string|null; fromVersion:number; doneVersion:number|null; doneRelease:number|null };
 /** The MOA as the owner sees it. 'released' once any MOA is released (also while a revision is open); 'requested' only before the first release. */
-export type OwnerMoa = { status:'none'|'requested'|'released'|'closed'|'cancelled'; requestedAt:string|null; releasedAt:string|null; version:number|null; closedReason:string|null; revisionRequests:OwnerMoaRevision[]; canCancel:boolean; canRequestRevision:boolean; defaultSignatory:string; defaultDesignation:string; suggestedTemplateId:string|null; currentTemplateId:string|null };
+export type OwnerMoa = { status:'none'|'requested'|'released'|'closed'|'cancelled'; requestedAt:string|null; releasedAt:string|null; version:number|null; releaseCount:number|null; closedReason:string|null; revisionRequests:OwnerMoaRevision[]; canCancel:boolean; canRequestRevision:boolean; defaultSignatory:string; defaultDesignation:string; suggestedTemplateId:string|null; currentTemplateId:string|null };
 export type OwnerNotice = { id:string; inquiryId:string; title:string; message:string; at:string; read:boolean };
 export type OwnerUser = Pick<Staff,'id'|'name'|'email'|'role'|'position'|'division'|'phone'|'username'|'mustChangePassword'> & { /** SOA: their branch when listed today. */ branch?:string; /** Division Head: the branches they pick from when submitting. */ branches?:string[] };
 
@@ -74,12 +74,15 @@ export function ownerStatusLabel(record:InquiryRecord,state:ClientState):string{
 }
 /** Built by an explicit allow-list: no staff names or ids, notes, warnings, return notes, storage keys, hashes or template content. */
 export function ownerMoaDto(record:InquiryRecord,now=Date.now(),moas:CatalogTemplate[]=[]):OwnerMoa{
-  const track=record.moa,released=moaReleased(record),lastDelivered=track?.submissions?.filter(item=>item.delivery).at(-1),lastRequest=track?.requests?.at(-1),fill=prefillMoaFields(record);
+  const track=record.moa,released=moaReleased(record),delivered=(track?.submissions||[]).filter(item=>item.delivery),lastDelivered=releasedMoa(track),lastRequest=track?.requests?.at(-1),fill=prefillMoaFields(record);
   const status:OwnerMoa['status']=released?'released':hasActiveMoa(record)?'requested':lastRequest?.status==='closed'?'closed':lastRequest?.status==='cancelled'?'cancelled':'none';
   const proposalTemplate=sentSubmission(record)?.generated.templateId||record.templateId;
   return {
-    status,requestedAt:lastRequest?.at||null,releasedAt:lastDelivered?.delivery?.at||null,version:lastDelivered?.version??null,closedReason:status==='closed'?lastRequest?.closedReason||null:null,
-    revisionRequests:[...(track?.revisionRequests||[])].reverse().map(item=>({id:item.id,at:item.at,items:item.items.map(key=>({key,label:MOA_REVISION_ITEMS.find(entry=>entry.key===key)?.label||key})),note:item.note,template:item.templateName||null,status:item.status==='open'?(record.closure?'lapsed' as const:'open' as const):item.status==='cancelled'?'lapsed' as const:item.status==='closed'?'closed' as const:'done' as const,closedReason:item.status==='closed'?item.closedReason||null:null,doneAt:item.doneAt||(item.status==='closed'?item.closedAt:undefined)||null,fromVersion:item.fromVersion,doneVersion:item.doneVersion??null})),
+    status,requestedAt:lastRequest?.at||null,releasedAt:lastDelivered?.delivery?.at||null,version:lastDelivered?.version??null,releaseCount:delivered.length||null,closedReason:status==='closed'?lastRequest?.closedReason||null:null,
+    revisionRequests:[...(track?.revisionRequests||[])].reverse().map(item=>{
+      const idx=item.doneVersion==null?-1:delivered.findIndex(sub=>sub.version===item.doneVersion);
+      return {id:item.id,at:item.at,items:item.items.map(key=>({key,label:MOA_REVISION_ITEMS.find(entry=>entry.key===key)?.label||key})),note:item.note,template:item.templateName||null,status:item.status==='open'?(record.closure?'lapsed' as const:'open' as const):item.status==='cancelled'?'lapsed' as const:item.status==='closed'?'closed' as const:'done' as const,closedReason:item.status==='closed'?item.closedReason||null:null,doneAt:item.doneAt||(item.status==='closed'?item.closedAt:undefined)||null,fromVersion:item.fromVersion,doneVersion:item.doneVersion??null,doneRelease:idx>=0?idx+1:null};
+    }),
     canCancel:hasActiveMoa(record)&&!released,canRequestRevision:!moaRevisionBlocked(record,now),
     defaultSignatory:fill.signatory,defaultDesignation:fill.designation,
     suggestedTemplateId:suggestedMoaTemplate(proposalTemplate,moas)?.id||null,currentTemplateId:released?lastDelivered?.generated.templateId||null:null
@@ -212,7 +215,7 @@ export async function ownerProposalFile(user:Staff,id:string){
 }
 /** The released MOA PDF only (never a draft or one awaiting approval). */
 export async function ownerMoaFile(user:Staff,id:string){
-  const record=await ownedRecord(user,id),sent=record.moa?.submissions?.filter(item=>item.delivery).at(-1);
+  const record=await ownedRecord(user,id),sent=releasedMoa(record.moa);
   if(!sent?.generated.pdf)throw new AppError('No MOA has been released for this client.',404);
   return {record,storage:sent.generated.pdf,name:sent.delivery!.filename||'MOA.pdf'};
 }
@@ -242,7 +245,7 @@ export async function ownerIntakeResult(record:InquiryRecord){
 /** The Templates page of a Division Head / SOA (PO, 2026-12-10): the active proposal templates by name and description only. Never a file path, source id,
  *  hash, document or template text; the route answers 403 to anyone who is not owner-scoped. */
 /** Owners cannot preview a template, so the staff fallback ("Preview this template…") is replaced by a neutral line. A reviewed description is kept as is. */
-export const ownerDescription=(template:CatalogTemplate)=>{const text=templateDescription(template);return text.endsWith('Preview this template for its benefits, rates and eligibility.')?`${template.family} · ${template.variant}. Franchising will confirm the benefits and rates in your proposal.`:text;};
+const ownerDescription=(template:CatalogTemplate)=>{const text=templateDescription(template);return text.endsWith('Preview this template for its benefits, rates and eligibility.')?`${template.family} · ${template.variant}. Franchising will confirm the benefits and rates in your proposal.`:text;};
 /** Family and variant drive the picker's category chips and card titles (PO 2026-12-12); still no file, source id, hash or template text. */
 export async function ownerMoaTemplates():Promise<{id:string;name:string;family:string;variant:string;description:string}[]>{
   return (await moaCatalog()).filter(template=>template.active).map(template=>({id:template.id,name:template.name,family:template.family,variant:template.variant,description:template.description||`${template.family} · ${template.variant}. Franchising prepares this MOA from your released proposal.`}));

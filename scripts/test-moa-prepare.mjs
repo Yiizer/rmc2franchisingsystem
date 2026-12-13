@@ -480,10 +480,24 @@ const monBefore = await call('emerson', 'monitoring/proposals/employee?user=crys
 
   // Head publishes v3 while MOA is awaiting approval -> approve refuses (never releases old bytes silently).
   const staged3 = await call('emerson', 'template-upload', stageForm(mutateDocx(baseDocx, 'v3'), { templateId: pub2.id, expectedHash: pub2.sourceHash }), 201);
-  await call('emerson', 'template-publish', { id: staged3.id, reviewed: true, kind: 'moa' });
+  const pub3 = (await call('emerson', 'template-publish', { id: staged3.id, reviewed: true, kind: 'moa' })).template;
   const approveRefused = await moaAct('emerson', rec, 'decision', { version: 1, action: 'approve', note: '', flags: [] }, 409);
   ok('Template changed while awaiting approval -> approve refuses (never releases old bytes)',
     approveRefused.error === 'The MOA template changed after this version was generated. Return it and generate again before approving.');
+
+  // Retired moa.templateId -> attachMoa refuses with submitMoa's exact 400 message before storing the upload.
+  let retiredRec = await releasedClient('attach-retired');
+  retiredRec = await requestMoa(retiredRec.id);
+  await startHandling('cryssa', retiredRec.id);
+  retiredRec = await moaAct('cryssa', retiredRec, 'save', { fields: retiredRec.moa.fields, templateId: pub3.id, notes: '[TEST] notes to clear on close' });
+  await call('emerson', 'template-active', { id: pub3.id, kind: 'moa', expectedHash: pub3.sourceHash, active: false });
+  const attachRetired = await attachMoa('cryssa', retiredRec, await textPdf('retired-tpl'), '[TEST] Retired.pdf', 400);
+  ok('attachMoa refuses an inactive/retired moa.templateId (400 with submitMoa message) before storing the upload',
+    attachRetired.error === 'Choose an available MOA template, or clear the template for an attached PDF.' &&
+    row(retiredRec.id).moa.generated === undefined);
+  await leaveHandling('cryssa', retiredRec.id);
+  const closedRetired = await moaAct('emerson', row(retiredRec.id), 'close-request', { reason: '[TEST] Closing to verify notes reset.' });
+  ok('closeMoaRequest clears moa.notes via discardOpenMoaAttempt', closedRetired.moa.notes === undefined);
 }
 
 ok('No outbox emails were created during any MOA step', db.prepare('SELECT COUNT(*) n FROM outbox').get().n === outboxBefore);

@@ -1,6 +1,7 @@
 // MOA templates (Task 2, 2026-12-13): importer output, catalog split and filling. Runs against the real prepared files in
 // resources/private; skips with a message when moa-catalog.json has not been imported on this machine.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import PizZip from 'pizzip';
 import { setup } from './feedback-harness.mjs';
@@ -53,6 +54,25 @@ await assert.rejects(moa.fillMoaDocx(moaTemplates[0], { ...fields, signatory: ''
 assert.ok(paragraphs(await moa.fillMoaDocx(moaTemplates[0], { ...fields, signatory: '' }, 'December 2026', true)).includes('[SIGNATORY]'));
 await assert.rejects(moa.fillMoaDocx({ ...moaTemplates[0], sourceHash: '0'.repeat(64) }, fields, 'December 2026'), /MOA source changed/);
 t.pass('a blank required value refuses a draft but shows in preview; a changed source is refused');
+
+// Leftover placeholder check covers word/header*.xml and word/footer*.xml as well as word/document.xml.
+{
+  const makeZip = (partPath, partXml) => {
+    const z = new PizZip();
+    z.file('word/document.xml', '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Body text</w:t></w:r></w:p></w:body></w:document>');
+    z.file(partPath, `<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>${partXml}</w:t></w:r></w:p></w:hdr>`);
+    const buf = z.generate({ type: 'nodebuffer' });
+    const tpl = { ...moaTemplates[0], sourceHash: createHash('sha256').update(buf).digest('hex') };
+    return { buf, tpl };
+  };
+  const hdr = makeZip('word/header1.xml', 'Header [SIGNATORY]');
+  await assert.rejects(moa.fillMoaDocx(hdr.tpl, { ...fields, signatory: '' }, 'December 2026', false, hdr.buf), /An MOA placeholder could not be filled\. The draft has not been generated\./);
+  const hdrFilled = new PizZip(await moa.fillMoaDocx(hdr.tpl, fields, 'December 2026', false, hdr.buf)).file('word/header1.xml').asText();
+  assert.ok(hdrFilled.includes('Header Engr. Ana Cruz'));
+  const ftr = makeZip('word/footer1.xml', 'Footer [ACCOUNT NAME]');
+  await assert.rejects(moa.fillMoaDocx(ftr.tpl, { ...fields, company: '' }, 'December 2026', false, ftr.buf), /An MOA placeholder could not be filled\. The draft has not been generated\./);
+  t.pass('leftover-placeholder check inspects header* and footer* XML as well as document.xml');
+}
 
 assert.equal(moa.manilaMonthYear(new Date('2026-12-31T16:30:00Z')), 'January 2027'); assert.equal(moa.manilaMonthYear(new Date('2026-12-13T04:00:00Z')), 'December 2026');
 t.pass('manilaMonthYear uses Manila time');

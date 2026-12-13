@@ -1,7 +1,7 @@
 // What an approver is shown before a proposal goes out, for the checks that both the server (submit) and the browser (the Head / Supervisor
 // "release without a second approval" confirmation, PO 2026-12-12) can compute. Client-safe: no Node modules.
 import { addresseeName, proposalChecks } from './proposal-fields';
-import { LABELS } from './types';
+import { LABELS, MOA_FIELD_LABELS } from './types';
 import type { CatalogTemplate, FormFields, GeneratedPackage, MoaFields } from './types';
 
 /** Shown to the approver when the PDF has no readable text (a scan): the AI check cannot read it. */
@@ -23,11 +23,11 @@ export function releaseChecks({ fields, sourceFields, template, generated }: { f
   ];
 }
 
-const MOA_COMPARE: { key: keyof Pick<MoaFields, 'company' | 'address' | 'signatory' | 'designation'>; label: string; fromProposal: (proposalFields: FormFields) => string }[] = [
-  { key: 'company', label: 'Account name', fromProposal: f => (f.company || '').trim() },
-  { key: 'address', label: 'Address', fromProposal: f => (f.address || '').trim() },
-  { key: 'signatory', label: 'Signatory', fromProposal: f => addresseeName(f).trim() },
-  { key: 'designation', label: 'Designation', fromProposal: f => (f.addresseePosition || '').trim() },
+export const MOA_COMPARE: { key: keyof Pick<MoaFields, 'company' | 'address' | 'signatory' | 'designation'>; label: string; fromProposal: (proposalFields: FormFields) => string }[] = [
+  { key: 'company', label: MOA_FIELD_LABELS.company, fromProposal: f => (f.company || '').trim() },
+  { key: 'address', label: MOA_FIELD_LABELS.address, fromProposal: f => (f.address || '').trim() },
+  { key: 'signatory', label: MOA_FIELD_LABELS.signatory, fromProposal: f => addresseeName(f).trim() },
+  { key: 'designation', label: MOA_FIELD_LABELS.designation, fromProposal: f => (f.addresseePosition || '').trim() },
 ];
 
 /** The release-time notes for a prepared MOA: attached-PDF notes, fields that differ from the released proposal, and plan-family mismatch. */

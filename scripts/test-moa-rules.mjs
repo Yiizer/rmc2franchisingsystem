@@ -28,7 +28,28 @@ assert.equal(r.moaWorkable({ moa: { status: 'MOA released' } }), false);
 assert.equal(r.moaWorkable({ moaStatus: 'Preparing MOA' }), true);
 assert.equal(r.moaWorkable({ moaStatus: 'MOA awaiting approval' }), false);
 assert.equal(r.moaReleased({ moa: { submissions: [{}] } }), false);
-t.pass('status, release and proposal lock');
+assert.equal(typeof r.manilaMonthYear, 'function');
+assert.equal(r.manilaMonthYear(new Date('2026-12-31T16:30:00Z')), 'January 2027');
+assert.equal(r.manilaMonthYear('2026-12-13T04:00:00Z'), 'December 2026');
+assert.equal(r.longDate('2027-01-15'), 'January 15, 2027');
+assert.equal(r.longDate(''), '');
+assert.equal(r.longDate('not-a-date'), '');
+const types = await t.load('types');
+assert.deepEqual(types.MOA_FIELD_LABELS, {
+  company: 'Account name',
+  address: 'Address',
+  signatory: 'Signatory',
+  designation: 'Designation',
+  effectiveDate: 'Effective date',
+  content: 'MOA content (terms)',
+  template: 'MOA template',
+});
+assert.equal(types.MOA_REVISION_ITEMS.find(i => i.key === 'template')?.label, 'Different template / plan');
+assert.equal(types.MOA_REVISION_ITEMS.find(i => i.key === 'content')?.label, 'MOA content (terms)');
+const checks = await t.load('release-checks');
+assert.equal(checks.MOA_COMPARE.length, 4);
+assert.equal(checks.MOA_COMPARE.find(c => c.key === 'signatory')?.fromProposal(fields), 'Dr. Maria Cruz');
+t.pass('status, release, proposal lock and shared contract helpers');
 
 // file name
 assert.equal(r.MOA_FILENAME_PREFIX, 'RMC2 - MOA - ');
@@ -93,30 +114,36 @@ const draft = rec({ fields: { ...fields, company: 'Edited Later', addressee: 'So
 assert.deepEqual(r.prefillMoaFields(draft), { company: 'Benguet State University', address: 'La Trinidad, Benguet', signatory: 'Dr. Maria Cruz', designation: 'University President', effectiveDate: '' });
 t.pass('prefill');
 
-// cancelStaleMoa: a closed client cancels the open MOA request / MOA revision (Task 4); a released MOA stays released.
+// cancelStaleMoa & discardOpenMoaAttempt & releasedMoa & colleaguePreparer
 const state = await t.load('moa-state');
+assert.equal(state.releasedMoa(undefined), undefined);
+assert.equal(state.releasedMoa({ submissions: [{ version: 1 }, { version: 2, delivery: { id: 'd2' } }, { version: 3 }] })?.version, 2);
+assert.equal(state.colleaguePreparer({ preparedBy: 'cryssa' }, { preparedBy: 'jefferson' }, 'emerson'), 'jefferson');
+assert.equal(state.colleaguePreparer({ preparedBy: 'cryssa' }, { preparedBy: 'emerson' }, 'emerson'), 'cryssa');
+assert.equal(state.colleaguePreparer({ preparedBy: 'emerson' }, { preparedBy: 'emerson' }, 'emerson'), undefined);
+assert.equal(state.colleaguePreparer(undefined, undefined, 'emerson'), undefined);
 const open = { status: 'open' };
-const a = { closure: { kind: 'declined' }, moa: { status: 'MOA requested', requests: [{ ...open }], revisionRequests: [], submissions: [], generated: {} } };
+const a = { closure: { kind: 'declined' }, moa: { status: 'MOA requested', requests: [{ ...open }], revisionRequests: [], submissions: [], generated: {}, notes: 'stale note' } };
 a.moa.handledBy = ['cryssa']; a.history = []; a.revision = 5;
 const staleA = state.cancelStaleMoa(a);
 assert.deepEqual(staleA, { notify: ['cryssa'], kind: 'declined', subject: 'request' });
 assert.equal(state.cancelStaleMoa(a), undefined);
 assert.deepEqual([a.history.length, a.history[0].action, a.history[0].actorId, a.revision], [1, 'MOA request cancelled automatically: the client was closed.', 'system', 5]);
-assert.deepEqual([a.moa.status, a.moa.requests[0].status, a.moa.requests[0].cancelledReason, a.moa.generated], ['Not requested', 'cancelled', 'The client was closed.', undefined]);
+assert.deepEqual([a.moa.status, a.moa.requests[0].status, a.moa.requests[0].cancelledReason, a.moa.generated, a.moa.notes], ['Not requested', 'cancelled', 'The client was closed.', undefined, undefined]);
 const b = {
   closure: { kind: 'transferred' }, history: [], revision: 8,
   moa: {
     status: 'MOA revision requested', handledBy: ['cryssa'], templateId: 'm2', fields: { signatory: 'B' },
     requests: [{ status: 'done' }], revisionRequests: [{ ...open }],
     submissions: [{ delivery: { id: 'd' }, generated: { templateId: 'm1' }, fields: { signatory: 'A' } }, { version: 2 }],
-    generated: { id: 'g' }, returnNote: 'old', returnFlags: ['x'],
+    generated: { id: 'g' }, notes: 'abandoned revision note', returnNote: 'old', returnFlags: ['x'],
   },
 };
 const staleB = state.cancelStaleMoa(b);
 assert.deepEqual(staleB, { notify: ['cryssa'], kind: 'transferred', subject: 'revision' });
 assert.equal(state.cancelStaleMoa(b), undefined);
 assert.deepEqual([b.history.length, b.history[0].action, b.history[0].actorId, b.revision], [1, 'MOA revision request cancelled automatically: the client was closed.', 'system', 8]);
-assert.deepEqual([b.moa.status, b.moa.requests[0].status, b.moa.revisionRequests[0].status, b.moa.revisionRequests[0].cancelledReason, b.moa.submissions.length, b.moa.generated], ['MOA released', 'done', 'cancelled', 'The client was closed.', 1, undefined]);
+assert.deepEqual([b.moa.status, b.moa.requests[0].status, b.moa.revisionRequests[0].status, b.moa.revisionRequests[0].cancelledReason, b.moa.submissions.length, b.moa.generated, b.moa.notes], ['MOA released', 'done', 'cancelled', 'The client was closed.', 1, undefined, undefined]);
 assert.equal(b.moa.templateId, 'm1');
 assert.deepEqual(b.moa.fields, { signatory: 'A' });
 assert.notEqual(b.moa.fields, b.moa.submissions[0].fields);

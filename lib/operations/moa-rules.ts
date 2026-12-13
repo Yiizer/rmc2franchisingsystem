@@ -5,7 +5,20 @@ import type { CatalogTemplate, InquiryRecord, MoaFields } from './types';
 
 // Pure and client-safe: no Node and no database imports.
 // The status readers live in moa-state.ts (types only) so client-rules.ts can use proposalLockedByMoa without an import cycle.
-export { moaStatus, moaReleased, hasActiveMoa, moaWorkable, proposalLockedByMoa } from './moa-state';
+export { moaStatus, moaReleased, releasedMoa, colleaguePreparer, hasActiveMoa, moaWorkable, proposalLockedByMoa } from './moa-state';
+
+/** "December 2026": the Manila month an MOA is signed in. */
+export function manilaMonthYear(at: Date | string = new Date()): string {
+  const date = typeof at === 'string' ? new Date(at) : at;
+  return new Intl.DateTimeFormat('en-PH', { month: 'long', year: 'numeric', timeZone: 'Asia/Manila' }).format(date);
+}
+
+/** "January 15, 2027": long Manila date for a YYYY-MM-DD value, or '' when blank or invalid. */
+export function longDate(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+  const date = new Date(value + 'T12:00:00+08:00');
+  return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }).format(date);
+}
 
 export function moaRequestBlocked(record: InquiryRecord, now = Date.now()): string | undefined {
   if (hasActiveMoa(record)) return 'An MOA request for this client is already open.';

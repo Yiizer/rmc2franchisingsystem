@@ -6,15 +6,12 @@ import { MIME, deleteQuietly, files, putContentAddressed } from './file-store';
 import { templateBytes } from './template-source';
 import { fillParagraph, stripInvalidXml } from './documents';
 import { replaceInParagraph } from './docx-paragraph';
+import { longDate, manilaMonthYear } from './moa-rules';
 import type { CatalogTemplate, FormFields, GeneratedPackage, MoaFields } from './types';
 
-export { replaceInParagraph };
+export { replaceInParagraph, manilaMonthYear, longDate };
 export const MOA_PLACEHOLDERS=['[ACCOUNT NAME]','[Address]','[SIGNATORY]','[Designation]','[Effective date]','[Signing month]'];
 const BLANK_DATE='___________';
-
-/** "December 2026": the Manila month an MOA is signed in. */
-export function manilaMonthYear(at:Date):string { return new Intl.DateTimeFormat('en-PH',{month:'long',year:'numeric',timeZone:'Asia/Manila'}).format(at); }
-const longDate=(value:string)=>{ if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return '';const date=new Date(value+'T12:00:00+08:00');return Number.isNaN(date.getTime())?'':new Intl.DateTimeFormat('en-PH',{dateStyle:'long',timeZone:'Asia/Manila'}).format(date); };
 
 export function moaFingerprint(fields:MoaFields,template:CatalogTemplate,signingMonth:string){ return createHash('sha256').update(JSON.stringify({fields:Object.entries(fields).sort(([a],[b])=>a.localeCompare(b)),source:template.sourceHash,signingMonth})).digest('hex'); }
 
@@ -26,9 +23,10 @@ export async function fillMoaDocx(template:CatalogTemplate,fields:MoaFields,sign
   // A blank required value keeps its placeholder visible: a preview shows it, a real draft refuses below.
   for(const key of Object.keys(values))if(!values[key]?.trim())delete values[key];
   const zip=new PizZip(original);
-  for(const filename of Object.keys(zip.files).filter(f=>/^word\/(document|header\d+|footer\d+)\.xml$/.test(f))){const xml=zip.file(filename)!.asText();zip.file(filename,xml.replace(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g,paragraph=>fillParagraph(paragraph,values)),{date:zip.files[filename].date});}
+  const xmlFiles=Object.keys(zip.files).filter(f=>/^word\/(document|header\d+|footer\d+)\.xml$/.test(f));
+  for(const filename of xmlFiles){const xml=zip.file(filename)!.asText();zip.file(filename,xml.replace(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g,paragraph=>fillParagraph(paragraph,values)),{date:zip.files[filename].date});}
   const filled=zip.generate({type:'nodebuffer'});
-  const remaining=zip.file('word/document.xml')!.asText().replace(/<[^>]+>/g,'');
+  const remaining=xmlFiles.map(filename=>zip.file(filename)!.asText().replace(/<[^>]+>/g,'')).join('\n');
   if(!preview&&/\[(Account name|Address|Signatory|Designation|Effective date|Signing month)\]/i.test(remaining))throw new AppError('An MOA placeholder could not be filled. The draft has not been generated.');
   return filled;
 }

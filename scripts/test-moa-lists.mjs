@@ -180,7 +180,7 @@ ok('Archives › Released summaries carry moaStatus MOA released',(await summary
 // 9b. Phone notifications: staff MOA work is new work, approval waits are approvals, the owner's outcomes are decisions.
 register();
 const push=await import(pathToFileURL(path.resolve('lib/operations/push.ts')).href);
-ok('Push types for the MOA notices',[['MOA requested','inquiry'],['MOA revision requested','inquiry'],['MOA awaiting approval','approval'],['MOA needs correction','decision'],['MOA released','decision'],['MOA request closed','decision']].every(([title,type])=>push.pushTypeForTitle(title)===type));
+ok('Push types for the MOA notices',[['MOA requested','inquiry'],['MOA revision requested','inquiry'],['MOA awaiting approval','approval'],['MOA needs correction','decision'],['MOA released','decision'],['MOA request closed','decision'],['MOA revision closed','decision']].every(([title,type])=>push.pushTypeForTitle(title)===type));
 
 // 10. The lists in a real browser: the MOA tab, the status label, the Approval Queue tag, 390px and 1280px.
 await submitMoaFlow('cryssa',waiting.id);

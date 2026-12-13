@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { AppError, allUsers, audit, catalog, db, inquiry, lockInquiryRows, moaCatalog, notify, persist, transaction } from './database';
+import { AppError, activePreparerIds, allUsers, audit, catalog, db, inquiry, lockInquiryRows, moaCatalog, notify, persist, transaction } from './database';
 import { lockedInquiry } from './inquiry-index';
 import { colleagueHolding, requireInquiryHandler } from './activity';
 import { assertClientReady } from './client-service';
@@ -9,28 +9,23 @@ import { NO_OWNER_MESSAGE } from './delivery-mode';
 import { MIME, deleteQuietly, files } from './file-store';
 import { canApproveProposal, canPrepareProposal } from './permissions';
 import { ATTACH_COPY, ATTACH_MAX_BYTES, attachedBaseName, attachedFingerprint, inspectAttachedPdf, isAttached } from './attached-proposal';
-import { fillMoaDocx, generateMoaPackage, manilaMonthYear, moaFingerprint } from './moa-documents';
+import { fillMoaDocx, generateMoaPackage, moaFingerprint } from './moa-documents';
 import { moaEffectiveDate, moaLine, moaNote } from './moa-requests';
-import { moaFileName } from './moa-rules';
-import { discardOpenMoaAttempt, hasActiveMoa, moaReleased, moaStatus, moaWorkable } from './moa-state';
+import { manilaMonthYear, moaFileName } from './moa-rules';
+import { colleaguePreparer, discardOpenMoaAttempt, hasActiveMoa, moaStatus, moaWorkable, releasedMoa } from './moa-state';
 import { moaReleaseChecks } from './release-checks';
 import { checkRevision } from './service';
-import { REVISION_NOTE_MAX, REVISION_NOTE_MIN } from './types';
+import { MOA_FIELD_LABELS, REVISION_NOTE_MAX, REVISION_NOTE_MIN } from './types';
 import type { FormFields, GeneratedPackage, InquiryRecord, MoaFields, MoaSubmission, MoaTrack, Staff } from './types';
 
 // Staff side of the MOA track. Nobody is emailed: every step is an in-app notice.
 
 const ATTACHED_IN_USE = 'A PDF is attached. Choose “Use the template instead” before preparing from the template.';
 const NO_TEMPLATE = 'Choose an MOA template, or attach a PDF.';
+const RETIRED_ATTACH_TEMPLATE = 'Choose an available MOA template, or clear the template for an attached PDF.';
 const MONTH_CHANGED = 'The month changed since this MOA was generated. Generate it again before approving.';
-const MOA_FIELD_LABELS: Record<keyof MoaFields, string> = {
-  company: 'Account name',
-  address: 'Address',
-  signatory: 'Signatory',
-  designation: 'Designation',
-  effectiveDate: 'Effective date',
-};
-const MOA_REQUIRED: [keyof MoaFields, string][] = (Object.entries(MOA_FIELD_LABELS) as [keyof MoaFields, string][]).filter(([key]) => key !== 'effectiveDate');
+const MOA_FIELD_KEYS: (keyof MoaFields)[] = ['company', 'address', 'signatory', 'designation', 'effectiveDate'];
+const MOA_REQUIRED: [keyof MoaFields, string][] = MOA_FIELD_KEYS.filter(key => key !== 'effectiveDate').map(key => [key, MOA_FIELD_LABELS[key]]);
 
 function canPrepare(user: Staff) {
   if (!canPrepareProposal(user)) throw new AppError('Use an Employee or Supervisor account to prepare and submit MOAs.', 403);
@@ -51,10 +46,6 @@ function moaFieldIssues(fields: MoaFields): string[] {
 }
 const droppableMoa = (moa: MoaTrack, previous?: GeneratedPackage) =>
   isAttached(previous) && previous.pdf && !moa.submissions.some(item => item.generated.pdf === previous.pdf) && moa.generated?.pdf !== previous.pdf ? previous.pdf : '';
-const colleaguePreparer = (moa: Pick<MoaTrack, 'preparedBy'>, generated: Pick<GeneratedPackage, 'preparedBy'> | undefined, releaserId: string) =>
-  generated?.preparedBy && generated.preparedBy !== releaserId ? generated.preparedBy
-  : moa.preparedBy && moa.preparedBy !== releaserId ? moa.preparedBy
-  : undefined;
 
 const closeSchema = z.object({
   revision: z.number().int(),
@@ -81,15 +72,14 @@ export async function closeMoaRequest(id: string, user: Staff, input: unknown): 
     if (holder) throw new AppError('A colleague is handling this inquiry. Ask them to release it first.', 423);
     const at = new Date().toISOString(), handlers = [...(record.moa.handledBy || [])];
     Object.assign(open, { status: 'closed' as const, closedAt: at, closedBy: user.id, closedReason: body.reason });
-    const released = moaReleased(record);
-    discardOpenMoaAttempt(record.moa); // preserves delivered submissions, drops any unreleased draft/submission/return note
-    record.moa.status = released ? 'MOA released' : 'Not requested';
+    discardOpenMoaAttempt(record.moa); // drops any unreleased draft, notes, submission and return note
+    record.moa.status = 'Not requested';
     audit(record, user, `Closed the MOA request without an MOA: ${body.reason}`);
     await persist(record, body.revision);
     await db.run('DELETE FROM inquiry_activity WHERE inquiry_id=?', id); await db.run('DELETE FROM inquiry_handover WHERE inquiry_id=?', id);
     const company = record.fields.company || record.id;
     await notify(record, 'MOA request closed', `${company} · ${user.name} closed your MOA request: ${body.reason}`, [...(record.ownerId ? [record.ownerId] : []), ...(open.by !== record.ownerId ? [open.by] : [])], true);
-    const staff = new Set((await allUsers()).filter(person => person.active && canPrepareProposal(person)).map(person => person.id));
+    const staff = new Set(await activePreparerIds());
     await notify(record, 'MOA request closed', `${company} · ${user.name} closed the MOA request without an MOA.`, handlers.filter(person => person !== user.id && staff.has(person)));
     return record;
   });
@@ -116,7 +106,7 @@ export async function closeMoaRevision(id: string, user: Staff, input: unknown):
     if (record.revision !== body.revision) throw new AppError('Reload this inquiry before closing the MOA revision request.', 409);
     const moa = record.moa;
     const open = moa?.revisionRequests?.find(item => item.status === 'open');
-    const delivered = moa?.submissions?.filter(item => item.delivery).at(-1);
+    const delivered = releasedMoa(moa);
     if (!moa || !hasActiveMoa(record) || !open || !delivered) throw new AppError('There is no open MOA revision request to close.', 409);
     if (moaStatus(record) === 'MOA awaiting approval') throw new AppError('A revised MOA for this request is waiting for approval. Approve or return it first.', 409);
     if (moa.submissions.at(-1) !== delivered) throw new AppError('A revised MOA version was already submitted for this request. Approve it, or correct and resubmit it, first.', 409);
@@ -135,7 +125,7 @@ export async function closeMoaRevision(id: string, user: Staff, input: unknown):
     await db.run('DELETE FROM inquiry_handover WHERE inquiry_id=?', id);
     const company = record.fields.company || record.id;
     await notify(record, 'MOA revision closed', `${company} · ${user.name} closed your MOA revision request without changes: ${body.reason}`, [...(record.ownerId ? [record.ownerId] : []), ...(open.by !== record.ownerId ? [open.by] : [])], true);
-    const staff = new Set((await allUsers()).filter(person => person.active && canPrepareProposal(person)).map(person => person.id));
+    const staff = new Set(await activePreparerIds());
     const staffRecipients = [...new Set([...(moa.handledBy || []), ...(moa.preparedBy ? [moa.preparedBy] : []), delivered.submittedBy])].filter(person => person !== user.id && staff.has(person));
     await notify(record, 'MOA revision closed', `${company} · ${user.name} closed the MOA revision request without changes.`, staffRecipients);
     return record;
@@ -170,7 +160,7 @@ export async function saveMoa(id: string, user: Staff, input: unknown): Promise<
     const moa = assertMoaEditable(record);
     await requireInquiryHandler(id, user, true);
     const changes: { field: string; before: string; after: string }[] = [];
-    for (const key of Object.keys(MOA_FIELD_LABELS) as (keyof MoaFields)[]) {
+    for (const key of MOA_FIELD_KEYS) {
       if ((moa.fields[key] || '') !== body.fields[key]) {
         changes.push({ field: 'MOA ' + MOA_FIELD_LABELS[key], before: moa.fields[key] || '', after: body.fields[key] });
       }
@@ -255,8 +245,11 @@ export async function attachMoa(id: string, user: Staff, input: { revision: numb
   const early = await inquiry(id);
   checkRevision(early, input.revision);
   await assertClientReady(early, false, false, false, true);
-  assertMoaEditable(early);
+  const earlyMoa = assertMoaEditable(early);
   await requireInquiryHandler(id, user, true);
+  if (earlyMoa.templateId && !(await moaCatalog()).some(item => item.id === earlyMoa.templateId && item.active)) {
+    throw new AppError(RETIRED_ATTACH_TEMPLATE, 400);
+  }
   const pdf = await inspectAttachedPdf(input.file, input.signal);
   const key = 'generated/' + randomUUID() + '.pdf';
   const base = attachedBaseName(input.file.name, 'Attached MOA');
@@ -271,7 +264,8 @@ export async function attachMoa(id: string, user: Staff, input: { revision: numb
       const moa = assertMoaEditable(fresh);
       await requireInquiryHandler(id, user, true);
       const previous = moa.generated;
-      const template = moa.templateId ? (await moaCatalog()).find(item => item.id === moa.templateId) : undefined;
+      const template = moa.templateId ? (await moaCatalog()).find(item => item.id === moa.templateId && item.active) : undefined;
+      if (moa.templateId && !template) throw new AppError(RETIRED_ATTACH_TEMPLATE, 400);
       const at = new Date().toISOString();
       const before = isAttached(previous) ? 'Attached MOA' : previous ? 'Standard template' : 'Not prepared';
       moa.generated = {
@@ -341,7 +335,7 @@ export async function submitMoa(id: string, user: Staff, revision: number, optio
     const template = moa.templateId ? moas.find(t => t.id === moa.templateId && t.active) : undefined;
     const attached = isAttached(moa.generated) ? moa.generated.attached : undefined;
     if (attached) {
-      if (moa.templateId && !template) throw new AppError('Choose an available MOA template, or clear the template for an attached PDF.', 400);
+      if (moa.templateId && !template) throw new AppError(RETIRED_ATTACH_TEMPLATE, 400);
       if (moa.generated.fingerprint !== attachedFingerprint(attached.sha256, moa.templateId) || moa.generated.templateId !== moa.templateId) {
         throw new AppError('The template changed after the PDF was attached. Attach the PDF again or use the template.', 400);
       }
@@ -478,12 +472,11 @@ export async function decideMoa(id: string, user: Staff, input: unknown): Promis
         }
       }
     }
-    const editedBy = latest.supervisorRevision?.by;
-    const own = body.action === 'approve' && (latest.submittedBy === user.id || editedBy === user.id);
+    const own = body.action === 'approve' && latest.submittedBy === user.id;
     const colleague = own ? colleaguePreparer(moa, latest.generated, user.id) : undefined;
     const ownAudit = !own ? ''
       : colleague ? "Released a colleague's MOA without a second approval"
-      : (editedBy === user.id && latest.submittedBy !== user.id ? 'Edited and released MOA v' : 'Prepared and released MOA v') + latest.version + ' — no second approval';
+      : 'Prepared and released MOA v' + latest.version + ' — no second approval';
     const at = new Date().toISOString();
     latest.decision = { action: body.action, actorId: user.id, at, note: body.note, flags: body.flags };
     if (body.action === 'return') {
@@ -520,8 +513,12 @@ export async function selfReleaseMoa(id: string, user: Staff, input: unknown): P
   try {
     return await decideMoa(id, user, { revision: saved.revision, version: version.version, action: 'approve', note: '', flags: [] });
   } catch (error) {
-    const company = saved.moa!.fields.company || saved.fields.company || saved.id;
-    await notify(saved, 'MOA awaiting approval', `${user.name} saved ${company} MOA · v${version.version}, but the release did not finish. Review and approve it.`, (await allUsers()).filter(u => u.active && canApproveProposal(u)).map(u => u.id));
-    throw new AppError('Version ' + version.version + ' was saved but not released: ' + ((error as Error).message || 'please try again') + ' It is waiting in the Approval Queue.', (error as { status?: number }).status || 409);
+    const fresh = await inquiry(id).catch(() => undefined);
+    if (fresh && moaStatus(fresh) === 'MOA awaiting approval') {
+      const company = saved.moa!.fields.company || saved.fields.company || saved.id;
+      await notify(saved, 'MOA awaiting approval', `${user.name} saved ${company} MOA · v${version.version}, but the release did not finish. Review and approve it.`, (await allUsers()).filter(u => u.active && canApproveProposal(u)).map(u => u.id));
+      throw new AppError('Version ' + version.version + ' was saved but not released: ' + ((error as Error).message || 'please try again') + ' It is waiting in the Approval Queue.', (error as { status?: number }).status || 409);
+    }
+    throw new AppError('The MOA could not be released: ' + ((error as Error).message || 'please try again'), (error as { status?: number }).status || 409);
   }
 }
