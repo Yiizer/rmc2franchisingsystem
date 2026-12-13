@@ -4,11 +4,11 @@ import { CircleAlert, Download, Eye, FileText, MessageSquare, Paperclip, Triangl
 import { toast } from 'sonner';
 import { canApproveProposal, canPrepareProposal } from '@/lib/operations/permissions';
 import { deliveredSubmission } from '@/lib/operations/client-rules';
-import { addresseeName } from '@/lib/operations/proposal-fields';
-import { hasActiveMoa, moaStatus } from '@/lib/operations/moa-state';
-import { moaReleaseChecks } from '@/lib/operations/release-checks';
-import { MOA_REVISION_ITEMS, REVISION_NOTE_MAX, REVISION_NOTE_MIN, manilaTime } from '@/lib/operations/types';
-import type { CatalogTemplate, FormFields, GeneratedPackage, InquiryRecord, MoaFields, MoaSubmission, Staff } from '@/lib/operations/types';
+import { colleaguePreparer, hasActiveMoa, moaStatus, releasedMoa } from '@/lib/operations/moa-state';
+import { longDate, manilaMonthYear } from '@/lib/operations/moa-rules';
+import { MOA_COMPARE, moaReleaseChecks } from '@/lib/operations/release-checks';
+import { MOA_FIELD_LABELS, MOA_REVISION_ITEMS, REVISION_NOTE_MAX, REVISION_NOTE_MIN, manilaTime } from '@/lib/operations/types';
+import type { CatalogTemplate, GeneratedPackage, InquiryRecord, MoaFields, MoaSubmission, Staff } from '@/lib/operations/types';
 import { api, endpoint, filedByDetail, staffName, Modal, MoaStatusBadge } from './operations-common';
 import type { PrimaryAction } from './operations-next-action';
 import type { useInquiryActivity } from './operations-activity';
@@ -33,17 +33,13 @@ export type MoaTemplateOption = Pick<CatalogTemplate, 'id' | 'name' | 'family' |
 
 const ATTACH_MAX_BYTES = 15 * 1024 * 1024;
 const KEYS = ['company', 'address', 'signatory', 'designation', 'effectiveDate'] as const;
-const LABEL: Record<keyof MoaFields, string> = { company: 'Account name', address: 'Address', signatory: 'Signatory', designation: 'Designation', effectiveDate: 'Effective date' };
 const MAX: Record<keyof MoaFields, number> = { company: 500, address: 500, signatory: 200, designation: 200, effectiveDate: 10 };
 const REQUIRED = ['company', 'address', 'signatory', 'designation'] as const;
-const RETURN_FLAGS = ['Account name', 'Address', 'Signatory', 'Designation', 'Effective date', 'MOA template', 'MOA content'];
+/** What an approver can flag when returning an MOA (stored as these labels in moa.returnFlags). */
+const RETURN_FLAGS = (['company', 'address', 'signatory', 'designation', 'effectiveDate', 'template', 'content'] as const).map(key => MOA_FIELD_LABELS[key]);
 const BLANK: MoaFields = { company: '', address: '', signatory: '', designation: '', effectiveDate: '' };
 const sizeLabel = (bytes: number) => bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
 const pagesLabel = (count: number) => count + (count === 1 ? ' page' : ' pages');
-const manilaMonth = () => new Intl.DateTimeFormat('en-PH', { month: 'long', year: 'numeric', timeZone: 'Asia/Manila' }).format(new Date());
-const longDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Intl.DateTimeFormat('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }).format(new Date(value + 'T12:00:00+08:00')) : '';
-/** The released proposal's value for each compared MOA field (the same comparison moaReleaseChecks makes). */
-const fromProposal = (f: FormFields): Record<(typeof REQUIRED)[number], string> => ({ company: (f.company || '').trim(), address: (f.address || '').trim(), signatory: addresseeName(f).trim(), designation: (f.addresseePosition || '').trim() });
 export const moaDraftKey = (userId: string, id: string) => 'rmc2-moa-draft-' + userId + '-' + id;
 const fileUrl = (id: string, query: string) => endpoint + '/inquiries/' + encodeURIComponent(id) + '/moa/file?' + query;
 const status = (error: unknown) => (error as { status?: number }).status;
@@ -81,7 +77,7 @@ export function useMoaWork({ record, user, users, proposalTemplates, handle, edi
   const catalog = useMoaTemplates(on);
   const [fields, setFields] = useState<MoaFields>(() => ({ ...BLANK, ...moa?.fields })), [templateId, setTemplateId] = useState(moa?.templateId || ''), [notes, setNotes] = useState(moa?.notes || '');
   const [dirty, setDirty] = useState(false), [conflict, setConflict] = useState(false), [busy, setBusy] = useState(''), [dialog, setDialog] = useState<'' | 'release' | 'return' | 'close' | 'close-revision'>('');
-  const [month] = useState(manilaMonth);
+  const [month] = useState(() => manilaMonthYear());
   const key = moaDraftKey(user.id, record.id);
   const load = (next: InquiryRecord) => { setFields({ ...BLANK, ...next.moa?.fields }); setTemplateId(next.moa?.templateId || ''); setNotes(next.moa?.notes || ''); };
   // A newer server copy replaces the view, or flags a conflict while there are unsaved MOA edits (adjusted during render, as the workspace does).
@@ -116,11 +112,12 @@ export function useMoaWork({ record, user, users, proposalTemplates, handle, edi
   const templateGone = listed && !!templateId && !template;
   // The server's fingerprint covers the fields, the template source and the signing month; an attached PDF only follows its template choice.
   const stale = !!generated && (attached ? generated.templateId !== templateId : generated.templateId !== templateId || listed && (!template || template.sourceHash !== generated.sourceHash) || generated.signingMonth !== month || KEYS.some(k => (fields[k] || '') !== (generated.fields?.[k] || '')));
-  const missing = REQUIRED.filter(k => !fields[k].trim()).map(k => LABEL[k]);
+  const missing = REQUIRED.filter(k => !fields[k].trim()).map(k => MOA_FIELD_LABELS[k]);
   // Submitting checks the chosen template is still active (an attached PDF without a template needs no list).
   const ready = !!generated && !stale && !missing.length && (listed || !!attached && !templateId) && !templateGone;
   const checks = moaReleaseChecks({ fields, proposalFields, template, proposalTemplateId, proposalFamily: proposalTemplate?.family, generated });
-  const proposal = fromProposal(proposalFields);
+  // The released proposal's value for each compared MOA field (the same comparison moaReleaseChecks makes).
+  const proposal = Object.fromEntries(MOA_COMPARE.map(item => [item.key, item.fromProposal(proposalFields)])) as Record<(typeof MOA_COMPARE)[number]['key'], string>;
   const openRequest = moa?.requests?.find(item => item.status === 'open');
   const approver = canApproveProposal(user), preparer = canPrepareProposal(user);
   const latest = moa?.submissions.at(-1), awaiting = state === 'MOA awaiting approval';
@@ -259,7 +256,7 @@ function SubmittedVersion({ work, version }: { work: MoaWork; version: MoaSubmis
   const src = fileUrl(record.id, 'kind=pdf&version=' + version.version + '&package=' + version.generated.id);
   return <>
     <p className="ops-moa-version"><b>Submitted version {version.version}</b> · {staffName(users, version.submittedBy)} · {manilaTime(version.at)}</p>
-    <dl className="ops-moa-values">{KEYS.map(k => <div key={k}><dt>{LABEL[k]}</dt><dd>{k === 'effectiveDate' ? longDate(version.fields[k]) || 'Left blank (filled in by hand)' : version.fields[k] || 'Not supplied'}</dd></div>)}<div><dt>MOA template</dt><dd>{version.generated.attached ? 'Attached PDF' + (version.generated.templateName ? ' · ' + version.generated.templateName : '') : version.generated.templateName || version.generated.templateId}</dd></div></dl>
+    <dl className="ops-moa-values">{KEYS.map(k => <div key={k}><dt>{MOA_FIELD_LABELS[k]}</dt><dd>{k === 'effectiveDate' ? longDate(version.fields[k]) || 'Left blank (filled in by hand)' : version.fields[k] || 'Not supplied'}</dd></div>)}<div><dt>MOA template</dt><dd>{version.generated.attached ? 'Attached PDF' + (version.generated.templateName ? ' · ' + version.generated.templateName : '') : version.generated.templateName || version.generated.templateId}</dd></div></dl>
     {version.notes && <div className="ops-moa-notes"><b>Preparation notes</b><p>{version.notes}</p></div>}
     {version.generated.attached && <AttachedNote generated={version.generated} />}
     <CheckList checks={version.warnings} empty="No notes. The MOA details match the released proposal." />
@@ -273,7 +270,7 @@ export default function MoaPanel({ work }: { work: MoaWork }) {
   const moa = record.moa!, lock = !editable || !!busy || conflict;
   const preparedBy = delivered?.submittedBy;
   const workable = work.active && state !== 'MOA awaiting approval';
-  const releasedVersion = state === 'MOA released' ? [...moa.submissions].reverse().find(item => item.delivery) : undefined;
+  const releasedVersion = state === 'MOA released' ? releasedMoa(moa) : undefined;
   const subtitle = state === 'MOA awaiting approval' ? 'Review the submitted MOA, then approve and release it or return it for correction.' : state === 'MOA released' ? 'Released to the Division Head / SOA in their portal.' : 'Prepare the MOA from the released proposal. Signatures, witness lines and the notary block stay blank; they are signed in person.';
   const draftSrc = generated ? fileUrl(record.id, 'kind=pdf&package=' + generated.id) : '';
   return <section className="ops-card ops-moa-panel" aria-label="MOA preparation">
@@ -303,8 +300,8 @@ export default function MoaPanel({ work }: { work: MoaWork }) {
           <h3>1. Review the MOA details</h3>
           <div className="ops-moa-fields">{KEYS.map(k => {
             const changed = k !== 'effectiveDate' && proposal[k] !== fields[k].trim();
-            return <label key={k}><span>{LABEL[k]}{k === 'effectiveDate' && <small className="ops-muted"> (optional)</small>}</span>
-              <input aria-label={LABEL[k]} type={k === 'effectiveDate' ? 'date' : 'text'} maxLength={MAX[k]} disabled={lock} value={fields[k]} onChange={event => work.change(k, event.target.value)} />
+            return <label key={k}><span>{MOA_FIELD_LABELS[k]}{k === 'effectiveDate' && <small className="ops-muted"> (optional)</small>}</span>
+              <input aria-label={MOA_FIELD_LABELS[k]} type={k === 'effectiveDate' ? 'date' : 'text'} maxLength={MAX[k]} disabled={lock} value={fields[k]} onChange={event => work.change(k, event.target.value)} />
               {changed && <small className="ops-moa-changed">Changed from proposal: {proposal[k] || '(blank)'}</small>}
               {k === 'effectiveDate' && !fields[k] && <small className="ops-muted">Left blank, the MOA shows a line to fill in by hand.</small>}
             </label>;
@@ -355,11 +352,7 @@ function MoaDialogs({ work }: { work: MoaWork }) {
   const [note, setNote] = useState(''), [flags, setFlags] = useState<string[]>([]), [reason, setReason] = useState(''), countId = useId();
   const close = () => { if (!busy) setDialog(''); };
   if (dialog === 'release' && workable) {
-    const preparerId = record.moa?.generated?.preparedBy && record.moa.generated.preparedBy !== work.user.id
-      ? record.moa.generated.preparedBy
-      : record.moa?.preparedBy && record.moa.preparedBy !== work.user.id
-        ? record.moa.preparedBy
-        : undefined;
+    const preparerId = colleaguePreparer(record.moa, record.moa?.generated, work.user.id);
     return <Modal title="Release without a second approval" onClose={close}><div className="ops-pad ops-release-confirm">
       <p className="ops-message amber" role="note"><TriangleAlert size={18} aria-hidden="true" /><span><b>You’re releasing this MOA without a second approval.</b> {preparerId ? `${staffName(work.users, preparerId)} prepared it; releasing it now skips the second approval.` : 'You prepared it, so it goes out without review by another approver.'} The other approvers are told.</span></p>
       <dl className="ops-release-summary"><div><dt>Client</dt><dd>{fields.company || record.id}</dd></div><div><dt>MOA</dt><dd>{attached ? 'Attached PDF' + (template ? ' · ' + template.name : '') : template?.name || 'Selected template'}</dd></div><div><dt>Released to</dt><dd>{owner ? owner.name + ' · ' + filedByDetail(owner) : 'Division Head / SOA'}</dd></div></dl>
@@ -369,15 +362,15 @@ function MoaDialogs({ work }: { work: MoaWork }) {
   }
   if (dialog === 'return' && latest && state === 'MOA awaiting approval') return <Modal title="Return MOA for correction" onClose={close}><form className="ops-pad" onSubmit={event => { event.preventDefault(); if (note.trim()) void work.returnMoa(note.trim(), flags); }}>
     <p>Tell the preparer what to correct in MOA version {latest.version}.</p>
-    <label>Correction note<textarea rows={4} maxLength={10000} required value={note} onChange={event => setNote(event.target.value)} placeholder="A correction note is required." /></label>
-    <fieldset className="ops-flags ops-moa-flags"><legend className="sr-only">Flag what to correct</legend>{RETURN_FLAGS.map(flag => <label className="ops-check" key={flag}><input type="checkbox" checked={flags.includes(flag)} onChange={event => setFlags(event.target.checked ? [...flags, flag] : flags.filter(value => value !== flag))} />{flag}</label>)}</fieldset>
+    <label>Correction note<textarea rows={4} maxLength={10000} required disabled={!!busy} value={note} onChange={event => setNote(event.target.value)} placeholder="A correction note is required." /></label>
+    <fieldset className="ops-flags ops-moa-flags"><legend className="sr-only">Flag what to correct</legend>{RETURN_FLAGS.map(flag => <label className="ops-check" key={flag}><input type="checkbox" checked={flags.includes(flag)} disabled={!!busy} onChange={event => setFlags(event.target.checked ? [...flags, flag] : flags.filter(value => value !== flag))} />{flag}</label>)}</fieldset>
     <div className="ops-actions"><button type="button" className="ops-btn" disabled={!!busy} onClick={close}>Cancel</button><button className="ops-btn primary" disabled={!!busy || !note.trim()}>{busy === 'Returning' ? 'Returning…' : 'Send correction request'}</button></div>
   </form></Modal>;
   if (dialog === 'close' && workable && openRequest) {
     const valid = reason.trim().length >= 3 && reason.trim().length <= 500;
     return <Modal title="Close the MOA request" onClose={close}><form className="ops-pad ops-release-confirm" onSubmit={event => { event.preventDefault(); if (valid) void work.closeRequest(reason.trim()); }}>
       <p>Close this request without an MOA. {owner?.name || 'The Division Head or SOA'} sees your reason in their portal and can request an MOA again. Any unreleased MOA draft is discarded.</p>
-      <label>Reason<textarea rows={4} maxLength={500} required value={reason} onChange={event => setReason(event.target.value)} placeholder="For example: the client chose another provider." /></label>
+      <label>Reason<textarea rows={4} maxLength={500} required disabled={!!busy} value={reason} onChange={event => setReason(event.target.value)} placeholder="For example: the client chose another provider." /></label>
       <span className="ops-char-count">{reason.length} / 500{reason.trim().length > 0 && reason.trim().length < 3 ? ' · at least 3 characters' : ''}</span>
       <div className="ops-actions"><button type="button" className="ops-btn" disabled={!!busy} onClick={close}>Cancel</button><button className="ops-btn primary" disabled={!!busy || !valid}>{busy === 'Closing' ? 'Closing…' : 'Close request'}</button></div>
     </form></Modal>;

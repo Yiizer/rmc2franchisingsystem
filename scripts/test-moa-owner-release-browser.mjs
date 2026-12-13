@@ -63,8 +63,8 @@ async function releasedMoa(cryssa, emerson, soa, company) {
   await ok(soa, `my-clients/${rec.id}/moa-request`, { signatory: '[TEST] Juan Dela Cruz', designation: '[TEST] President', effectiveDate: '', note: '' }, 201);
   return await prepareAndRelease(cryssa, emerson, rec.id);
 }
-/** Staff prepare the open MOA (or MOA revision) from its template and the Head approves it. */
-async function prepareAndRelease(cryssa, emerson, id) {
+/** Staff prepare the open MOA (or MOA revision) from its template and the Head approves it (or, with action 'return', returns it for correction). */
+async function prepareAndRelease(cryssa, emerson, id, action = 'approve') {
   const tab = randomUUID();
   await ok(cryssa, `inquiries/${id}/activity`, { tab, action: 'start' });
   let rec = row(id);
@@ -72,8 +72,8 @@ async function prepareAndRelease(cryssa, emerson, id) {
   rec = (await ok(cryssa, `inquiries/${id}/moa/generate`, { revision: rec.revision })).inquiry;
   rec = (await ok(cryssa, `inquiries/${id}/moa/submit`, { revision: rec.revision })).inquiry;
   await apiCall(cryssa, `inquiries/${id}/activity`, { tab, action: 'leave' });
-  rec = (await ok(emerson, `inquiries/${id}/moa/decision`, { revision: row(id).revision, version: rec.moa.submissions.at(-1).version, action: 'approve', note: '', flags: [] })).inquiry;
-  assert.equal(rec.moa.status, 'MOA released');
+  rec = (await ok(emerson, `inquiries/${id}/moa/decision`, { revision: row(id).revision, version: rec.moa.submissions.at(-1).version, action, note: action === 'return' ? '[TEST] Please check the address again.' : '', flags: action === 'return' ? ['Address'] : [] })).inquiry;
+  assert.equal(rec.moa.status, action === 'return' ? 'MOA needs correction' : 'MOA released');
   return rec;
 }
 
@@ -98,6 +98,8 @@ const shot = async (page, name, at) => {
   await settle(page); await calm(page);
   return page.screenshot({ path: `${shots}/${name}.png` });
 };
+/** Owners never see the internal MOA version number ("version 2"); only "Revision N", counted from the releases. */
+const noInternalVersion = async (locator, label) => assert.doesNotMatch(await locator.innerText(), /version \d/i, label + ': no internal version number on the owner card');
 const toast = (page, text) => page.locator('[data-sonner-toast]').filter({ hasText: text }).first().waitFor();
 const focusText = page => page.evaluate(() => document.activeElement?.textContent || '');
 const DATE = /[A-Z][a-z]{2} \d{1,2}, \d{4}/;
@@ -138,8 +140,10 @@ try {
     assert.equal(await view.getAttribute('rel'), 'noopener noreferrer');
     assert.equal(await page.getByText('The proposal is final now that the MOA is released.').count(), 1, 'the released lock line');
     assert.equal(await c.getByRole('button', { name: 'Request MOA', exact: true }).count(), 0, 'no Request MOA once released');
+    await noInternalVersion(c, 'first release');
+    assert.doesNotMatch(await c.innerText(), /Revision \d/, 'the first release shows no revision number');
     await noOverflow(page, 'card released ' + label); await shot(page, 'card-released-' + label, c);
-    pass(`Released card at ${label}px: Released <date>, Download MOA (?download=1), View MOA in a new tab, released lock line`);
+    pass(`Released card at ${label}px: Released <date> with no version or revision number, Download MOA (?download=1), View MOA in a new tab, released lock line`);
 
     if (label === '1280') {
       const file = await soa.request.get(base + await download.getAttribute('href'));
@@ -289,19 +293,24 @@ try {
   await card().getByText('Closed by franchising: ' + REASON).waitFor();
   pass('Owner: after the close the card is released again, history says "Closed by franchising: <reason>", Request an MOA revision is back');
 
-  // ---- 5. A revision carried out: history says "Released as version 2" and the card shows the new version.
+  // ---- 5. A revision carried out: the card says "Revision 1" and the history "Released as revision 1" (the REV001 file), never the internal version.
+  // The first revised draft is returned for correction before the second one is approved: the release is internal version 3, yet it is the owner's Revision 1.
   await ok(soa, `my-clients/${A.id}/moa-revision`, { items: ['address'], note: '[TEST] Please update the address to the new office.' }, 201);
-  await prepareAndRelease(cryssa, emerson, A.id);
+  await prepareAndRelease(cryssa, emerson, A.id, 'return');
+  const revised = await prepareAndRelease(cryssa, emerson, A.id);
+  assert.equal(revised.moa.submissions.filter(s => s.delivery).at(-1).version, 3, 'the released revision is internal version 3 (v2 was returned)');
   await open(A.id); await page.reload(); await page.getByRole('heading', { name: 'Proposal', exact: true }).waitFor();
-  await card().getByText(/^Released .+ · version 2$/).waitFor();
-  await card().getByRole('list', { name: 'MOA revision requests' }).getByText(/Released as version 2/).waitFor();
+  await card().getByText(new RegExp('^Released ' + DATE.source + ' · Revision 1$')).waitFor();
+  const done = card().getByRole('list', { name: 'MOA revision requests' }).locator('li').filter({ hasText: 'Please update the address' });
+  await done.getByText(new RegExp('^Asked ' + DATE.source + ' · Released as revision 1 on ' + DATE.source + '$')).waitFor();
+  await noInternalVersion(card(), 'carried-out revision');
   const v2 = await soa.request.get(base + `/api/operations/my-clients/${A.id}/moa?download=1`);
-  assert.match(v2.headers()['content-disposition'], / - REV001\.pdf"/, 'Download MOA serves version 2');
+  assert.match(v2.headers()['content-disposition'], / - REV001\.pdf"/, 'Download MOA serves the revised MOA (REV001)');
   for (const [width, height, label] of [[1280, 900, '1280'], [390, 844, '390']]) {
     await page.setViewportSize({ width, height });
     await noOverflow(page, 'card history ' + label); await shot(page, 'card-history-' + label, card());
   }
-  pass('A carried-out revision reads "Released as version 2"; the card shows version 2 and Download MOA serves REV001');
+  pass('A carried-out revision: the card reads "Released <date> · Revision 1", history "Released as revision 1", no "version N" anywhere on the card, Download MOA serves REV001');
 
   assert.deepEqual(errors, [], 'no page errors: ' + errors.join('; '));
   pass('No page errors');

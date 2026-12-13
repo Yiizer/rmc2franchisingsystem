@@ -31,14 +31,14 @@ export function RequestMoaDialog({ client, onClose, onRequested }: { client: Own
   return <Modal title="Request MOA" onClose={() => { if (!busy) onClose(); }}>
     <form className="ops-pad ops-file-report ops-moa-form" onSubmit={submit} noValidate>
       <p>Ask franchising to prepare the MOA for {client.client}. Once you request it, the proposal is final.</p>
-      <label>Signatory name<input value={signatory} onChange={e => setSignatory(e.target.value)} maxLength={NAME_MAX} required aria-invalid={tried && !signatoryOk || undefined} autoComplete="off" /></label>
+      <label>Signatory name<input value={signatory} onChange={e => setSignatory(e.target.value)} disabled={busy} maxLength={NAME_MAX} required aria-invalid={tried && !signatoryOk || undefined} autoComplete="off" /></label>
       {tried && !signatoryOk && <p role="alert" className="ops-client-error">Enter the signatory’s name.</p>}
-      <label>Designation<input value={designation} onChange={e => setDesignation(e.target.value)} maxLength={NAME_MAX} required aria-invalid={tried && !designationOk || undefined} autoComplete="off" /></label>
+      <label>Designation<input value={designation} onChange={e => setDesignation(e.target.value)} disabled={busy} maxLength={NAME_MAX} required aria-invalid={tried && !designationOk || undefined} autoComplete="off" /></label>
       {tried && !designationOk && <p role="alert" className="ops-client-error">Enter the signatory’s designation.</p>}
       <OwnerTemplatePicker templates={picker.templates} error={picker.error} onRetry={picker.retry} value={templateId} onChange={setTemplateId} disabled={busy} legend="MOA template" hint="Pick the one that matches the plan, or leave it to franchising."
         allowNone noneLabel="No matching template — franchising will choose" noneHint="Franchising picks the MOA template for you." />
-      <label>Effective date (optional)<input type="date" value={effectiveDate} onChange={e => setEffectiveDate(e.target.value)} /></label>
-      <label>Special terms (optional)<textarea value={note} onChange={e => setNote(e.target.value)} rows={4} maxLength={NOTE_MAX} aria-describedby={noteId} />
+      <label>Effective date (optional)<input type="date" value={effectiveDate} onChange={e => setEffectiveDate(e.target.value)} disabled={busy} /></label>
+      <label>Special terms (optional)<textarea value={note} onChange={e => setNote(e.target.value)} disabled={busy} rows={4} maxLength={NOTE_MAX} aria-describedby={noteId} />
         <span id={noteId} className="ops-char-count" aria-live="polite">{note.length} / {NOTE_MAX}</span></label>
       {error && <p role="alert" className="ops-client-error">{error}</p>}
       <div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button><button className="ops-btn primary" disabled={busy}>{busy ? 'Sending…' : 'Request MOA'}</button></div>
@@ -86,13 +86,17 @@ export function MoaRevisionDialog({ client, onClose, onRequested }: { client: Ow
   </Modal>;
 }
 
+/** Owners never see the internal version number: the first release is the MOA, each later release is "Revision N" (N = release − 1, as in the REV00N file name). */
+const revisionLabel = (release: number | null) => release && release > 1 ? 'Revision ' + (release - 1) : '';
+
 /** One MOA revision request in the history, newest first (labels only, never staff names). */
 function MoaRevisionEntry({ r }: { r: OwnerMoaRevision }) {
   const what = r.items.map(item => item.key === 'template' && r.template ? item.label + ': ' + r.template : item.label).join(', ');
+  const revision = revisionLabel(r.doneRelease);
   const line = r.status === 'open' ? 'Open since ' + manilaDate(r.at) + ' · waiting for the new version'
     : r.status === 'lapsed' ? 'Asked ' + manilaDate(r.at) + ' · not carried out, the client is no longer protected'
       : r.status === 'closed' ? 'Asked ' + manilaDate(r.at) + ' · closed without changes ' + manilaDate(r.doneAt || r.at)
-        : 'Asked ' + manilaDate(r.at) + ' · Released as version ' + (r.doneVersion ?? r.fromVersion + 1) + (r.doneAt ? ' on ' + manilaDate(r.doneAt) : '');
+        : 'Asked ' + manilaDate(r.at) + ' · Released' + (revision ? ' as ' + revision.toLowerCase() : '') + (r.doneAt ? ' on ' + manilaDate(r.doneAt) : '');
   return <li><b>{what}</b><span>{r.note}</span><small>{line}</small>{r.status === 'closed' && r.closedReason && <small className="ops-revision-closed">Closed by franchising: {r.closedReason}</small>}</li>;
 }
 
@@ -136,7 +140,7 @@ export function MoaCard({ client, onUpdated }: { client: OwnerClient; onUpdated:
       {moa.canCancel && <div className="ops-oc-proposal-actions"><button ref={setOpenerCancel} className="ops-btn" onClick={() => setDialog('cancel')}>Cancel request</button></div>}</>}
     {moa.status === 'closed' && <p className="ops-oc-note amber" role="status">MOA request closed by franchising{moa.closedReason ? ': ' + moa.closedReason : '.'}</p>}
     {moa.status === 'released' && <>
-      <p className="ops-oc-moa-line">{moa.releasedAt ? 'Released ' + manilaDate(moa.releasedAt) : 'Released'}{moa.version && moa.version > 1 ? ' · version ' + moa.version : ''}</p>
+      <p className="ops-oc-moa-line">{moa.releasedAt ? 'Released ' + manilaDate(moa.releasedAt) : 'Released'}{revisionLabel(moa.releaseCount) ? ' · ' + revisionLabel(moa.releaseCount) : ''}</p>
       <div className="ops-oc-proposal-actions">
         <a className="ops-btn primary" href={base + '?download=1'}><Download size={15} aria-hidden="true" />Download MOA</a>
         <a className="ops-btn" href={base} target="_blank" rel="noopener noreferrer">View MOA<span className="sr-only"> (opens in a new tab)</span><ArrowUpRight size={15} aria-hidden="true" /></a>

@@ -44,6 +44,8 @@
 .ops-moa-notes p{margin:4px 0 0;white-space:pre-wrap;font-size:var(--ops-text-sm)}
 .ops-moa-filename{display:flex;align-items:center;gap:6px;font-size:var(--ops-text-sm);overflow-wrap:anywhere}
 .ops-moa-flags{border:0;padding:0;margin:var(--ops-space-3) 0}
+/* `.ops-app label` (block) and `.ops-app label+label` (17px top margin) outrank .ops-check: keep the flags on one aligned, wrapping row. */
+.ops-app .ops-moa-flags .ops-check{display:inline-flex;align-items:center;gap:7px;margin:0;min-height:32px}
 .ops-oc-picker-suggested{display:inline-flex;align-items:center;flex:none;margin-left:auto;padding:2px 8px;border-radius:999px;background:var(--ops-avail-tint);color:var(--ops-avail-ink);font-size:11px;font-weight:600;line-height:1.4}
 @media (max-width:760px){
   .ops-moa-body{padding:var(--ops-space-3)}

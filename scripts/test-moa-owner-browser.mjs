@@ -158,8 +158,18 @@ try {
     await dialog.getByLabel('Special terms (optional)').fill('[TEST] Standard terms please.');
     const boxes = await dialog.evaluate(el => ['Signatory name', 'Designation', 'Effective date (optional)', 'Special terms (optional)'].map(text => { const label = [...el.querySelectorAll('label')].find(l => l.textContent.startsWith(text)); const field = label.querySelector('input,textarea').getBoundingClientRect(), form = el.querySelector('form'), pad = parseFloat(getComputedStyle(form).paddingLeft) + parseFloat(getComputedStyle(form).paddingRight); return [text, Math.round(field.width), Math.round(form.clientWidth - pad)]; }));
     for (const [text, field, lab] of boxes) assert.ok(field >= lab - 2, `${text} spans the dialog width at ${tag}px (${field} < ${lab})`);
+    // Held in flight: every input is locked while the request is sending.
+    let letGo; const held = new Promise(resolve => { letGo = resolve; });
+    const route = '**/api/operations/my-clients/*/moa-request';
+    await page.route(route, async request => { await held; await request.continue(); });
     await dialog.getByRole('button', { name: 'Request MOA', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Sending…', exact: true }).waitFor();
+    for (const text of ['Signatory name', 'Designation', 'Effective date (optional)', 'Special terms (optional)']) assert.equal(await dialog.getByLabel(text).isDisabled(), true, `${text} is locked while sending at ${tag}px`);
+    assert.equal(await dialog.locator('.ops-oc-picker-card input:not([disabled])').count(), 0, `the template cards are locked while sending at ${tag}px`);
+    letGo();
     await dialog.waitFor({ state: 'detached' });
+    await page.unroute(route);
+    pass(`Request MOA locks every input while sending at ${tag}px`);
     await card.getByText('MOA requested · Franchising is preparing it').waitFor();
     await page.waitForFunction(() => document.activeElement?.tagName === 'H2' && document.activeElement.textContent === 'MOA');
     pass(`Focus lands on the MOA card heading after the request at ${tag}px`);

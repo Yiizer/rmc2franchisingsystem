@@ -103,6 +103,12 @@ const shot = async (page, name, at) => {
   return page.screenshot({ path: `${shots}/${name}.png` });
 };
 const toast = (page, text) => page.locator('[data-sonner-toast]').filter({ hasText: text }).first().waitFor();
+/** Holds the next POST to `pattern` until `release()`, so a test can look at the form while it is sending; release() lets it through and removes the hold. */
+async function hold(page, pattern) {
+  let letGo; const gate = new Promise(resolve => { letGo = resolve; });
+  await page.route(pattern, async route => { await gate; await route.continue(); }, { times: 1 });
+  return { release: () => letGo() };
+}
 const panelOf = page => page.getByRole('region', { name: 'MOA preparation' });
 const bar = page => page.getByRole('region', { name: 'Next action' });
 const openInquiry = async (page, id) => { await page.bringToFront(); await page.goto(base + '/#inquiry/' + id); await panelOf(page).waitFor(); };
@@ -263,13 +269,24 @@ try {
   const ret = review.getByRole('dialog', { name: 'Return MOA for correction' });
   await ret.waitFor();
   await ret.getByLabel('Correction note').fill('[TEST] Use the full registered name.');
+  // The flags use the shared MOA field labels (types.ts MOA_FIELD_LABELS), in this order.
+  assert.deepEqual(await ret.locator('.ops-moa-flags label').allInnerTexts(), ['Account name', 'Address', 'Signatory', 'Designation', 'Effective date', 'MOA template', 'MOA content (terms)'], 'the return flags');
   await ret.getByLabel('Account name').check();
+  await ret.getByLabel('MOA content (terms)').check();
+  await shot(review, 'return-dialog-1280');
+  // Held in flight: the note and the flags are locked while the return is sending.
+  const held = await hold(review, '**/api/operations/inquiries/*/moa/decision');
   await ret.getByRole('button', { name: 'Send correction request' }).click();
+  await ret.getByRole('button', { name: 'Returning…' }).waitFor();
+  assert.equal(await ret.getByLabel('Correction note').isDisabled(), true, 'the note is locked while sending');
+  assert.equal(await ret.locator('.ops-moa-flags input:not([disabled])').count(), 0, 'the flags are locked while sending');
+  held.release();
   await toast(review, 'MOA returned');
   assert.equal(row(B.id).moa.status, 'MOA needs correction');
+  assert.deepEqual(row(B.id).moa.returnFlags, ['Account name', 'MOA content (terms)'], 'the server keeps the ticked labels');
   await openInquiry(page, B.id);
   await panelOf(page).getByText('[TEST] Use the full registered name.').waitFor();
-  pass('Return for correction asks for a note; the preparer sees it on the MOA');
+  pass('Return for correction asks for a note, flags use the shared labels, the form locks while sending; the preparer sees the note');
 
   // ---- 4. The Head's own MOA: Release without a second approval.
   await openInquiry(review, C.id);
@@ -302,13 +319,17 @@ try {
     await shot(review, 'close-request-dialog-' + label);
     if (width === 390) { await close.getByRole('button', { name: 'Cancel' }).click(); continue; }
     await close.getByLabel('Reason').fill('[TEST] The client chose another provider.');
+    const held = await hold(review, '**/api/operations/inquiries/*/moa/close-request');
     await close.getByRole('button', { name: 'Close request' }).click();
+    await close.getByRole('button', { name: 'Closing…' }).waitFor();
+    assert.equal(await close.getByLabel('Reason').isDisabled(), true, 'the reason is locked while sending');
+    held.release();
     await toast(review, 'MOA request closed');
   }
   assert.equal(row(D.id).moa.status, 'Not requested');
   assert.equal(row(D.id).moa.requests.at(-1).closedReason, '[TEST] The client chose another provider.');
   await panelOf(review).waitFor({ state: 'detached' });
-  pass('Close request asks for a reason and closes the request (panel gone)');
+  pass('Close request asks for a reason, locks it while sending and closes the request (panel gone)');
 
   await page.bringToFront();
   // ---- 6. Autosave: leaving the workspace saves the MOA through moa/save (never the proposal save), then pagehide does too.
