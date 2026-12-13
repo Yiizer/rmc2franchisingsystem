@@ -80,6 +80,36 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## MOA, final review fixes 2026-12-14 (commits `9fd6033`..`3db8a06` on branch `portal-round`, live on deployment `rmc2-preview-5vjoooa6v`, aliased to rmc2-test)
+
+- **The whole MOA plan was reviewed separately by Claude and by Antigravity.** Nothing Critical was found. Antigravity found two Important issues, and Claude confirmed both in the code. All agreed fixes were made and re-checked (Claude re-checked Antigravity's server fixes, Antigravity re-checked Claude's screen fixes).
+  - **Lists name the person preparing the MOA now:** a colleague who picks up a returned or revised MOA shows as its preparer, and it appears in their Dashboard "Continue where you left off". `PROJECTION_VERSION` 5 rebuilds the inquiry summaries the first time TEST loads (no migration).
+  - **Preparation notes no longer carry over** from a cancelled attempt or from the previous version.
+  - **Owners see revision numbers:** "Revision 1" matches the `REV001` file. A version returned for correction is not counted.
+  - **The printed MOA is safer:** leftover blanks are also caught in headers and footers, and invisible characters (word joiner, BOM, MVS) are removed. Notes keep their own line breaks and spacing.
+  - **Messages and alerts:**
+    - A closed MOA revision now reaches phones.
+    - A self-release that fails because the owner cancelled no longer says "waiting in the Approval Queue".
+    - A retired template is refused before an attached PDF is stored.
+  - **Forms:** they lock while sending, and the MOA template upload uses MOA wording.
+  - **Code clean-up:** shared helpers and labels replace the copies, and dead branches are removed.
+  - Non-approving Supervisors are tested to be refused on every approver-only MOA action.
+- **Checked locally:**
+  - Server and lists: `test-moa-revisions` 42, `test-moa-requests` 59, `test-moa-prepare` 51, `test-moa-lists` 51, `test-moa-release` 19, `test-moa-documents` 13, `test-moa-rules` 8.
+  - Push and alerts: `test-push-commit` 7, `test-app-alerts` 9.
+  - Proposals, roles and file clean-up: `test-revision-requests` 62, `test-roles-scoping` 30, `test-file-sweep` 6.
+  - Browser: `test-moa-owner-release-browser` 11, `test-moa-owner-browser` 17, `test-moa-staff-browser` 18.
+  - typecheck, lint, theme check, schema parity and build.
+- **Online read-only smoke check (signed out):** home 200, manifest 200; bootstrap, owner MOA download, my-moa-templates, POST moa-revision, close-revision and moa/save return 401.
+- [ ] **PO questions from the final review** (in addition to Stage C and D):
+  - (1) If a client is relinked to another Division Head or SOA while an MOA is open or released, should the MOA carry over, be cancelled, or the relink be refused? Today it silently moves to the new owner.
+  - (2) When a Division Head files on an SOA's behalf, should the Division Head also get the "MOA released" and "closed" notices? Today only the SOA does, as with proposals.
+  - (3) A BOR or expiry transfer automatically cancels an MOA still being prepared on the old record. Is that intended?
+  - (4) If the month changes while an MOA awaits approval, staff must regenerate it. Acceptable?
+  - (5) Should Ñ and accented letters stay in download names? Today they become `_`, as for proposals.
+  - (6) Do you want a version-history view for MOA templates?
+- [ ] Later, small: the proposal "Return for correction" flags step down one line each (a pre-existing layout bug; the MOA dialog's copy of it is fixed).
+
 ## MOA, Stage D: release to the owner portal and MOA revisions 2026-12-14 (commits `50cc62c`..`00db584` on branch `portal-round`, live on deployment `rmc2-preview-8w0uj8ipw`, aliased to rmc2-test)
 
 - **Built jointly by Claude and Antigravity, each reviewing the other's work:**

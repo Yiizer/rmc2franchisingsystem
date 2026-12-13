@@ -580,3 +580,26 @@ Format: **Decision** — why — where it applies.
   - For proposals without an MOA template (BureauHealth 4,250, CorpoAide 2 ×3) staff prepare the MOA only by attaching a PDF; the file name uses the proposal's plan name.
   - MOA numbers come from the database's atomic counter, so two MOAs approved at the same moment never share a number.
   - If a client is declined or transferred while an MOA request is open, the request is cancelled automatically, like proposal revisions.
+
+## 2026-12-14: MOA rules settled while building (tech lead, Claude and Antigravity; PO to confirm)
+
+- **"start it" accepted the two planning rules:** the signing month is the release month, and clients with no MOA template get an MOA only by attaching a PDF.
+- **Proposal rules are never widened by an MOA.** MOA work may continue on a client whose protection has expired, but only the MOA actions get that exemption. Progress reports and renewals on an expired client stay refused even while an MOA is active.
+- **Phone pushes go out only after the change is saved.** A push re-checks that its in-app notice still exists, so a rolled-back release never tells an owner "MOA released".
+- **When an approver takes over a colleague's MOA and releases it,** the dialog names the colleague who prepared it, and that colleague is told.
+- **Owners never get the Word file.** The owner MOA download serves only the latest released PDF; other owner MOA paths answer "not allowed" (403).
+- **MOA download links match the proposal's:** open in the browser by default, download with `?download=1`.
+- **Transfers.** A BOR transfer cancels an open MOA request or an open MOA revision. A cancelled revision returns to the released MOA. The staff handling it are told, and history records it.
+- **Owners see revision numbers, not internal versions.** The card says "Revision 1" to match the `REV001` file the owner holds. A version returned for correction is not counted.
+- **An open MOA revision stays "open" to the owner after protection ends,** because the work continues to release.
+- **Closing an MOA revision without changes** is for the Head or an approving Supervisor, with a reason of 10–2000 characters that the owner sees. It is not possible once a revised version has been submitted or returned, the same rule as proposals.
+- **Owner input on an MOA** refuses hidden right-to-left and zero-width characters, and strips other invisible characters.
+- **Open questions for the PO** (also in REMAINING_WORK.md):
+  - A client relinked to another owner while an MOA is open or released.
+  - The MOA counter at go-live, and running the Postgres counter test on TEST.
+  - A revision switching to another plan family.
+  - The old owner's access after a BOR transfer.
+  - No cooldown on request and close loops.
+  - Ñ and accented letters becoming `_` in download names.
+  - A version-history view for MOA templates.
+  - Whether the Division Head is told when they file on an SOA's behalf.
