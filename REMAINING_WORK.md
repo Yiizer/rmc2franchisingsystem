@@ -80,6 +80,22 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## MOA, Stage B: owner requests an MOA 2026-12-13 (commits `30d2131`..`b62cb48` on branch `portal-round`, live on deployment `rmc2-preview-5kyq1ubjg`, aliased to rmc2-test)
+
+- **Built** (Tasks 4 and 9a):
+  - On a released client the owner sees an MOA card with Request MOA. The dialog pre-fills the signatory and designation, and the owner can pick a template from cards (suggested from the proposal's plan, or "franchising will choose"), set an optional effective date and add special terms. The owner can cancel the request until franchising releases the MOA.
+  - While an MOA is requested or released, the proposal is final ("The proposal is final once an MOA is requested."). Cancelling before release unlocks it.
+  - A BOR transfer cancels an open MOA request, tells the staff handling it, and logs it in history.
+  - Owner input is cleaned: no hidden or right-to-left characters in the signatory or designation.
+- **Not yet:** franchising can't prepare, close or release an MOA (Stage C/D). On TEST a request stays open until the owner cancels it.
+- **Checked locally:**
+  - `test-moa-requests` 59 checks and `test-moa-owner-browser` 15 (Brave, 390px and 1280px).
+  - Regressions: `test-revision-requests` 62, `test-roles-scoping` 30 and `test-moa-templates` 8.
+  - typecheck, lint, theme check and build pass.
+  - The code review, the security review (nothing Critical/High/Medium; five Low items fixed) and the re-reviews were clean.
+- **Online read-only smoke check (signed out):** home 200 and manifest 200. bootstrap, my-clients, my-moa-templates and POST moa-request return 401.
+- [ ] Parked (security Low): nothing limits how often an owner can request and cancel, so a loop could flood staff with notices. Owners are internal accounts and every action is audited.
+
 ## MOA, Stage A: MOA templates 2026-12-13 (commits `b5fb0ee`..`84463a2` on branch `portal-round`, live on deployment `rmc2-preview-8y5et6s0u`, aliased to rmc2-test)
 
 - **Built** (plan `docs/superpowers/plans/2026-12-13-moa-flow.md`, Tasks 1–3):
