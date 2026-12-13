@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { AppError, allUsers, catalog, db, inquiries, jsonParam, emitNotice } from './database';
+import { AppError, allUsers, catalog, moaCatalog, db, inquiries, jsonParam, emitNotice } from './database';
 import { templateDescription } from './template-descriptions';
 import { deliveredSubmission, hasPendingReport, lastActivityAt, protectionDaysLeft, protectionFor, protectionExpired, revisionBlocked } from './client-rules';
 import { synchronizeInquiryIndex, stateFor } from './inquiry-index';
@@ -215,8 +215,11 @@ export async function ownerIntakeResult(record:InquiryRecord){
 /** The Templates page of a Division Head / SOA (PO, 2026-12-10): the active proposal templates by name and description only. Never a file path, source id,
  *  hash, document or template text; the route answers 403 to anyone who is not owner-scoped. */
 /** Owners cannot preview a template, so the staff fallback ("Preview this template…") is replaced by a neutral line. A reviewed description is kept as is. */
-const ownerDescription=(template:CatalogTemplate)=>{const text=templateDescription(template);return text.endsWith('Preview this template for its benefits, rates and eligibility.')?`${template.family} · ${template.variant}. Franchising will confirm the benefits and rates in your proposal.`:text;};
+export const ownerDescription=(template:CatalogTemplate)=>{const text=templateDescription(template);return text.endsWith('Preview this template for its benefits, rates and eligibility.')?`${template.family} · ${template.variant}. Franchising will confirm the benefits and rates in your proposal.`:text;};
 /** Family and variant drive the picker's category chips and card titles (PO 2026-12-12); still no file, source id, hash or template text. */
+export async function ownerMoaTemplates():Promise<{id:string;name:string;family:string;variant:string;description:string}[]>{
+  return (await moaCatalog()).filter(template=>template.active).map(template=>({id:template.id,name:template.name,family:template.family,variant:template.variant,description:template.description||ownerDescription(template)}));
+}
 export async function ownerTemplates():Promise<{id:string;name:string;family:string;variant:string;description:string}[]>{
   return (await catalog()).filter(template=>template.active).map(template=>({id:template.id,name:template.name,family:template.family,variant:template.variant,description:ownerDescription(template)}));
 }

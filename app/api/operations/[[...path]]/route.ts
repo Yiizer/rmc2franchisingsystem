@@ -4,7 +4,7 @@ import { authenticate, createAccount, resetPassword, unlockAccount, updateAccoun
 import { completePasswordReset, requestPasswordReset } from '@/lib/operations/password-reset';
 import { assertItAdminRoute, assertOwnerScopedRoute } from '@/lib/operations/scope-guard';
 import { canManageTemplates, canSeeItConsole, isOwnerScoped } from '@/lib/operations/permissions';
-import { claimReminderSlot, runClaimedReminders, staffProtectionReminders, listOwnerClients, ownerBootstrap, ownerClient, ownerIntakeResult, ownerProposalFile, ownerReportFile, ownerTemplates } from '@/lib/operations/owner-view';
+import { claimReminderSlot, runClaimedReminders, staffProtectionReminders, listOwnerClients, ownerBootstrap, ownerClient, ownerIntakeResult, ownerProposalFile, ownerReportFile, ownerTemplates, ownerMoaTemplates } from '@/lib/operations/owner-view';
 import { setInquiryOwner } from '@/lib/operations/owners';
 import { getOrganizationList } from '@/lib/operations/organization-list';
 import { answerDetails } from '@/lib/operations/owner-details';
@@ -32,7 +32,7 @@ import { privateFile, logFileAccess } from '@/lib/operations/file-privacy';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { z, ZodError } from 'zod';
-import { AppError, allUsers, catalog, databaseLabel, db, ensureReady, inquiries, inquiry, tokenHash, transaction } from '@/lib/operations/database';
+import { AppError, allUsers, catalog, moaCatalog, databaseLabel, db, ensureReady, inquiries, inquiry, tokenHash, transaction } from '@/lib/operations/database';
 import { forUpdate, jsonAppend, jsonArrayHas } from '@/lib/operations/sql-dialect';
 import { templateBytes } from '@/lib/operations/template-source';
 import { isAppError } from '@/lib/operations/errors';
@@ -91,6 +91,7 @@ async function ownerGet(request:NextRequest,route:string[],user:Staff):Promise<N
   if(route[0]==='bootstrap')return response(await ownerBootstrap(user));
   if(user.mustChangePassword)throw new AppError('Set your own password in Settings to activate your account.',403);
   if(route[0]==='my-templates'&&route.length===1)return response({templates:await ownerTemplates()});
+  if(route[0]==='my-moa-templates'&&route.length===1)return response({templates:await ownerMoaTemplates()});
   if(route[0]!=='my-clients')return undefined;
   if(route.length===1)return response({clients:await listOwnerClients(user)});
   if(route.length===2)return response({client:await ownerClient(user,route[1])});
@@ -143,7 +144,8 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
   if(route[0]==='monitoring'&&route[1]==='proposals'&&route[2]==='employee'&&route.length===3)return response(await proposalEmployee(user,request.nextUrl.searchParams));
   // Templates page of a Division Head / SOA: reached only through ownerGet above (names and descriptions). Staff and the Admin never use it.
   // Keep this AFTER the ownerGet dispatch above: owners are answered there, so only non-owner roles can reach this 403.
-  if(route[0]==='my-templates')throw new AppError('Only a Division Head or SOA can use this page.',403);
+  if(route[0]==='my-templates'||route[0]==='my-moa-templates')throw new AppError('Only a Division Head or SOA can use this page.',403);
+  if(route[0]==='moa-templates'&&route.length===1){if(isOwnerScoped(user))throw new AppError('Your account cannot use this part of the workspace.',403);return response({templates:(await moaCatalog()).filter(template=>template.active||canManageTemplates(user)).map(template=>({...template,text:undefined,file:undefined,storage:undefined}))});}
   if(route[0]==='my-team'&&route.length===1)return response(await listTeam(user)); // Division Head only; an SOA passes the whitelist and gets 403 here
   if(route[0]==='email-templates'&&route.length===1)return response(await getEmailTemplates(user));
   if(route[0]==='stored-files'&&route.length===1)return response(await sweepStatus(user));
@@ -155,7 +157,7 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
   if(route[0]==='pdf-worker')return new NextResponse(readFileSync(path.join(process.cwd(),'node_modules/pdfjs-dist/build/pdf.worker.min.mjs')),{headers:{'Content-Type':'text/javascript','Cache-Control':'private, max-age=3600','X-Content-Type-Options':'nosniff'}});
   if(route[0]==='sample-form')return fileResponse(await sampleForm(),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','RMC2-sample-franchise-form.xlsx');
   if(route[0]==='form-preview'&&route[1]){const record=await inquiry(route[1]);if(!record.source.storage&&!isSampleForm(record.source))throw new AppError('This inquiry has no submitted Excel attachment.',404);try{return response(await previewWorkbook(record.source.storage?await privateFile(user,record.id,'form-preview',record.source.storage):await sampleForm(record.source.fields)));}catch(error){if(isStorageError(error)&&(error.code==='not_found'||error.code==='unavailable'))throw error;throw new AppError(error instanceof Error&&/^(The attachment|Too many sheets|A populated sheet|The sheet layout)/.test(error.message)?error.message:'The attachment could not be previewed. Download the original Excel file.');}}
-  if(route[0]==='source'&&route[1]){const template=(await catalog()).find(t=>t.id===route[1]);if(!template)throw new AppError('Template not found',404);await logFileAccess(user,'template:'+template.id,'source');return fileResponse(await templateBytes(template),'application/vnd.openxmlformats-officedocument.wordprocessingml.document',template.sourceName);}
+  if(route[0]==='source'&&route[1]){const template=(await catalog()).find(t=>t.id===route[1])||(await moaCatalog()).find(t=>t.id===route[1]);if(!template)throw new AppError('Template not found',404);await logFileAccess(user,'template:'+template.id,'source');return fileResponse(await templateBytes(template),'application/vnd.openxmlformats-officedocument.wordprocessingml.document',template.sourceName);}
   if(route[0]==='file'&&route[1]){const record=await inquiry(route[1]),kind=route[2],version=Number(request.nextUrl.searchParams.get('version')),snapshot=version?record.submissions.find(s=>s.version===version):undefined,generated=version?snapshot?.generated:record.generated;
     if(kind==='source'){if(!record.source.storage&&isSampleForm(record.source))return fileResponse(await sampleForm(record.source.fields),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Sample-franchise-form.xlsx');if(!record.source.storage)throw new AppError('This starting example has no submitted attachment. Import an agent’s PDF or Excel form to test intake.',404);const pdf=record.source.format==='pdf'||record.source.filename.toLowerCase().endsWith('.pdf');return await storedFile(user,record.id,'source',record.source.storage,pdf?'application/pdf':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',record.source.filename,!pdf||request.nextUrl.searchParams.get('download')==='1');}
     if(kind==='pending-bor'){const attachment=record.agentTransferRequest?.attachment;if(!attachment)throw new AppError('BOR request not found.',404);return await storedFile(user,record.id,'bor',attachment.storage,attachment.mime,attachment.filename);}
