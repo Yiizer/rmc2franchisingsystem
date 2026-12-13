@@ -22,6 +22,8 @@ type Selection = { range: ProposalStatsRange; key: string | null }; // key null 
 type TimingRow = ProposalStats['timing'][number];
 const RANGES: [ProposalStatsRange, string][] = [['day', 'Today'], ['week', 'Weekly'], ['month', 'Monthly'], ['year', 'Yearly']];
 const RANGE_LABEL = Object.fromEntries(RANGES) as Record<ProposalStatsRange, string>;
+/** The employee view's own, shorter button words (the dashboard keeps Weekly / Monthly / Yearly). */
+const VIEW_RANGE_LABEL: Record<ProposalStatsRange, string> = { day: 'Today', week: 'Week', month: 'Month', year: 'Year' };
 const STEP_NOUN: Record<ProposalStatsRange, string> = { day: 'day', week: 'week', month: 'month', year: 'year' };
 const SAME_POINT: Record<ProposalStatsRange, string> = { day: 'by this time yesterday', week: 'by this point last week', month: 'by this point last month', year: 'by this point last year' };
 const BEFORE: Record<ProposalStatsRange, string> = { day: 'the day before', week: 'the week before', month: 'the month before', year: 'the year before' };
@@ -49,6 +51,11 @@ function useNow() {
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60000); return () => window.clearInterval(timer); }, []);
   return now;
 }
+/** The selection for a period starting at `start`: clamped to the lookback limit and today; `key: null` when it is the current period. */
+const toSelection = (range: ProposalStatsRange, start: number, now: number): Selection => {
+  const current = periodStart(range, now), clamped = Math.min(current, Math.max(earliestStart(range, now), periodStart(range, start)));
+  return { range, key: clamped === current ? null : periodKey(range, clamped) };
+};
 const startOf = (selection: Selection, now: number) => { if (selection.key) { const parsed = parsePeriod(selection.range, selection.key, now); if (parsed.ok) return parsed.start; } return periodStart(selection.range, now); };
 /** Plain words ("2 min", "1 day 4 hr", "Under a minute", "—"); the one formatter for the dashboard, the employee view and the PDF. */
 export const formatDuration = formatDurationWords;
@@ -114,10 +121,9 @@ export default function ProposalDashboard({ user }: { user: Pick<Staff, 'id'> })
   useEffect(() => () => { const url = new URL(window.location.href); url.searchParams.delete('range'); url.searchParams.delete('period'); window.history.replaceState(window.history.state, '', url); }, []);
   const retry = useCallback(() => { setLoading(true); setError(''); setDenied(false); setAttempt(n => n + 1); }, []);
   const select = (next: ProposalStatsRange, start: number) => {
-    const current = periodStart(next, now), clamped = Math.min(current, Math.max(earliestStart(next, now), periodStart(next, start)));
-    const nextKey = clamped === current ? null : periodKey(next, clamped);
-    if (next === range && nextKey === key) return;
-    setLoading(true); setError(''); setDenied(false); setExportError(''); setSelection({ range: next, key: nextKey });
+    const target = toSelection(next, start, now);
+    if (target.range === range && target.key === key) return;
+    setLoading(true); setError(''); setDenied(false); setExportError(''); setSelection(target);
   };
   const shown = loaded?.stats.summary && loaded.request === `${range}|${key ?? 'current:' + currentKey}` ? loaded.stats : null;
   const s = shown?.summary;
@@ -136,7 +142,7 @@ export default function ProposalDashboard({ user }: { user: Pick<Staff, 'id'> })
       <div className="pd-title"><h1>Monitoring</h1>
         <p title={s ? `${s.label}, compared with ${compareText(s)}. Updated ${manilaTime(shown!.asOf)}, Manila time.` : undefined}>{s ? <><b>{RANGE_LABEL[s.range]} · {s.label}</b> · vs {compareText(s)} · Updated {TIME_FMT.format(new Date(shown!.asOf))} Manila time</> : denied ? 'Inquiries, proposals and team timing' : <SkeletonText label="Loading period" width={300} />}</p></div>
       {!denied && <div className="pd-actions">
-        <div className="pd-segment pd-ranges" role="group" aria-label="Range">{RANGES.map(([value, label]) => <button key={value} aria-pressed={range === value} className={range === value ? 'is-active' : ''} onClick={() => select(value, key ? startOf(selection, now) : now)}>{label}</button>)}</div>
+        <RangeButtons range={range} labels={RANGE_LABEL} onPick={value => select(value, key ? startOf(selection, now) : now)} />
         <PeriodNav selection={selection} now={now} onSelect={start => select(range, start)} />
         <div className="pd-segment pd-view" role="group" aria-label="Show as">{VIEWS.map(([value, label]) => <button key={value} aria-pressed={view === value} className={view === value ? 'is-active' : ''} onClick={() => setView(value)}>{label}</button>)}</div>
         <button className="ops-btn primary pd-export" onClick={() => void exportPdf()} disabled={!shown || loading || exporting} aria-describedby={exportError ? 'pd-export-error' : undefined}>{exporting ? <RefreshCw size={16} className="ops-spin" aria-hidden="true" /> : <Download size={16} aria-hidden="true" />}Export PDF</button>
@@ -146,9 +152,13 @@ export default function ProposalDashboard({ user }: { user: Pick<Staff, 'id'> })
     </div>
     {denied ? <div className="ops-card pd-state" role="alert"><ShieldAlert size={24} aria-hidden="true" /><div><h2>You don’t have access to this page</h2><p>Monitoring is for the Head and Supervisors. Ask the Head if you need it.</p></div></div>
       : error ? <div className="ops-card pd-state pd-error" role="alert"><TriangleAlert size={24} aria-hidden="true" /><div><h2>We couldn’t load the monitoring numbers</h2><p>{error}</p></div><button className="ops-btn primary" onClick={retry}>Retry</button></div>
-      : shown ? <Body stats={shown} view={view} busy={loading} />
+      : shown ? <Body stats={shown} view={view} busy={loading} selection={selection} />
       : <Skeleton />}
   </div>;
+}
+
+function RangeButtons({ range, labels, onPick }: { range: ProposalStatsRange; labels: Record<ProposalStatsRange, string>; onPick: (range: ProposalStatsRange) => void }) {
+  return <div className="pd-segment pd-ranges" role="group" aria-label="Range">{RANGES.map(([value]) => <button key={value} aria-pressed={range === value} className={range === value ? 'is-active' : ''} onClick={() => onPick(value)}>{labels[value]}</button>)}</div>;
 }
 
 /** ‹ previous · the selected period (opens "Jump to") · next › · Back to current. Next stops at the current period; previous at the lookback limit. */
@@ -324,7 +334,7 @@ function TimingTable({ rows, onOpen, compact = false }: { rows: TimingRow[]; onO
 }
 
 const ROW_PX = 32, HEAD_PX = 28, LINK_PX = 26;
-function Timing({ stats }: { stats: ProposalStats }) {
+function Timing({ stats, selection }: { stats: ProposalStats; selection: Selection }) {
   const dialog = useRef<HTMLDialogElement>(null), wrap = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0), [person, setPerson] = useState<TimingRow | null>(null);
   const rows = useMemo(() => byMostSent(stats.timing), [stats.timing]);
@@ -345,7 +355,7 @@ function Timing({ stats }: { stats: ProposalStats }) {
     <div className="pd-scroll"><TimingTable rows={rows.slice(0, shownRows)} onOpen={openPerson} compact /></div>
     {rows.length > shownRows && <button className="ops-link pd-all" onClick={openAll}>View all ({rows.length})</button>}
     <dialog ref={dialog} className="pd-dialog" aria-labelledby="pd-all-h" onClose={() => setPerson(null)}>
-      {person ? <EmployeeDetail key={person.userId + stats.summary!.period} person={person} summary={stats.summary!} onBack={() => setPerson(null)} onClose={() => dialog.current?.close()} />
+      {person ? <EmployeeDetail key={person.userId} person={person} initial={selection} onBack={() => setPerson(null)} onClose={() => dialog.current?.close()} />
         : <><div className="pd-dialog-head"><div><h2 id="pd-all-h">Time per employee</h2><p>{RANGE_LABEL[stats.summary!.range]} · {stats.summary!.label} · click a name for details</p></div><button className="ops-btn secondary pd-close" onClick={() => dialog.current?.close()} aria-label="Close"><X size={16} aria-hidden="true" /></button></div>
           <div className="pd-scroll"><TimingTable rows={rows} onOpen={openPerson} /></div></>}
     </dialog>
@@ -355,24 +365,33 @@ function Timing({ stats }: { stats: ProposalStats }) {
 const EVENT_LABEL: Record<ProposalTimelineEvent['kind'], string> = { received: 'Inquiry received', started: 'Started handling', submitted: 'Submitted for approval', returned: 'Returned for correction', approved: 'Approved', sent: 'Proposal sent', declined: 'Declined' };
 const OUTCOME: Record<ProposalEmployeeDetail['proposals'][number]['outcome'], string> = { sent: 'Sent', declined: 'Declined', open: 'In progress' };
 /** Item 5: one employee in the selected range and period. Fetched on open; the server applies the same Head/Supervisor rule as the dashboard. */
-function EmployeeDetail({ person, summary, onBack, onClose }: { person: TimingRow; summary: Summary; onBack: () => void; onClose: () => void }) {
-  const [detail, setDetail] = useState<ProposalEmployeeDetail | null>(null), [error, setError] = useState(''), [attempt, setAttempt] = useState(0), [helpOpen, setHelpOpen] = useState('');
+function EmployeeDetail({ person, initial, onBack, onClose }: { person: TimingRow; initial: Selection; onBack: () => void; onClose: () => void }) {
+  // The view's own period: starts on the dashboard's, then moves on its own. It never writes back to the dashboard or its URL.
+  const [selection, setSelection] = useState<Selection>(initial), now = useNow();
+  const { range } = selection, start = startOf(selection, now), period = periodKey(range, start), request = `${range}|${period}`;
+  // `loaded.request` is the request the answer belongs to: only the latest selection's answer is shown.
+  const [loaded, setLoaded] = useState<{ request: string; detail: ProposalEmployeeDetail } | null>(null), [error, setError] = useState(''), [attempt, setAttempt] = useState(0), [helpOpen, setHelpOpen] = useState('');
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => { back.current?.focus(); }, []);
   useEffect(() => {
     let active = true;
-    api<ProposalEmployeeDetail>(`monitoring/proposals/employee?user=${encodeURIComponent(person.userId)}&range=${summary.range}&period=${encodeURIComponent(summary.period)}`)
-      .then(result => { if (active) setDetail(result); })
+    api<ProposalEmployeeDetail>(`monitoring/proposals/employee?user=${encodeURIComponent(person.userId)}&range=${range}&period=${encodeURIComponent(period)}`)
+      .then(result => { if (active) setLoaded({ request, detail: result }); })
       .catch(e => { if (active) setError((e as { status?: number }).status === 403 ? 'You do not have access to Monitoring.' : (e as Error).message); });
     return () => { active = false; };
-  }, [person.userId, summary.range, summary.period, attempt]);
-  const d = detail?.summary;
+  }, [person.userId, range, period, request, attempt]);
+  const detail = loaded?.request === request ? loaded.detail : null, d = detail?.summary;
+  const pick = (target: Selection) => { if (target.range === range && target.key === selection.key) return; setError(''); setSelection(target); };
   const tiles: [string, string, string?][] = d ? [['Versions submitted', String(d.created)], ['Proposals sent', String(d.sent)], ['Declined', String(d.declined)], ['Avg time to prepare', formatDuration(d.avgCreateMs), 'From starting the inquiry to submitting it for approval.'], ['Avg total time (start to sent)', formatDuration(d.avgHandlingMs), 'From starting the inquiry to the proposal being released.']] : [];
   return <>
     <div className="pd-dialog-head">
       <div className="pd-detail-title"><button ref={back} type="button" className="pd-back" onClick={onBack}><ArrowLeft size={14} aria-hidden="true" />All employees</button>
-        <h2 id="pd-all-h">{person.name}</h2><p>{RANGE_LABEL[summary.range]} · {summary.label}</p></div>
+        <h2 id="pd-all-h">{person.name}</h2><p>{VIEW_RANGE_LABEL[range]} · {periodLabel(range, start)}</p></div>
       <button className="ops-btn secondary pd-close" onClick={onClose} aria-label="Close"><X size={16} aria-hidden="true" /></button>
+    </div>
+    <div className="pd-detail-controls">
+      <RangeButtons range={range} labels={VIEW_RANGE_LABEL} onPick={value => pick({ range: value, key: null })} />
+      <PeriodNav selection={selection} now={now} onSelect={next => pick(toSelection(range, next, now))} />
     </div>
     <div className="pd-scroll pd-detail" aria-busy={!detail && !error}>
       {error ? <div className="pd-state pd-error" role="alert"><TriangleAlert size={20} aria-hidden="true" /><div><h3>We couldn’t load {person.name}’s details</h3><p>{error}</p></div><button className="ops-btn primary" onClick={() => { setError(''); setAttempt(n => n + 1); }}>Retry</button></div>
@@ -399,7 +418,7 @@ function EmployeeDetail({ person, summary, onBack, onClose }: { person: TimingRo
   </>;
 }
 
-function Body({ stats, view, busy }: { stats: ProposalStats; view: View; busy: boolean }) {
+function Body({ stats, view, busy, selection }: { stats: ProposalStats; view: View; busy: boolean; selection: Selection }) {
   const summary = stats.summary!, c = summary.current, noun = BUCKET_NOUN[stats.period].toLowerCase();
   // No empty-page takeover (PO 2026-11-08c): every card always renders, with its own zero state.
   const quiet = c.received === 0 && c.sent === 0;
@@ -417,7 +436,7 @@ function Body({ stats, view, busy }: { stats: ProposalStats; view: View; busy: b
     </div>
     <div className="pd-row pd-row-low" data-busy={busy || undefined}>
       <Card id="pd-funnel-h" title="Pipeline" note={drop > 0 ? <>Biggest drop: <b>{steps[drop - 1].step} → {steps[drop].step}</b> ({lost})</> : steps[0].count ? 'Inquiries received in this period, step by step' : 'No inquiries received in this period'}><Pipeline stats={stats} view={view} /></Card>
-      <Card id="pd-time-h" title="Time per employee" note="Wall-clock averages · click a name for details"><Timing stats={stats} /></Card>
+      <Card id="pd-time-h" title="Time per employee" note="Wall-clock averages · click a name for details"><Timing stats={stats} selection={selection} /></Card>
     </div>
   </>;
 }

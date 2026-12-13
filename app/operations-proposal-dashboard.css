@@ -269,6 +269,8 @@ p.pd-hint.pd-fill{display:flex;align-items:center;justify-content:center;text-al
  .pd-steps .pd-steps-head{font-size:10px}
  .pd-card-head{flex-wrap:wrap}
  .pd-detail-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .pd-detail-controls{padding:10px 12px}
+ .pd-detail-controls .pd-ranges{flex-wrap:wrap}
  .pd-table.pd-timing{min-width:400px}
  .pd-table.pd-timing thead th.pd-avg-h,.pd-dialog .pd-table.pd-timing thead th.pd-avg-h{width:84px}
  .pd-table.pd-timing thead th:nth-child(2){width:46px}

@@ -147,5 +147,71 @@ try {
   assert.ok(shown.includes('Avg to prepare') && shown.includes('Avg total time'), 'PDF column labels are whole: ' + shown.slice(0, 60).join(' | '));
   assert.ok(!shown.some(t => t.includes('\x85') || t.includes('…')), 'no truncated (…) text in the PDF');
   pass('PDF columns are not truncated');
+
+  // Employee view's own period controls (PO 2026-12-13): independent of the dashboard behind it.
+  await page.reload();
+  await page.locator('.ops-shell-sidebar').getByRole('button', { name: 'Monitoring', exact: true }).click();
+  const heading = page.locator('.pd-title p b'), ranges = page.locator('.pd-actions').getByRole('group', { name: 'Range' });
+  await ranges.getByRole('button', { name: 'Monthly' }).click();
+  await page.locator('.pd-actions').getByRole('button', { name: 'Previous month' }).click();
+  await page.waitForFunction(() => /Monthly · /.test(document.querySelector('.pd-title p b')?.textContent || '') && !/Loading/.test(document.querySelector('.pd-title')?.textContent || ''));
+  const before = (await heading.textContent()).trim(), beforeUrl = new URL(page.url()).searchParams.get('period');
+  assert.ok(beforeUrl, 'dashboard URL carries the past period: ' + page.url());
+  const view = page.locator('.pd-dialog'), viewHead = view.locator('.pd-detail-title p'), viewRanges = view.getByRole('group', { name: 'Range' });
+  const openPerson = async name => { await page.locator('.pd-timing').first().getByRole('button', { name }).first().click(); await view.locator('.pd-detail-title').waitFor(); };
+  const settled = async () => { await view.locator('.pd-detail[aria-busy="false"]').waitFor(); };
+  await openPerson(/zeo/i); await settled();
+  const monthLabel = before.replace(/^Monthly · /, '');
+  assert.equal((await viewHead.textContent()).trim(), 'Month · ' + monthLabel, 'view opens on the dashboard month');
+  assert.deepEqual(await viewRanges.getByRole('button').allTextContents(), ['Today', 'Week', 'Month', 'Year']);
+  assert.equal(await viewRanges.getByRole('button', { name: 'Month' }).getAttribute('aria-pressed'), 'true');
+  assert.ok(await view.getByRole('button', { name: 'Back to current' }).count(), 'Back to current is offered on a past month');
+  pass('Employee view opens on the dashboard\'s past month with Today/Week/Month/Year and Back to current');
+
+  await viewRanges.getByRole('button', { name: 'Week' }).click();
+  await settled();
+  const weekText = (await viewHead.textContent()).trim();
+  assert.match(weekText, /^Week · /); assert.notEqual(weekText, 'Month · ' + monthLabel);
+  assert.equal(await view.getByRole('button', { name: 'Back to current' }).count(), 0, 'Week jumps to the current week');
+  await view.getByRole('button', { name: 'Previous week' }).click(); await settled();
+  const prevWeek = (await viewHead.textContent()).trim();
+  assert.match(prevWeek, /^Week · /); assert.notEqual(prevWeek, weekText);
+  await view.locator('.pd-period-label').click();
+  const day = await view.locator('.pd-jump input[type=date]').inputValue();
+  const target = new Date(Date.parse(day + 'T00:00:00Z') - 21 * 86400000).toISOString().slice(0, 10);
+  await view.locator('.pd-jump input[type=date]').fill(target);
+  await view.getByRole('button', { name: 'Go', exact: true }).click(); await settled();
+  const jumped = (await viewHead.textContent()).trim();
+  assert.notEqual(jumped, prevWeek);
+  await view.getByRole('button', { name: 'Back to current' }).click(); await settled();
+  assert.equal((await viewHead.textContent()).trim(), weekText, 'Back to current returns to this week');
+  pass('Week / previous / Jump to / Back to current work inside the view');
+
+  // Only the latest selection's answer is shown, even if an older request answers last.
+  await page.route(/monitoring\/proposals\/employee\?.*range=week/, async route => { await new Promise(r => setTimeout(r, 1500)); await route.continue(); });
+  await viewRanges.getByRole('button', { name: 'Year' }).click(); await settled();
+  await viewRanges.getByRole('button', { name: 'Week' }).click();
+  await viewRanges.getByRole('button', { name: 'Today' }).click();
+  await page.waitForTimeout(2500); await settled();
+  assert.match((await viewHead.textContent()).trim(), /^Today · /, 'late week answer is ignored');
+  assert.equal(await viewRanges.getByRole('button', { name: 'Today' }).getAttribute('aria-pressed'), 'true');
+  await page.unroute(/monitoring\/proposals\/employee\?.*range=week/);
+  pass('A slower earlier request never replaces the latest selection');
+
+  await view.getByRole('button', { name: 'Close' }).click();
+  assert.equal((await heading.textContent()).trim(), before, 'dashboard header unchanged');
+  assert.equal(new URL(page.url()).searchParams.get('period'), beforeUrl, 'dashboard URL unchanged');
+  await openPerson(/zeo/i); await settled(); // only zeo worked in the previous month
+  assert.equal((await viewHead.textContent()).trim(), 'Month · ' + monthLabel, 'reopening resets to the dashboard period');
+  await view.getByRole('button', { name: 'Close' }).click();
+  pass('Dashboard unchanged after closing; reopening resets to its period');
+
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openPerson(/zeo/i); await settled();
+  await view.locator('.pd-period-label').click();
+  const phone = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, dlg: (d => d.scrollWidth - d.clientWidth)(document.querySelector('.pd-dialog')) }));
+  assert.ok(phone.doc <= 390 && phone.dlg <= 0, 'no horizontal scroll with the controls at 390px: ' + JSON.stringify(phone));
+  await page.screenshot({ path: path.join(out, 'employee-view-controls-phone.png') });
+  pass('Controls fit at 390px');
   assert.deepEqual(errors, []);
 } finally { await browser.close(); }
