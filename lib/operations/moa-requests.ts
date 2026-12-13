@@ -6,11 +6,12 @@ import { lockedInquiry } from './inquiry-index';
 import { canFileProgressReport, canPrepareProposal } from './permissions';
 import { ownerClient } from './owner-view';
 import type { OwnerClient } from './owner-view';
-import { moaRequestBlocked, prefillMoaFields, suggestedMoaTemplate } from './moa-rules';
+import { moaRequestBlocked, moaRevisionBlocked, prefillMoaFields, suggestedMoaTemplate } from './moa-rules';
 import { deliveredSubmission } from './client-rules';
 import { assertClientReady } from './client-service';
 import { discardOpenMoaAttempt, hasActiveMoa, moaReleased } from './moa-state';
-import type { InquiryRecord, MoaRequest, MoaTrack, Staff } from './types';
+import { MOA_REVISION_ITEMS, REVISION_NOTE_MAX, REVISION_NOTE_MIN } from './types';
+import type { InquiryRecord, MoaRequest, MoaRevisionItem, MoaRevisionRequest, MoaTrack, Staff } from './types';
 
 export { cancelStaleMoa } from './moa-state';
 
@@ -108,6 +109,63 @@ export async function cancelMoaRequest(id: string, user: Staff, input: unknown):
     await db.run('DELETE FROM inquiry_activity WHERE inquiry_id=?', id); await db.run('DELETE FROM inquiry_handover WHERE inquiry_id=?', id);
     const staff = new Set((await allUsers()).filter(person => person.active && canPrepareProposal(person)).map(person => person.id));
     await notify(record, 'MOA request cancelled', `${user.name} cancelled the MOA request for ${record.fields.company || record.id}.`, notified.filter(person => staff.has(person)));
+    return record;
+  });
+  return ownerClient(user, saved.id);
+}
+
+const revisionKeys = MOA_REVISION_ITEMS.map(item => item.key) as [MoaRevisionItem, ...MoaRevisionItem[]];
+const revisionSchema = z.object({
+  items: z.array(z.enum(revisionKeys)).min(1, 'Tick at least one thing to change.').max(MOA_REVISION_ITEMS.length).refine(list => new Set(list).size === list.length, 'Each item can be ticked once.'),
+  note: moaNote(REVISION_NOTE_MAX).pipe(z.string().min(REVISION_NOTE_MIN, `Write at least ${REVISION_NOTE_MIN} characters about what to change.`).max(REVISION_NOTE_MAX, `The note must be ${REVISION_NOTE_MAX} characters or fewer.`)),
+  templateId: z.string().trim().max(100).optional(),
+}).strict()
+  .refine(body => !body.items.includes('template') || !!body.templateId, { message: 'Choose the MOA template you want.', path: ['templateId'] })
+  .refine(body => body.items.includes('template') || !body.templateId, { message: 'Tick Different template / plan to choose an MOA template.', path: ['templateId'] });
+const revisionLabelOf = (key: MoaRevisionItem) => MOA_REVISION_ITEMS.find(item => item.key === key)?.label || key;
+const CURRENT_MOA_TEMPLATE = 'That is the template of the current MOA. Choose a different one, or untick Different template / plan.';
+
+/**
+ * The owning Division Head / SOA asks for a revision of a released MOA. One open revision per client; protection must be active.
+ * The owner keeps downloading the released PDF until a revised version is released, and never joins record.handledBy.
+ * Notifies moa.preparedBy (fallback: every active user with canPrepareProposal).
+ */
+export async function requestMoaRevision(id: string, user: Staff, input: unknown): Promise<OwnerClient> {
+  if (!canFileProgressReport(user)) throw new AppError('Only the Division Head or SOA who owns this client can request an MOA revision.', 403);
+  const body = revisionSchema.parse(input);
+  const moas = await moaCatalog();
+  const template = body.templateId ? moas.find(item => item.id === body.templateId && item.active) : undefined;
+  if (body.templateId && !template) throw new AppError('Choose one of the listed MOA templates.', 400);
+  const saved = await transaction(async () => {
+    const record = await ownedLocked(id, user);
+    const blocked = moaRevisionBlocked(record);
+    if (blocked) throw new AppError(blocked, 409);
+    await assertClientReady(record, false, false, 'an MOA revision can be requested');
+    const latest = record.moa?.submissions?.filter(item => item.delivery).at(-1);
+    if (!record.moa || !latest) throw new AppError('Only a released MOA can be revised.', 409);
+    if (template && latest.generated.templateId === template.id) throw new AppError(CURRENT_MOA_TEMPLATE, 400);
+    const at = new Date().toISOString(), revision = record.revision, handled = [...record.handledBy];
+    const request: MoaRevisionRequest = {
+      id: randomUUID(), at, by: user.id, items: body.items, note: body.note,
+      ...(template ? { templateId: template.id, templateName: template.name } : {}),
+      fromVersion: latest.version, status: 'open',
+    };
+    if (template) record.moa.templateId = template.id;
+    record.moa.fields = { ...latest.fields };
+    delete record.moa.generated; // v2 must be generated or attached fresh; v1 remains on latest.generated for owner download
+    record.moa.returnNote = '';
+    record.moa.returnFlags = [];
+    record.moa.revisionRequests = [...(record.moa.revisionRequests || []), request];
+    record.moa.status = 'MOA revision requested';
+    const labels = body.items.map(key => key === 'template' && template ? revisionLabelOf(key) + ' (' + template.name + ')' : revisionLabelOf(key)).join(', ');
+    const behalf = onBehalf(record, user);
+    audit(record, user, `MOA revision requested${behalf} on v${latest.version}: ${labels}. Note: ${body.note}`);
+    record.handledBy = handled; // an owner never becomes one of the staff who handled the client
+    await persist(record, revision);
+    const preparers = (await allUsers()).filter(person => person.active && canPrepareProposal(person)).map(person => person.id);
+    const preparerSet = new Set(preparers);
+    const recipients = record.moa.preparedBy && preparerSet.has(record.moa.preparedBy) ? [record.moa.preparedBy] : preparers;
+    await notify(record, 'MOA revision requested', `${record.fields.company || record.id} · ${behalf ? user.name + ' asked' + behalf : 'the agent asked'} to revise the MOA: ${labels}. Note: ${body.note}`, recipients);
     return record;
   });
   return ownerClient(user, saved.id);

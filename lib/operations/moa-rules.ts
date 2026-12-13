@@ -33,11 +33,13 @@ export function moaDivisionCode(division?: string): string {
   return number ? 'DIV' + Number(number) : '';
 }
 
+export const MOA_FILENAME_PREFIX = 'RMC2 - MOA - ';
 export const MOA_FILENAME_MAX = 100;
 const MOA_ACCOUNT_MAX = 60;
 const clean = (value = '') => value.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim();
 export function moaFileName(input: { division?: string; branch?: string; family: string; company: string; number: number; revision: number }): string {
-  const head = ['RMC2', 'MOA', moaDivisionCode(input.division), clean(input.branch), clean(input.family)].filter(Boolean).join(' - ').toUpperCase();
+  const headParts = [moaDivisionCode(input.division), clean(input.branch), clean(input.family)].filter(Boolean);
+  const head = (headParts.length ? MOA_FILENAME_PREFIX + headParts.join(' - ') : MOA_FILENAME_PREFIX.slice(0, -3)).toUpperCase();
   const tail = String(input.number).padStart(4, '0') + (input.revision > 0 ? ' - REV' + String(input.revision).padStart(3, '0') : '');
   const ext = '.pdf';
   const maxHead = MOA_FILENAME_MAX - 3 - tail.length - ext.length;

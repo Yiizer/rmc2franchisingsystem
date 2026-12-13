@@ -9,8 +9,8 @@ import { setInquiryOwner } from '@/lib/operations/owners';
 import { getOrganizationList } from '@/lib/operations/organization-list';
 import { answerDetails } from '@/lib/operations/owner-details';
 import { requestRevision, closeRevisionWithoutChanges } from '@/lib/operations/revision-requests';
-import { requestMoa, cancelMoaRequest } from '@/lib/operations/moa-requests';
-import { attachMoa, closeMoaRequest, decideMoa, generateMoa, moaWordFile, removeMoaAttachment, saveMoa, selfReleaseMoa, submitMoa } from '@/lib/operations/moa-staff';
+import { requestMoa, cancelMoaRequest, requestMoaRevision } from '@/lib/operations/moa-requests';
+import { attachMoa, closeMoaRequest, closeMoaRevision, decideMoa, generateMoa, moaWordFile, removeMoaAttachment, saveMoa, selfReleaseMoa, submitMoa } from '@/lib/operations/moa-staff';
 import { excludeOrganization, linkOrganization, organizationSuggestions, readOrganizations, saveOrganizations, unlinkOrganization } from '@/lib/operations/organization-store';
 import { declineInquiry, transferWithBor, decideAgentTransfer, requestExpiredTransfer, requestBorFromOwner } from '@/lib/operations/registration-actions';
 import { beginSupervisorEdit, cancelSupervisorEdit } from '@/lib/operations/supervisor-edit';
@@ -100,7 +100,7 @@ async function ownerGet(request:NextRequest,route:string[],user:Staff):Promise<N
   if(route.length===1)return response({clients:await listOwnerClients(user)});
   if(route.length===2)return response({client:await ownerClient(user,route[1])});
   if(route[2]==='proposal'){const file=await ownerProposalFile(user,route[1]);return await storedFile(user,route[1],'owner-proposal',file.storage,'application/pdf',file.name,request.nextUrl.searchParams.get('download')==='1');}
-  if(route[2]==='moa'){const file=await ownerMoaFile(user,route[1]);return await storedFile(user,route[1],'owner-moa',file.storage,'application/pdf',file.name,request.nextUrl.searchParams.get('inline')!=='1');}
+  if(route[2]==='moa'){const file=await ownerMoaFile(user,route[1]);return await storedFile(user,route[1],'owner-moa',file.storage,'application/pdf',file.name,request.nextUrl.searchParams.get('download')==='1');}
   const file=await ownerReportFile(user,route[1],route[3]);return await storedFile(user,route[1],'owner-progress-report',file.attachment.storage,file.attachment.mime,file.attachment.filename);
 }
 export async function GET(request:NextRequest,context:Context){const ctx:Failing={method:'GET',route:[]};try{
@@ -228,12 +228,14 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     if(route[0]==='my-clients'&&route[2]==='revision-request')return response({client:await requestRevision(route[1],user,await json(request))},201);
     if(route[0]==='my-clients'&&route[2]==='moa-request'&&route.length===3)return response({client:await requestMoa(route[1],user,await json(request))},201);
     if(route[0]==='my-clients'&&route[2]==='moa-cancel'&&route.length===3)return response({client:await cancelMoaRequest(route[1],user,await optionalJson(request))});
+    if(route[0]==='my-clients'&&route[2]==='moa-revision'&&route.length===3)return response({client:await requestMoaRevision(route[1],user,await json(request))},201);
     if(route[0]==='my-clients'&&route[2]==='bor'&&route.length===3){await requestBorFromOwner(route[1],user,await resolveUploads(user,await request.formData()));return response({client:await ownerClient(user,route[1])},201);}
     if(route[0]==='my-clients'){const form=await resolveUploads(user,await request.formData()),file=form.get('file');const text=(name:string)=>{const value=form.get(name);return typeof value==='string'&&value.trim()?value:undefined;};await addProgressReport(route[1],user,{requestId:text('requestId'),sentAt:text('sentAt'),summary:form.get('summary'),reference:form.get('reference')},file instanceof File?file:undefined);return response({client:await ownerClient(user,route[1])},201);}
   }
   // Revision requests are for the owning Division Head / SOA only; staff roles are refused here.
   if(route[0]==='my-clients'&&route[2]==='revision-request'&&route.length===3)throw new AppError('Only the Division Head or SOA who owns this client can request a revision.',403);
   if(route[0]==='my-clients'&&(route[2]==='moa-request'||route[2]==='moa-cancel')&&route.length===3)throw new AppError('Only the Division Head or SOA who owns this client can request or cancel an MOA.',403);
+  if(route[0]==='my-clients'&&route[2]==='moa-revision'&&route.length===3)throw new AppError('Only the Division Head or SOA who owns this client can request an MOA revision.',403);
   if(route[0]==='uploads'&&route[1]==='start'&&route.length===2)return response(await startUpload(user,await json(request)));
   if(route[0]==='inbound'&&route[1]==='check'){if(!canRunInboxCheck(user))throw new AppError('Your role cannot review incoming email.',403);return response(await checkInbox());}
   if(route[0]==='inbound'&&route[1]&&route[2]==='import'){if(!staffImportOn())throw new AppError(STAFF_IMPORT_OFF,403);const body=z.object({index:z.number().int().min(0).max(50)}).parse(await json(request));return response({inquiry:await importInbound(user,route[1],body.index)},201);}
@@ -316,7 +318,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
       return response({inquiry:await withHistoricalHold(await attachMoa(id,user,{revision:typeof revision==='string'&&/^\d{1,12}$/.test(revision)?Number(revision):NaN,file,signal:request.signal}))});
     }
     const body=await json(request);
-    const result=action==='close-request'?await closeMoaRequest(id,user,body):action==='save'?await saveMoa(id,user,body):action==='generate'?await generateMoa(id,user,z.object({revision:z.number().int()}).strict().parse(body).revision):action==='remove-attachment'?await removeMoaAttachment(id,user,body):action==='submit'?await submitMoa(id,user,z.object({revision:z.number().int()}).strict().parse(body).revision):action==='decision'?await decideMoa(id,user,body):action==='self-release'?await selfReleaseMoa(id,user,body):null;
+    const result=action==='close-request'?await closeMoaRequest(id,user,body):action==='close-revision'?await closeMoaRevision(id,user,body):action==='save'?await saveMoa(id,user,body):action==='generate'?await generateMoa(id,user,z.object({revision:z.number().int()}).strict().parse(body).revision):action==='remove-attachment'?await removeMoaAttachment(id,user,body):action==='submit'?await submitMoa(id,user,z.object({revision:z.number().int()}).strict().parse(body).revision):action==='decision'?await decideMoa(id,user,body):action==='self-release'?await selfReleaseMoa(id,user,body):null;
     if(!result)throw new AppError('Action not found',404);
     return response({inquiry:await withHistoricalHold(result)});
   }

@@ -142,14 +142,14 @@ async function prepareAndSubmitMoa(id) {
   ok('After release: record.protection is unchanged byte-for-byte and record.status stays Sent',
     JSON.stringify(row(rec.id).protection) === protectionBefore && row(rec.id).status === 'Sent');
 
-  // Owner downloads the released MOA PDF.
+  // Owner opens the released MOA PDF (inline by default, matching the proposal route; ?download=1 for attachment).
   const accessBefore = db.prepare("SELECT COUNT(*) n FROM file_access WHERE inquiry_id=? AND kind='owner-moa'").get(rec.id).n;
   const dl = await callRaw('soa', 'my-clients/' + rec.id + '/moa');
   const { cd, filename } = filenameOf(dl.headers);
   const staffPdf = await callRaw('cryssa', 'inquiries/' + rec.id + '/moa/file?kind=pdf&version=1');
-  ok('GET my-clients/:id/moa returns application/pdf attachment with formatted RMC2 - MOA filename (<= 100 chars, spaces preserved)',
+  ok('GET my-clients/:id/moa returns inline application/pdf with formatted RMC2 - MOA filename (<= 100 chars, spaces preserved)',
     dl.headers.get('content-type').includes('application/pdf') &&
-    cd.startsWith('attachment; filename="') &&
+    cd.startsWith('inline; filename="') &&
     filename.length <= 100 &&
     filename.startsWith('RMC2 - MOA - ') &&
     /^RMC2 - MOA - DIV\d+ - .+ - 0\d{3}\.pdf$/.test(filename) &&
@@ -160,10 +160,10 @@ async function prepareAndSubmitMoa(id) {
   ok('Owner MOA download is logged in file_access as owner-moa',
     accessAfter.length === accessBefore + 1 && accessAfter.at(-1).user_id === 'soa');
 
-  // Inline preview option (?inline=1) works and ?kind=docx still returns PDF (never Word).
-  const inlineDl = await callRaw('soa', 'my-clients/' + rec.id + '/moa?inline=1');
-  ok('GET my-clients/:id/moa?inline=1 returns inline PDF',
-    (inlineDl.headers.get('content-disposition') || '').startsWith('inline; filename="') && sha(inlineDl.value) === sha(staffPdf.value));
+  // Attachment option (?download=1) works and ?kind=docx still returns PDF (never Word).
+  const attachDl = await callRaw('soa', 'my-clients/' + rec.id + '/moa?download=1');
+  ok('GET my-clients/:id/moa?download=1 returns attachment PDF',
+    (attachDl.headers.get('content-disposition') || '').startsWith('attachment; filename="') && sha(attachDl.value) === sha(staffPdf.value));
   const docxProbe = await callRaw('soa', 'my-clients/' + rec.id + '/moa?kind=docx');
   ok('GET my-clients/:id/moa?kind=docx never returns Word (returns application/pdf %PDF-)',
     docxProbe.headers.get('content-type').includes('application/pdf') && docxProbe.value.subarray(0, 5).toString('latin1') === '%PDF-');

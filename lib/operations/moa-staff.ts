@@ -15,6 +15,7 @@ import { moaFileName } from './moa-rules';
 import { discardOpenMoaAttempt, hasActiveMoa, moaReleased, moaStatus, moaWorkable } from './moa-state';
 import { moaReleaseChecks } from './release-checks';
 import { checkRevision } from './service';
+import { REVISION_NOTE_MAX, REVISION_NOTE_MIN } from './types';
 import type { FormFields, GeneratedPackage, InquiryRecord, MoaFields, MoaSubmission, MoaTrack, Staff } from './types';
 
 // Staff side of the MOA track. Nobody is emailed: every step is an in-app notice.
@@ -90,6 +91,53 @@ export async function closeMoaRequest(id: string, user: Staff, input: unknown): 
     await notify(record, 'MOA request closed', `${company} · ${user.name} closed your MOA request: ${body.reason}`, [...(record.ownerId ? [record.ownerId] : []), ...(open.by !== record.ownerId ? [open.by] : [])], true);
     const staff = new Set((await allUsers()).filter(person => person.active && canPrepareProposal(person)).map(person => person.id));
     await notify(record, 'MOA request closed', `${company} · ${user.name} closed the MOA request without an MOA.`, handlers.filter(person => person !== user.id && staff.has(person)));
+    return record;
+  });
+}
+
+const closeRevisionSchema = z.object({
+  revision: z.number().int(),
+  reason: moaNote(REVISION_NOTE_MAX).pipe(z.string().min(REVISION_NOTE_MIN, `Write at least ${REVISION_NOTE_MIN} characters on why no change is needed.`).max(REVISION_NOTE_MAX, `The reason must be ${REVISION_NOTE_MAX} characters or fewer.`)),
+}).strict();
+
+/**
+ * A Head or approving Supervisor closes an open MOA revision request without changes (mirrors closeRevisionWithoutChanges).
+ * The MOA returns to 'MOA released' with the previous released version, fields and template restored; the owner sees the reason
+ * in the portal and may request another revision. Refused while a revised version is waiting for approval or was returned, and
+ * while a colleague holds the handling lease (423).
+ */
+export async function closeMoaRevision(id: string, user: Staff, input: unknown): Promise<InquiryRecord> {
+  if (!canApproveProposal(user)) throw new AppError('Only the Head or an approving supervisor can close an MOA revision request without changes.', 403);
+  const body = closeRevisionSchema.parse(input);
+  return await transaction(async () => {
+    const record = await lockedInquiry(id);
+    await lockInquiryRows([id]); // row before lease:, the order start-handling uses
+    await db.lock('lease:' + id);
+    if (record.revision !== body.revision) throw new AppError('Reload this inquiry before closing the MOA revision request.', 409);
+    const moa = record.moa;
+    const open = moa?.revisionRequests?.find(item => item.status === 'open');
+    const delivered = moa?.submissions?.filter(item => item.delivery).at(-1);
+    if (!moa || !hasActiveMoa(record) || !open || !delivered) throw new AppError('There is no open MOA revision request to close.', 409);
+    if (moaStatus(record) === 'MOA awaiting approval') throw new AppError('A revised MOA for this request is waiting for approval. Approve or return it first.', 409);
+    if (moa.submissions.at(-1) !== delivered) throw new AppError('A revised MOA version was already submitted for this request. Approve it, or correct and resubmit it, first.', 409);
+    const holder = await colleagueHolding(id, user);
+    if (holder) throw new AppError('A colleague is handling this inquiry. Ask them to release it first.', 423);
+    const at = new Date().toISOString();
+    Object.assign(open, { status: 'closed' as const, closedAt: at, closedBy: user.id, closedReason: body.reason });
+    discardOpenMoaAttempt(moa); // preserves delivered submissions, drops any draft/return note
+    moa.status = 'MOA released';
+    moa.templateId = delivered.generated.templateId;
+    moa.fields = { ...delivered.fields };
+    moa.preparedBy = delivered.generated.preparedBy || delivered.submittedBy;
+    audit(record, user, `Closed the MOA revision request without changes (v${delivered.version} stays released): ${body.reason}`);
+    await persist(record, body.revision);
+    await db.run('DELETE FROM inquiry_activity WHERE inquiry_id=?', id);
+    await db.run('DELETE FROM inquiry_handover WHERE inquiry_id=?', id);
+    const company = record.fields.company || record.id;
+    await notify(record, 'MOA revision closed', `${company} · ${user.name} closed your MOA revision request without changes: ${body.reason}`, [...(record.ownerId ? [record.ownerId] : []), ...(open.by !== record.ownerId ? [open.by] : [])], true);
+    const staff = new Set((await allUsers()).filter(person => person.active && canPrepareProposal(person)).map(person => person.id));
+    const staffRecipients = [...new Set([...(moa.handledBy || []), ...(moa.preparedBy ? [moa.preparedBy] : []), delivered.submittedBy])].filter(person => person !== user.id && staff.has(person));
+    await notify(record, 'MOA revision closed', `${company} · ${user.name} closed the MOA revision request without changes.`, staffRecipients);
     return record;
   });
 }

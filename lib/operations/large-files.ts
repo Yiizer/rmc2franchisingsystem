@@ -4,6 +4,7 @@ import { db, jsonParam, tokenHash } from './database';
 import { AppError } from './errors';
 import { deleteQuietly, files, type FileStore } from './file-store';
 import { logFileAccess } from './file-privacy';
+import { MOA_FILENAME_MAX, MOA_FILENAME_PREFIX } from './moa-rules';
 import type { Staff } from './types';
 
 // Files over Vercel's 4.5 MB request/response limit (pilot plan item 2, migration phase 5).
@@ -34,12 +35,12 @@ const safeName = (name: string) => clean(name).replace(/[^A-Za-z0-9._-]+/g, '_')
  */
 const downloadName = (name: string) => {
   const trimmed = clean(name);
-  if (!trimmed.startsWith('RMC2 - MOA - ')) return safeName(name);
+  if (!trimmed.startsWith(MOA_FILENAME_PREFIX)) return safeName(name);
   const sanitized = trimmed.replace(/[^A-Za-z0-9._ -]+/g, '_').replace(/^[._ ]+/, '').replace(/[. ]+$/, '');
-  if (sanitized.length <= 100) return sanitized || 'file';
+  if (sanitized.length <= MOA_FILENAME_MAX) return sanitized || 'file';
   const dot = sanitized.lastIndexOf('.');
   const ext = dot > 0 && sanitized.length - dot <= 10 ? sanitized.slice(dot) : '';
-  const stem = (ext ? sanitized.slice(0, dot) : sanitized).slice(0, 100 - ext.length).replace(/[. -]+$/, '');
+  const stem = (ext ? sanitized.slice(0, dot) : sanitized).slice(0, MOA_FILENAME_MAX - ext.length).replace(/[. -]+$/, '');
   return (stem + ext) || 'file';
 };
 const UPLOAD_ID = /^(\d{13})-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/([A-Za-z0-9._-]{1,100})$/;

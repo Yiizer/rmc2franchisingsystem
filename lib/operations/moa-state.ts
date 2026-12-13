@@ -24,19 +24,28 @@ export function discardOpenMoaAttempt(moa: MoaTrack) {
 /**
  * A closed client (decline, BOR transfer, related-give-new) can no longer have an MOA worked on: the open request and any open MOA revision are
  * cancelled and the status falls back. persist() calls it on every save, like cancelStaleRevisionRequest. Idempotent.
- * Returns the staff to tell (the MOA's handlers) only on the call that cancelled an open first request; persist() sends the notice after the save.
+ * Returns the staff to tell (the MOA's handling staff) when an open request or open revision was cancelled; persist() sends the notice after the save.
  */
-export function cancelStaleMoa(record: Pick<InquiryRecord, 'moa' | 'closure'> & Partial<Pick<InquiryRecord, 'history'>>, at = new Date().toISOString()): { notify: string[]; kind: 'declined' | 'transferred' } | undefined {
+export function cancelStaleMoa(
+  record: Pick<InquiryRecord, 'moa' | 'closure'> & Partial<Pick<InquiryRecord, 'history'>>,
+  at = new Date().toISOString(),
+): { notify: string[]; kind: 'declined' | 'transferred'; subject: 'request' | 'revision' } | undefined {
   const moa = record.moa;
   if (!moa || !record.closure || !MOA_ACTIVE.includes(moa.status)) return undefined;
   const reason = 'The client was closed.';
-  let cancelledRequest = false;
+  let cancelledRequest = false, cancelledRevision = false;
   for (const request of moa.requests || []) if (request.status === 'open') { Object.assign(request, { status: 'cancelled' as const, cancelledAt: at, cancelledReason: reason }); cancelledRequest = true; }
-  for (const request of moa.revisionRequests || []) if (request.status === 'open') Object.assign(request, { status: 'cancelled' as const, cancelledAt: at, cancelledReason: reason });
+  for (const request of moa.revisionRequests || []) if (request.status === 'open') { Object.assign(request, { status: 'cancelled' as const, cancelledAt: at, cancelledReason: reason }); cancelledRevision = true; }
   const released = moaReleased(record);
-  if (!released) discardOpenMoaAttempt(moa); else delete moa.generated;
+  discardOpenMoaAttempt(moa); // preserves delivered submissions, drops any unreleased draft/submission/return note
+  const lastDelivered = released ? moa.submissions.filter(item => item.delivery).at(-1) : undefined;
+  if (lastDelivered?.generated) moa.templateId = lastDelivered.generated.templateId;
+  if (lastDelivered?.fields) moa.fields = { ...lastDelivered.fields };
   moa.status = released ? 'MOA released' : 'Not requested';
   // A system entry like logHandover's: no revision bump, so nobody's open copy goes stale. (crypto is the global, so this file keeps no runtime imports.)
   if (cancelledRequest) record.history?.push({ id: crypto.randomUUID(), at, actorId: 'system', actor: 'System', action: 'MOA request cancelled automatically: the client was closed.' });
-  return cancelledRequest ? { notify: [...(moa.handledBy || [])], kind: record.closure.kind } : undefined;
+  if (cancelledRevision) record.history?.push({ id: crypto.randomUUID(), at, actorId: 'system', actor: 'System', action: 'MOA revision request cancelled automatically: the client was closed.' });
+  if (!cancelledRequest && !cancelledRevision) return undefined;
+  const staff = [...new Set([...(moa.handledBy || []), ...(moa.preparedBy ? [moa.preparedBy] : [])])];
+  return { notify: staff, kind: record.closure.kind, subject: cancelledRequest ? 'request' : 'revision' };
 }
