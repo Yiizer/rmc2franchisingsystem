@@ -56,7 +56,7 @@ export function closeRevisionRequest(record: Pick<InquiryRecord, 'revisionReques
 }
 export type MoaStatus = 'Not requested'|'MOA requested'|'Preparing MOA'|'MOA awaiting approval'|'MOA needs correction'|'MOA revision requested'|'MOA released';
 export type MoaFields = { company:string; address:string; signatory:string; designation:string; effectiveDate:string /* YYYY-MM-DD or '' */ };
-export type MoaRequest = { id:string; at:string; by:string; fields:Pick<MoaFields,'signatory'|'designation'|'effectiveDate'>; templateId?:string; templateName?:string; note:string; status:'open'|'cancelled'|'closed'|'done'; cancelledAt?:string; closedAt?:string; closedBy?:string; closedReason?:string; doneAt?:string };
+export type MoaRequest = { id:string; at:string; by:string; fields:Pick<MoaFields,'signatory'|'designation'|'effectiveDate'>; templateId?:string; templateName?:string; note:string; status:'open'|'cancelled'|'closed'|'done'; cancelledAt?:string; cancelledReason?:string; closedAt?:string; closedBy?:string; closedReason?:string; doneAt?:string };
 export type MoaRevisionItem = 'company'|'address'|'signatory'|'designation'|'effectiveDate'|'content'|'template';
 export type MoaRevisionRequest = Omit<RevisionRequest,'items'> & { items: MoaRevisionItem[] };
 export type MoaSubmission = { version:number; at:string; submittedBy:string; fields:MoaFields; generated:GeneratedPackage; notes:string; warnings:string[]; supervisorRevision?:{by:string;fromVersion:number}; decision?:Submission['decision']; delivery?:{ id:string; at:string; mode:'in-app'; sentBy:string; filename:string } };

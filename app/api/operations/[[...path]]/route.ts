@@ -75,9 +75,9 @@ async function staff(request:NextRequest):Promise<Staff> {
 }
 function response(data:unknown,status=200){return NextResponse.json(data,{status,headers:{'Cache-Control':'no-store'}});}
 /** A body that is not JSON is the caller's mistake (400), not a server failure: no log entry, no alert. */
+const json=(request:NextRequest):Promise<unknown>=>request.json().catch(()=>{throw new AppError('The request could not be read.',400);});
 /** An empty body counts as {} (a cancel button posts nothing). */
 const optionalJson=async(request:NextRequest):Promise<unknown>=>{const text=await request.text();if(!text.trim())return {};try{return JSON.parse(text);}catch{throw new AppError('The request could not be read.',400);}};
-const json=(request:NextRequest):Promise<unknown>=>request.json().catch(()=>{throw new AppError('The request could not be read.',400);});
 /** Which request failed, for the App errors log and the IT Admin's alert (filled in as the handler learns it). */
 type Failing={method:'GET'|'POST';route:string[];user?:Staff};
 /** 5xx responses are logged on Problem Reports (source "server") after the response is sent; the first of each kind alerts the IT Admin. */

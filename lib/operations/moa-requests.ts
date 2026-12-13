@@ -7,7 +7,8 @@ import { canFileProgressReport, canPrepareProposal } from './permissions';
 import { ownerClient } from './owner-view';
 import type { OwnerClient } from './owner-view';
 import { moaRequestBlocked, prefillMoaFields, suggestedMoaTemplate } from './moa-rules';
-import { hasActiveMoa, moaReleased } from './moa-state';
+import { deliveredSubmission } from './client-rules';
+import { discardOpenMoaAttempt, hasActiveMoa, moaReleased } from './moa-state';
 import type { InquiryRecord, MoaRequest, MoaTrack, Staff } from './types';
 
 export { cancelStaleMoa } from './moa-state';
@@ -47,17 +48,21 @@ export async function requestMoa(id: string, user: Staff, input: unknown): Promi
     const blocked = moaRequestBlocked(record);
     if (blocked) throw new AppError(blocked, 409);
     const at = new Date().toISOString(), revision = record.revision, handled = [...record.handledBy];
-    const proposalTemplate = (record.submissions.filter(item => item.delivery && !item.delivery.dryRun).at(-1))?.generated.templateId || record.templateId;
+    const proposalTemplate = deliveredSubmission(record)?.generated.templateId || record.templateId;
     const templateId = picked?.id ?? suggestedMoaTemplate(proposalTemplate, moas)?.id ?? '';
     const template = moas.find(item => item.id === templateId);
     const effectiveDate = body.effectiveDate || '';
     const request: MoaRequest = { id: randomUUID(), at, by: user.id, fields: { signatory: body.signatory, designation: body.designation, effectiveDate }, ...(template ? { templateId: template.id, templateName: template.name } : {}), note: body.note || '', status: 'open' };
     const fields = { ...prefillMoaFields(record), signatory: body.signatory, designation: body.designation, effectiveDate };
     const previous = record.moa;
+    // Before any MOA was released, a new request starts clean: the earlier attempt's handlers, preparer and draft do not carry over.
+    const fresh = previous && !moaReleased(record) ? { handledBy: [] as string[], preparedBy: undefined, returnNote: '', returnFlags: [] as string[] } : {};
     const track: MoaTrack = previous
-      ? { ...previous, status: 'MOA requested', fields, templateId, requests: [...(previous.requests || []), request], returnNote: '', returnFlags: [] }
+      ? { ...previous, ...fresh, status: 'MOA requested', fields, templateId, requests: [...(previous.requests || []), request], returnNote: '', returnFlags: [] }
       : { status: 'MOA requested', requests: [request], fields, templateId, submissions: [], revisionRequests: [], handledBy: [], returnNote: '', returnFlags: [] };
-    delete track.generated; // a cancelled request's draft package never carries into the next one
+    if (!previous || !moaReleased(record)) discardOpenMoaAttempt(track); // a cancelled request's draft package never carries into the next one
+    else delete track.generated;
+    if (track.preparedBy === undefined) delete track.preparedBy;
     record.moa = track;
     audit(record, user, `Requested an MOA${onBehalf(record, user)}${template ? ' (' + template.name + ')' : ''}: signatory ${body.signatory}, ${body.designation}.${body.note ? ' Note: ' + body.note : ''}`);
     record.handledBy = handled; // an owner never becomes one of the staff who handled the client
@@ -86,9 +91,7 @@ export async function cancelMoaRequest(id: string, user: Staff, input: unknown):
     const at = new Date().toISOString(), revision = record.revision, handled = [...record.handledBy], notified = [...(record.moa.handledBy || [])];
     Object.assign(open, { status: 'cancelled' as const, cancelledAt: at });
     record.moa.status = 'Not requested';
-    delete record.moa.generated;
-    record.moa.submissions = record.moa.submissions.filter(item => item.delivery); // nothing was released, so any draft goes with the request
-    record.moa.returnNote = ''; record.moa.returnFlags = [];
+    discardOpenMoaAttempt(record.moa); // nothing was released, so any draft goes with the request
     audit(record, user, `Cancelled the MOA request${onBehalf(record, user)}`);
     record.handledBy = handled;
     await persist(record, revision);

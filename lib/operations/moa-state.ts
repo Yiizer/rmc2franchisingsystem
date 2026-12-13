@@ -1,5 +1,5 @@
 import { MOA_ACTIVE } from './types';
-import type { InquiryRecord, MoaStatus } from './types';
+import type { InquiryRecord, MoaStatus, MoaTrack } from './types';
 
 // Pure and client-safe; depends on types only. Every reader treats record.moa === undefined as "Not requested".
 type MoaRecord = Pick<InquiryRecord, 'moa'>;
@@ -8,16 +8,28 @@ export const moaReleased = (record: MoaRecord): boolean => !!record.moa?.submiss
 export const hasActiveMoa = (record: MoaRecord): boolean => MOA_ACTIVE.includes(moaStatus(record));
 export const proposalLockedByMoa = (record: MoaRecord): boolean => hasActiveMoa(record) || moaReleased(record);
 
+/** Drops everything of an MOA attempt that was never released: the draft package, an undelivered submission and any correction note. Shared by the owner's cancel and the closed-client clean-up. */
+export function discardOpenMoaAttempt(moa: MoaTrack) {
+  delete moa.generated;
+  moa.submissions = moa.submissions.filter(item => item.delivery);
+  moa.returnNote = '';
+  moa.returnFlags = [];
+}
+
 /**
  * A closed client (decline, BOR transfer, related-give-new) can no longer have an MOA worked on: the open request and any open MOA revision are
  * cancelled and the status falls back. persist() calls it on every save, like cancelStaleRevisionRequest. Idempotent.
+ * Returns the staff to tell (the MOA's handlers) only on the call that cancelled an open first request; persist() sends the notice after the save.
  */
-export function cancelStaleMoa(record: Pick<InquiryRecord, 'moa' | 'closure'>, at = new Date().toISOString()) {
+export function cancelStaleMoa(record: Pick<InquiryRecord, 'moa' | 'closure'>, at = new Date().toISOString()): { notify: string[]; kind: 'declined' | 'transferred' } | undefined {
   const moa = record.moa;
-  if (!moa || !record.closure || !MOA_ACTIVE.includes(moa.status)) return;
+  if (!moa || !record.closure || !MOA_ACTIVE.includes(moa.status)) return undefined;
   const reason = 'The client was closed.';
-  for (const request of moa.requests || []) if (request.status === 'open') Object.assign(request, { status: 'cancelled' as const, cancelledAt: at, closedReason: reason });
+  let cancelledRequest = false;
+  for (const request of moa.requests || []) if (request.status === 'open') { Object.assign(request, { status: 'cancelled' as const, cancelledAt: at, cancelledReason: reason }); cancelledRequest = true; }
   for (const request of moa.revisionRequests || []) if (request.status === 'open') Object.assign(request, { status: 'cancelled' as const, cancelledAt: at, cancelledReason: reason });
-  delete moa.generated;
-  moa.status = moaReleased(record) ? 'MOA released' : 'Not requested';
+  const released = moaReleased(record);
+  if (!released) discardOpenMoaAttempt(moa); else delete moa.generated;
+  moa.status = released ? 'MOA released' : 'Not requested';
+  return cancelledRequest ? { notify: [...(moa.handledBy || [])], kind: record.closure.kind } : undefined;
 }

@@ -17,6 +17,9 @@ assert.ok(executablePath, 'No Chromium-based browser found. Set RMC2_BROWSER_EXE
 const shots = 'test-results/moa-owner';
 mkdirSync(shots, { recursive: true });
 
+const dataDir = path.resolve(process.env.RMC2_DATA_DIR || 'test-results/moa-owner/qa-data');
+assert.ok(dataDir.includes(path.sep + 'test-results' + path.sep), 'The data directory must be inside test-results/.');
+const qa = () => { const handle = new DatabaseSync(path.join(dataDir, 'rmc2.sqlite')); handle.exec('PRAGMA busy_timeout=5000'); return handle; };
 const PASSWORD = 'Rmc2Local!2026';
 const checks = [], errors = [];
 const pass = label => { checks.push(label); console.log('PASS ' + label); };
@@ -95,7 +98,8 @@ const noOverflow = async (page, label) => {
   const { scrollWidth, innerWidth } = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
   assert.ok(scrollWidth <= innerWidth + 1, `${label}: horizontal overflow (${scrollWidth} > ${innerWidth})`);
 };
-const shot = (page, name) => page.screenshot({ path: `${shots}/${name}.png`, fullPage: false });
+const calm = page => page.waitForFunction(() => !document.querySelector('[data-sonner-toast]'), null, { timeout: 15000 });
+const shot = async (page, name) => { await calm(page); return page.screenshot({ path: `${shots}/${name}.png`, fullPage: false }); };
 
 const browser = await chromium.launch({ executablePath, headless: true });
 try {
@@ -152,9 +156,20 @@ try {
     await dialog.getByLabel('Designation').fill('[TEST] President');
     await dialog.getByLabel('Effective date (optional)').fill('2027-01-15');
     await dialog.getByLabel('Special terms (optional)').fill('[TEST] Standard terms please.');
+    const boxes = await dialog.evaluate(el => ['Signatory name', 'Designation', 'Effective date (optional)', 'Special terms (optional)'].map(text => { const label = [...el.querySelectorAll('label')].find(l => l.textContent.startsWith(text)); const field = label.querySelector('input,textarea').getBoundingClientRect(), form = el.querySelector('form'), pad = parseFloat(getComputedStyle(form).paddingLeft) + parseFloat(getComputedStyle(form).paddingRight); return [text, Math.round(field.width), Math.round(form.clientWidth - pad)]; }));
+    for (const [text, field, lab] of boxes) assert.ok(field >= lab - 2, `${text} spans the dialog width at ${tag}px (${field} < ${lab})`);
     await dialog.getByRole('button', { name: 'Request MOA', exact: true }).click();
     await dialog.waitFor({ state: 'detached' });
     await card.getByText('MOA requested · Franchising is preparing it').waitFor();
+    await page.waitForFunction(() => document.activeElement?.tagName === 'H2' && document.activeElement.textContent === 'MOA');
+    pass(`Focus lands on the MOA card heading after the request at ${tag}px`);
+    const stored = (await apiCall(owner, 'my-clients/' + rec.id)).json.client;
+    const handle = qa(), storedRow = JSON.parse(handle.prepare('SELECT data FROM inquiries WHERE id=?').get(rec.id).data).moa.requests.at(-1); handle.close();
+    assert.equal(storedRow.templateId, stored.moa.suggestedTemplateId, 'the preselected template was saved');
+    assert.equal(storedRow.fields.effectiveDate, '2027-01-15', 'the effective date was saved');
+    assert.equal(storedRow.note, '[TEST] Standard terms please.', 'the note was saved');
+    assert.equal(storedRow.fields.signatory, '[TEST] Juan Dela Cruz'); assert.equal(storedRow.fields.designation, '[TEST] President');
+    pass(`Server stored templateId, effectiveDate, note, signatory and designation at ${tag}px`);
     assert.equal(await page.getByRole('button', { name: 'Request a revision', exact: true }).count(), 0, 'revision button gone');
     await page.getByText(LOCK).waitFor();
     assert.equal(await card.getByRole('button', { name: 'Request MOA', exact: true }).count(), 0);
@@ -176,6 +191,7 @@ try {
     await confirm.getByRole('button', { name: 'Cancel request', exact: true }).click();
     await confirm.waitFor({ state: 'detached' });
     await card.getByRole('button', { name: 'Request MOA', exact: true }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.tagName === 'H2' && document.activeElement.textContent === 'MOA');
     await page.getByRole('button', { name: 'Request a revision', exact: true }).waitFor();
     assert.equal(await page.getByText(LOCK).count(), 0, 'lock line gone');
     await shot(page, 'card-cancelled-' + tag);
@@ -188,16 +204,14 @@ try {
   await page.getByRole('dialog', { name: 'Request MOA' }).getByRole('button', { name: 'Request MOA', exact: true }).click();
   await page.getByText('MOA requested · Franchising is preparing it').waitFor();
   // Staff close route arrives with Task 5, so close the open request straight in the QA database.
-  const data = path.resolve(process.env.RMC2_DATA_DIR || 'test-results/moa-owner/qa-data');
-  assert.ok(data.includes(path.sep + 'test-results' + path.sep), 'The data directory must be inside test-results/.');
-  const db = new DatabaseSync(path.join(data, 'rmc2.sqlite'));
-  db.exec('PRAGMA busy_timeout=5000');
-  const stored = JSON.parse(db.prepare('SELECT data FROM inquiries WHERE id=?').get(closedRec.id).data);
-  const last = stored.moa.requests.at(-1);
-  stored.moa.status = 'Not requested';
-  Object.assign(last, { status: 'closed', closedReason: '[TEST] The template does not fit this client.', closedAt: new Date().toISOString() });
-  db.prepare('UPDATE inquiries SET data=? WHERE id=?').run(JSON.stringify(stored), closedRec.id);
-  db.close();
+  const db = qa();
+  const closeWith = reason => {
+    const stored = JSON.parse(db.prepare('SELECT data FROM inquiries WHERE id=?').get(closedRec.id).data);
+    stored.moa.status = 'Not requested';
+    Object.assign(stored.moa.requests.at(-1), { status: 'closed', closedReason: reason, closedAt: new Date().toISOString() });
+    db.prepare('UPDATE inquiries SET data=? WHERE id=?').run(JSON.stringify(stored), closedRec.id);
+  };
+  closeWith('[TEST] The template does not fit this client.');
   for (const [width, height, tag] of [[1280, 900, '1280'], [390, 844, '390']]) {
     await page.setViewportSize({ width, height });
     await open(closedRec.id); await page.reload(); await page.getByRole('heading', { name: 'Proposal', exact: true }).waitFor();
@@ -207,6 +221,13 @@ try {
     await noOverflow(page, 'card closed ' + tag); await shot(page, 'card-closed-' + tag);
   }
   pass('State closed: reason shown with Request MOA again, at 1280px and 390px');
+  closeWith(null);
+  await page.reload(); await page.getByRole('heading', { name: 'Proposal', exact: true }).waitFor();
+  const bare = page.getByRole('region', { name: 'MOA', exact: true });
+  await bare.getByText('MOA request closed by franchising.', { exact: true }).waitFor();
+  assert.equal(await bare.getByText(/closed by franchising:/).count(), 0);
+  pass('State closed without a reason: "MOA request closed by franchising." with no dangling colon');
+  db.close();
   assert.deepEqual(errors, [], 'no page errors: ' + errors.join('; '));
   pass('No page errors');
 } finally {

@@ -1,5 +1,5 @@
 'use client';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { OwnerClient } from '@/lib/operations/owner-view';
 import { api, Modal } from './operations-common';
@@ -69,17 +69,18 @@ function CancelMoaDialog({ client, onClose, onCancelled }: { client: OwnerClient
 export function MoaCard({ client, onUpdated }: { client: OwnerClient; onUpdated: (client: OwnerClient) => void }) {
   const [requestOpen, setRequestOpen] = useState(false), [cancelOpen, setCancelOpen] = useState(false);
   const [openerRequest, setOpenerRequest] = useState<HTMLButtonElement | null>(null), [openerCancel, setOpenerCancel] = useState<HTMLButtonElement | null>(null);
-  const moa = client.moa;
+  const headingRef = useRef<HTMLHeadingElement>(null), moa = client.moa;
   const canAsk = client.canRequestMoa && (moa.status === 'none' || moa.status === 'closed' || moa.status === 'cancelled');
   if (!client.hasSentProposal || (!canAsk && (moa.status === 'none' || moa.status === 'cancelled'))) return null;
-  const refocus = (el: HTMLButtonElement | null) => setTimeout(() => el?.focus(), 0);
-  return <section className="ops-card ops-oc-moa" aria-label="MOA"><div className="ops-card-head"><h2>MOA</h2></div><div className="ops-pad">
+  // The opener button unmounts after a successful request or cancel, so focus goes to the card heading instead of the page body.
+  const refocus = (el: HTMLElement | null) => setTimeout(() => el?.focus(), 0);
+  return <section className="ops-card ops-oc-moa" aria-label="MOA"><div className="ops-card-head"><h2 ref={headingRef} tabIndex={-1}>MOA</h2></div><div className="ops-pad">
     {moa.status === 'requested' && <><p role="status" className="ops-oc-moa-line">MOA requested · Franchising is preparing it</p>{moa.requestedAt && <small className="ops-oc-muted">Requested {manilaDate(moa.requestedAt)}</small>}
       {moa.canCancel && <div className="ops-oc-proposal-actions"><button ref={setOpenerCancel} className="ops-btn" onClick={() => setCancelOpen(true)}>Cancel request</button></div>}</>}
-    {moa.status === 'closed' && <p className="ops-oc-note amber" role="status">MOA request closed by franchising{moa.closedReason ? ': ' + moa.closedReason : ''}</p>}
+    {moa.status === 'closed' && <p className="ops-oc-note amber" role="status">MOA request closed by franchising{moa.closedReason ? ': ' + moa.closedReason : '.'}</p>}
     {moa.status === 'released' && <p className="ops-oc-moa-line">MOA released{moa.releasedAt ? ' ' + manilaDate(moa.releasedAt) : ''}</p>}
     {canAsk && <div className="ops-oc-proposal-actions"><button ref={setOpenerRequest} className="ops-btn primary" onClick={() => setRequestOpen(true)}>Request MOA</button></div>}
-    {requestOpen && <RequestMoaDialog client={client} onClose={() => { setRequestOpen(false); refocus(openerRequest); }} onRequested={next => { setRequestOpen(false); onUpdated(next); }} />}
-    {cancelOpen && <CancelMoaDialog client={client} onClose={() => { setCancelOpen(false); refocus(openerCancel); }} onCancelled={next => { setCancelOpen(false); onUpdated(next); }} />}
+    {requestOpen && <RequestMoaDialog client={client} onClose={() => { setRequestOpen(false); refocus(openerRequest); }} onRequested={next => { setRequestOpen(false); onUpdated(next); refocus(headingRef.current); }} />}
+    {cancelOpen && <CancelMoaDialog client={client} onClose={() => { setCancelOpen(false); refocus(openerCancel); }} onCancelled={next => { setCancelOpen(false); onUpdated(next); refocus(headingRef.current); }} />}
   </div></section>;
 }

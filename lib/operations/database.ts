@@ -149,10 +149,11 @@ export async function inquiries():Promise<InquiryRecord[]> { return (await db.al
 export async function inquiry(id:string):Promise<InquiryRecord> { const row=await db.get<{data:string}>('SELECT data FROM inquiries WHERE id=?',id);if(!row)throw new AppError('Inquiry not found',404);return JSON.parse(row.data); }
 export async function persist(record:InquiryRecord, expected?:number) {
   cancelStaleRevisionRequest(record);
-  cancelStaleMoa(record); // an open MOA request never outlives its client
+  const staleMoa=cancelStaleMoa(record); // an open MOA request never outlives its client
   cancelStaleDetailsRequest(record); // an open in-app details request never outlives the stages it can be answered in
   if(expected===undefined)await db.run('INSERT INTO inquiries (id,revision,data) VALUES (?,?,?)',record.id,record.revision,jsonParam(record));
   else { const result=await db.run('UPDATE inquiries SET revision=?,data=? WHERE id=? AND revision=?',record.revision,jsonParam(record),record.id,expected);if(!result.changes)throw new AppError('Another colleague updated this inquiry. Reload to review their changes before saving.',409); }
+  if(staleMoa?.notify.length)await notify(record,'MOA request cancelled',(record.fields.company||record.id)+(staleMoa.kind==='transferred'?' was transferred':' was closed')+', so the MOA request was cancelled.',staleMoa.notify);
 }
 export function audit(record:InquiryRecord, staff:Staff, action:string, changes?:{field:string;before:string;after:string}[]) { const at=new Date().toISOString();record.updatedAt=at;record.revision++;record.handledBy=[...new Set([...record.handledBy,staff.id])];record.history.push({id:randomUUID(),at,actorId:staff.id,actor:staff.name,action,changes}); }
 function newNotice(record:InquiryRecord,title:string,message:string,recipientIds:string[]):Notice { return {id:randomUUID(),inquiryId:record.id,title,message,at:new Date().toISOString(),recipientIds:[...new Set(recipientIds)],readBy:[]}; }

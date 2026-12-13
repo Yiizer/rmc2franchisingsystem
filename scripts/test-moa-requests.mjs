@@ -71,6 +71,8 @@ ok('Staff calling the owner routes → 403, nothing written',row(rec.id).moa===u
   edit(other.id,r=>{r.ownerId='some-other-division-soa';r.ownerAgent={name:'Other SOA',email:'other@example.test',phone:''};});
   const refused=await ask('soa',other.id,BODY,404);await cancel('soa',other.id,404);
   ok("Another division's owner → 404 on request and cancel; nothing written",refused.error==='Not found'&&row(other.id).moa===undefined);
+  const headRefused=await ask('division-head',other.id,BODY,404);await cancel('division-head',other.id,404);
+  ok("A Division Head asking for another division's client → 404 on request and cancel; nothing written",headRefused.error==='Not found'&&row(other.id).moa===undefined);
   ok('A client that does not exist looks the same (404)',(await ask('soa','INQ-0000-00000',BODY,404)).error==='Not found');
 }
 
@@ -116,10 +118,14 @@ const extra=await call('soa','my-clients/'+rec.id+'/moa-cancel',{note:'x'},400);
 // 7. Request again after a cancel; the draft of the first request is gone; the owner's template pick is kept.
 const mine=(await call('soa','my-moa-templates')).templates;
 const pick=mine.find(t=>t.id!==asked.client.moa.suggestedTemplateId)||mine[0];
+edit(rec.id,r=>{Object.assign(r.moa,{handledBy:['cryssa'],preparedBy:'cryssa',returnNote:'[TEST] old note',returnFlags:['x']});});
 const second=await ask('soa',rec.id,{...BODY,effectiveDate:'',templateId:pick.id,note:undefined});
 const again2=row(rec.id);
 ok('A new request after a cancel: two requests, the owner\'s template, a blank effective date allowed',again2.moa.requests.length===2&&again2.moa.requests[1].status==='open'&&again2.moa.templateId===pick.id&&again2.moa.fields.effectiveDate===''&&second.client.moa.status==='requested');
+const fresh=row(rec.id).moa;
+ok('A new request before any release starts clean: no earlier handler, preparer, draft or correction note',fresh.handledBy.length===0&&fresh.preparedBy===undefined&&fresh.generated===undefined&&fresh.returnNote===''&&fresh.returnFlags.length===0);
 await cancel('soa',rec.id);
+ok('Cancelling the second request notifies nobody from the first attempt',(await notices('cryssa',rec.id,'MOA request cancelled')).length===0);
 
 // 8. A Division Head acts on the SOA's client, on behalf; the staff notice names them; the owner never joins handledBy.
 {
@@ -187,7 +193,8 @@ await cancel('soa',rec.id);
   edit(held.id,r=>{r.fields={...r.fields,agentName:'[TEST] Agent Alpha',agentPhone:'09170000111'};r.source.fields={...r.source.fields,agentName:'[TEST] Agent Alpha',agentPhone:'09170000111'};});
   held=await act('emerson',await prepared(row(held.id)),'decision',{version:1,action:'approve',note:'',flags:[]});
   await ask('division-head',held.id,BODY);
-  ok('Fixture: the held client has an open MOA request',row(held.id).moa.status==='MOA requested');
+  edit(held.id,r=>{r.moa.handledBy=['cryssa'];r.moa.returnNote='[TEST] fix the date';r.moa.returnFlags=['date'];r.moa.submissions=[{version:1,at:new Date().toISOString(),submittedBy:'cryssa',fields:r.moa.fields,generated:{templateId:r.moa.templateId,filename:'x',pdf:'moa/x.pdf'},notes:'',warnings:[]}];r.moa.status='MOA awaiting approval';});
+  ok('Fixture: the held client has an open MOA request, an undelivered submission and a note',row(held.id).moa.status==='MOA awaiting approval');
   const incoming=(await call('soa','intake-fields',{fields:{company,sector:'Private',industry:'Services',address:'Antipolo City',branch:'Antipolo',requestDate:'2026-12-13',agentName:'[TEST] Agent Beta',agentPhone:'09170000222',contactName:'Contact '+company,contactEmail:'contact@example.test',contactPhone:'09985550002',contactPosition:'HR',addressee:'Contact '+company,addresseePosition:'HR',requestedPlan:'Group Plan',existingProvider:'None',payment:'Annual',employees:'20',dependents:'0',employeeAges:'22-55',dependentAges:'N/A',hospitals:'St. Luke’s',dental:'Smile Dental'},idempotencyKey:randomUUID(),referenceName:'[TEST] Reference',referencePhone:'0917 555 7788'},201)).client;
   const pdf=await PDFDocument.create();pdf.addPage([300,200]);
   const bor=new FormData();bor.set('reference','[TEST] BOR dated Dec 12, 2026');bor.set('file',new File([await pdf.save()],'bor.pdf'));
@@ -196,7 +203,10 @@ await cancel('soa',rec.id);
   await call('emerson','inquiries/'+incoming.id+'/agent-transfer-decision',{revision:pending.revision,requestId:pending.agentTransferRequest.id,action:'approve',note:'[TEST] Checked the signed BOR with the client.'});
   const closed=row(held.id);
   ok('The previous registration is closed (transferred)',closed.status==='Transferred'&&closed.closure?.kind==='transferred');
-  ok('Its open MOA request was cancelled: status Not requested, reason The client was closed.',closed.moa.status==='Not requested'&&closed.moa.requests[0].status==='cancelled'&&closed.moa.requests[0].closedReason==='The client was closed.');
+  ok('Its open MOA request was cancelled: status Not requested, reason kept as cancelledReason (not closedReason)',closed.moa.status==='Not requested'&&closed.moa.requests[0].status==='cancelled'&&closed.moa.requests[0].cancelledReason==='The client was closed.'&&closed.moa.requests[0].closedReason===undefined);
+  ok('The same clean-up as an owner cancel: no undelivered submission, draft, correction note or flags',closed.moa.submissions.length===0&&closed.moa.generated===undefined&&closed.moa.returnNote===''&&closed.moa.returnFlags.length===0);
+  const transferNotes=await notices('cryssa',held.id,'MOA request cancelled');
+  ok("The MOA's handler is told: <company> was transferred, so the MOA request was cancelled.",transferNotes.length===1&&transferNotes[0].message===`${company} was transferred, so the MOA request was cancelled.`&&(await notices('zeo',held.id,'MOA request cancelled')).length===0&&(await notices('division-head',held.id,'MOA request cancelled')).length===0);
   const view=(await call('division-head','my-clients/'+held.id)).client;
   ok('The owner sees it cancelled, with nothing to cancel or request',view.moa.status==='cancelled'&&view.moa.canCancel===false&&view.canRequestMoa===false);
 }

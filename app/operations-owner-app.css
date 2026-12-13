@@ -303,4 +303,6 @@
 .ops-oc-moa-line{font-weight:600}
 .ops-oc-moa .ops-oc-note{overflow-wrap:anywhere}
 .ops-oc-proposal-lock{overflow-wrap:anywhere}
-.ops-moa-form input[type=date]{max-width:100%;min-width:0}
+.ops-moa-form :is(input:not([type=checkbox]):not([type=radio]),textarea){width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+.ops-oc-moa .ops-moa-form{justify-items:stretch} /* the dialog sits inside the card, whose .ops-pad left-aligns its children */
+.ops-oc-moa h2:focus{outline:none}
