@@ -9,6 +9,7 @@ import { manilaDate, OwnerStatus, protectionView } from './operations-owner-chip
 import { SkeletonPage } from './operations-skeleton';
 import DetailsNeeded from './operations-owner-details';
 import { RevisionModal } from './operations-owner-revision';
+import { MoaCard } from './operations-owner-moa';
 import { BorUploadModal } from './operations-owner-bor';
 import type { OwnerClientWithBor } from './operations-owner-bor';
 
@@ -149,8 +150,10 @@ export default function ClientPage({ id, initial, onBack, onChanged, now }: { id
         </section>
         <section className="ops-card ops-oc-proposal" aria-label="Proposal"><div className="ops-card-head"><h2>Proposal</h2></div><div className="ops-pad">
           {client.hasSentProposal ? <><p>Released {manilaDate(client.sentAt!)}</p><div className="ops-oc-proposal-actions"><a className="ops-btn primary" href={proposalHref} target="_blank" rel="noopener noreferrer">Open released proposal<ArrowUpRight size={15} aria-hidden="true" /></a>{client.canRequestRevision && <button ref={revisionOpener} className="ops-btn" onClick={() => setRevisionOpen(true)}>Request a revision</button>}</div><small className="ops-oc-muted">Opens in a new tab</small>
+          {(client.moa.status === 'requested' || client.moa.status === 'released') && !client.canRequestRevision && <p className="ops-oc-muted ops-oc-proposal-lock">The proposal is final once an MOA is requested.</p>}
           {openRevision && client.status === 'Revision requested' && <p className="ops-oc-note amber" role="status">Revision requested {manilaDate(openRevision.at)}. You keep this proposal until the new one is released.</p>}</>
             : <p>{heldByOther ? 'No proposal is prepared while another agent holds this client.' : closedClient ? 'No proposal: this request is closed.' : 'Your proposal isn’t ready yet. You’ll get a notification when it is released.'}</p>}</div></section>
+        <MoaCard client={client} onUpdated={next => { setClient({ ...client, ...next }); onChanged(); }} />
         {client.revisionRequests.length > 0 && <section className="ops-card ops-oc-revisions" aria-label="Revision requests"><div className="ops-card-head"><h2>Revision requests <span className="ops-count">{client.revisionRequests.length}</span></h2></div><div className="ops-pad">
           <ul className="ops-revision-history">{client.revisionRequests.map(r => <li key={r.id}><b>{r.items.map(i => i.key === 'template' && r.template ? i.label + ': ' + r.template : i.label).join(', ')}</b><span>{r.note}</span>
             <small>{r.status === 'lapsed' ? 'Asked ' + manilaDate(r.at) + ' · not carried out, the client is no longer protected' : r.status === 'open' ? 'Open since ' + manilaDate(r.at) + ' · waiting for the new version' : r.status === 'closed' ? 'Asked ' + manilaDate(r.at) + ' · closed without changes ' + manilaDate(r.doneAt || r.at) : 'Asked ' + manilaDate(r.at) + ' · done ' + manilaDate(r.doneAt || r.at)}</small>{r.status === 'closed' && r.closedReason && <small className="ops-revision-closed">Franchising’s reason: {r.closedReason}</small>}</li>)}</ul></div></section>}

@@ -7,17 +7,17 @@ import { api } from './operations-common';
 export type OwnerTemplate = { id: string; name: string; family: string; variant: string; description: string };
 
 /** Loads GET my-templates once when `enabled`; `retry` loads it again after a failure. */
-export function useOwnerTemplates(enabled = true) {
+export function useOwnerTemplates(enabled = true, route = 'my-templates') {
   const [templates, setTemplates] = useState<OwnerTemplate[] | null>(null), [error, setError] = useState(''), [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => { setError(''); setAttempt(n => n + 1); }, []);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    api<{ templates: OwnerTemplate[] }>('my-templates')
+    api<{ templates: OwnerTemplate[] }>(route)
       .then(r => { if (active) setTemplates(r.templates); })
       .catch(e => { if (!active) return; const status = (e as { status?: number }).status; setError(!status || status >= 500 || status === 401 ? 'We couldn’t load the templates. Please try again.' : (e as Error).message); });
     return () => { active = false; };
-  }, [enabled, attempt]);
+  }, [enabled, attempt, route]);
   return { templates, error, retry };
 }
 
@@ -26,9 +26,9 @@ export function useOwnerTemplates(enabled = true) {
  * `allowNone` renders a separate "No preference" option above the family chips (Submit inquiry).
  * `currentTemplateId` starts on that template's family and marks its card "Current" and disabled (Request a revision).
  */
-export function OwnerTemplatePicker({ templates, error, onRetry, value, onChange, legend, hint, allowNone = false, currentTemplateId, disabled = false, invalid = false }: {
+export function OwnerTemplatePicker({ templates, error, onRetry, value, onChange, legend, hint, allowNone = false, noneLabel = 'No preference', noneHint = 'Franchising chooses the template.', currentTemplateId, disabled = false, invalid = false }: {
   templates: OwnerTemplate[] | null; error?: string; onRetry?: () => void; value: string; onChange: (id: string) => void;
-  legend: string; hint?: string; allowNone?: boolean; currentTemplateId?: string | null; disabled?: boolean; invalid?: boolean;
+  legend: string; hint?: string; allowNone?: boolean; noneLabel?: string; noneHint?: string; currentTemplateId?: string | null; disabled?: boolean; invalid?: boolean;
 }) {
   const name = useId(), hintId = useId();
   const [chosenFamily, setChosenFamily] = useState('');
@@ -64,10 +64,10 @@ export function OwnerTemplatePicker({ templates, error, onRetry, value, onChange
         <label className={'ops-oc-picker-card none' + (value === '' ? ' selected' : '')}>
           <input className="sr-only" type="radio" name={name} value="" checked={value === ''} disabled={disabled} onChange={() => onChange('')} />
           <span className="ops-oc-picker-card-head">
-            <b>No preference</b>
+            <b>{noneLabel}</b>
             {value === '' && <span className="ops-oc-picker-check" aria-hidden="true"><Check size={13} /></span>}
           </span>
-          <small>Franchising chooses the template.</small>
+          <small>{noneHint}</small>
         </label>
       )}
       {groups.length > 0 && <>

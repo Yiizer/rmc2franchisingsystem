@@ -297,3 +297,10 @@
 .ops-oc-bor-approved{align-items:center}
 .ops-bor-form .ops-file-row{margin:4px 0}
 @media(max-width:760px){.ops-oc-bor .ops-pad{justify-items:stretch}.ops-oc-bor .ops-btn{width:100%;justify-content:center;min-height:44px}}
+/* MOA card (owner portal) */
+.ops-oc-moa .ops-pad{display:grid;gap:10px;justify-items:start}
+.ops-oc-moa .ops-pad p,.ops-oc-moa .ops-pad small{margin:0}
+.ops-oc-moa-line{font-weight:600}
+.ops-oc-moa .ops-oc-note{overflow-wrap:anywhere}
+.ops-oc-proposal-lock{overflow-wrap:anywhere}
+.ops-moa-form input[type=date]{max-width:100%;min-width:0}
