@@ -163,10 +163,17 @@ let noticeHook:NoticeHook|undefined;
 export const setNoticeHook=(hook:NoticeHook)=>{noticeHook=hook;};
 /** For notices written directly (not through notify), e.g. protection reminders. */
 export async function emitNotice(notice:Notice,clientName:string){if(!noticeHook)return;noticeHook(notice,clientName,new Set((await allUsers()).filter(isOwnerScoped).map(person=>person.id)));}
+async function templateOverrides():Promise<CatalogTemplate[]> { return (await db.all<{data:string}>('SELECT data FROM template_overrides')).map(row=>JSON.parse(row.data) as CatalogTemplate); }
+/** Proposal templates only; MOA templates are in moaCatalog(). */
 export async function catalog():Promise<CatalogTemplate[]> { const file=resourceFile('catalog.json');const base:CatalogTemplate[]=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):[];
-  const overrides=(await db.all<{data:string}>('SELECT data FROM template_overrides')).map(row=>JSON.parse(row.data) as CatalogTemplate);
+  const overrides=await templateOverrides();
   const merged=new Map(base.map(template=>[template.id,{...template,active:['D091','D092','D093'].includes(template.sourceId)?false:template.active}]));
   for(const template of overrides)merged.set(template.id,template);
+  return [...merged.values()].filter(template=>template.kind!=='moa'); }
+/** MOA templates: the imported moa-catalog.json merged with the Head's published MOA overrides. */
+export async function moaCatalog():Promise<CatalogTemplate[]> { const file=resourceFile('moa-catalog.json');const base:CatalogTemplate[]=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):[];
+  const merged=new Map(base.map(template=>[template.id,template]));
+  for(const template of await templateOverrides())if(template.kind==='moa')merged.set(template.id,template);
   return [...merged.values()]; }
 
 // Demo staff and sample inquiries. Pure data: the SQLite (sync, at open) and Postgres (async, ensureReady) writers below share it.

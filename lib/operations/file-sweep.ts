@@ -1,4 +1,4 @@
-import { catalog, db, jsonParam } from './database';
+import { catalog, db, jsonParam, moaCatalog } from './database';
 import { AppError } from './errors';
 import { deleteQuietly, files } from './file-store';
 import { securityEvent } from './accounts';
@@ -59,7 +59,9 @@ async function databaseText(): Promise<string> {
     for (const row of await db.all<{ v: string | null }>('SELECT ' + expr + ' AS v FROM ' + quote(table) + ' WHERE ' + quote(column) + ' IS NOT NULL' + own, ...(own ? [SETTINGS_KEY] : []))) if (row.v) parts.push(row.v);
   }
   // The supplied templates are listed in resources/catalog.json, not in the database: their source hashes count too.
-  parts.push(JSON.stringify(await catalog()));
+  // MOA templates are listed separately. MOA drafts and released PDFs (moa.generated, moa.submissions[].generated) live in the
+  // inquiries table's JSON, which is scanned above, so they are referenced like proposal files.
+  parts.push(JSON.stringify(await catalog()),JSON.stringify(await moaCatalog()));
   return parts.join('\n').toLowerCase();
 }
 

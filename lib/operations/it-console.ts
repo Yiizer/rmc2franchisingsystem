@@ -1,4 +1,4 @@
-import { AppError, allUsers, catalog, db } from './database';
+import { AppError, allUsers, catalog, db, moaCatalog } from './database';
 import { healthRows, type HealthRow, type HealthService } from './health-log';
 import { ALERT_TITLES } from './app-alerts';
 import { canSeeItConsole } from './permissions';
@@ -264,7 +264,7 @@ async function findSpike(perHour: number[], rows: HealthRow[], now: number) {
     const time = manilaClock(Date.parse(change.at));
     if (change.ref === 'divisions') label = `The spike at ${at} started right after the division list was changed at ${time}.`;
     else if (change.ref === 'organizations') label = `The spike at ${at} started right after the organization list was changed at ${time}.`;
-    else { const template = (await catalog().catch(() => [])).find(item => item.id === change.ref); label = `The spike at ${at} started right after the template "${template?.name || change.ref}" was published at ${time}.`; }
+    else { const template = ([...await catalog().catch(() => []), ...await moaCatalog().catch(() => [])]).find(item => item.id === change.ref); label = `The spike at ${at} started right after the template "${template?.name || change.ref}" was published at ${time}.`; }
   }
   return { hour, label };
 }
@@ -305,7 +305,7 @@ function sentence(event: Event, viewer: Staff, names: Names, templates: Map<stri
 }
 /** Each event with its plain sentence (`text`) and the stored action, addresses masked in both. */
 async function plainEvents(events: Event[], viewer: Staff, names: Names) {
-  const templates = new Map<string, string>(events.some(event => / template /.test(event.action)) ? (await catalog().catch(() => [])).map(item => [item.id, item.name]) : []);
+  const templates = new Map<string, string>(events.some(event => / template /.test(event.action)) ? ([...await catalog().catch(() => []), ...await moaCatalog().catch(() => [])]).map(item => [item.id, item.name]) : []);
   return events.map(event => { const action = maskEmail(event.action); return { at: event.at, actorId: event.actor_id, actor: nameOf(names, event.actor_id), text: maskEmail(sentence(event, viewer, names, templates) || action), action }; });
 }
 
