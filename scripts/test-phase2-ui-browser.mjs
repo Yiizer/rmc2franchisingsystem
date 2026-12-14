@@ -231,9 +231,13 @@ try {
   await hp.locator('.ops-shell-sidebar').getByRole('button', { name: 'Users & Roles' }).click();
   await hp.getByRole('heading', { name: /Users & roles/i }).waitFor();
   await hp.getByText('Create accounts and set roles. Admin accounts are managed by IT.').waitFor();
-  const roleOptions = await hp.getByLabel('Role for Division Head').locator('option').allInnerTexts();
+  // Users & Roles redesign (PO 2026-12-14): role, division and phone are edited in the Edit dialog.
+  await hp.locator('.ops-acct').filter({ has: hp.getByText('Division Head', { exact: true }).first() }).first().getByRole('button', { name: /Edit/ }).click();
+  const editDialog = hp.getByRole('dialog', { name: 'Edit Division Head' });
+  const roleOptions = await editDialog.getByLabel('Role for Division Head').locator('option').allInnerTexts();
   assert.deepEqual(roleOptions, ['Head', 'Supervisor', 'Employee', 'Division Head', 'SOA']);
-  await hp.getByLabel('Division for Division Head').waitFor();
+  await editDialog.getByLabel('Division for Division Head').waitFor();
+  await editDialog.getByRole('button', { name: 'Cancel' }).click();
   assert.equal(await hp.getByText('Can approve').count(), 0);
   await hp.getByRole('button', { name: 'Create account' }).click();
   const create = hp.getByRole('dialog', { name: 'Create staff account' });

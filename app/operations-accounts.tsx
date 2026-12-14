@@ -1,6 +1,6 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, KeyRound, LockOpen } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, KeyRound, LockOpen, Pencil, Search, UserCheck, UserX } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Staff } from '@/lib/operations/types';
 import { useDivisionNames } from './use-division-names';
@@ -9,10 +9,14 @@ import { api, initials, Modal, PasswordInput } from './operations-common';
 import { useItApi } from './it-console-api';
 import { CreateAccount } from './operations-administration';
 import './operations-report-queue.css';
+import './operations-accounts.css';
 
 export const ROLE_LABEL: Record<Staff['role'], string> = { Head: 'Head', Supervisor: 'Supervisor', Employee: 'Employee', DivisionHead: 'Division Head', SOA: 'SOA', Admin: 'Admin' };
 const HEAD_ROLES: Staff['role'][] = ['Head', 'Supervisor', 'Employee', 'DivisionHead', 'SOA'];
 const approver = (role: Staff['role']) => role === 'Head' || role === 'Supervisor';
+/** The `users` route's required fields, as stored. canApprove is kept as it is (a Supervisor may be non-approving); the server
+ * keeps the stored division, position and phone when they are left out. */
+const accountPayload = (person: Staff) => ({ id: person.id, active: person.active, role: person.role, canApprove: person.canApprove });
 
 function ResetPassword({ target, onClose }: { target: Staff; onClose: () => void }) {
   const [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [done, setDone] = useState<{ user: Staff; temporaryPassword: string } | null>(null);
@@ -32,35 +36,87 @@ function useUnlock() {
   return { busy, unlock: async (person: Staff) => { setBusy(person.id); try { await request('unlock-account', { userId: person.id }); toast.success('Sign-in unlocked for ' + person.name); } catch (e) { toast.error((e as Error).message); } finally { setBusy(''); } } };
 }
 
-/** Head: edit role, division, phone, status. */
-function UserEditor({ person, me, onRefresh, onReset }: { person: Staff; me: Staff; onRefresh: () => Promise<void>; onReset: (p: Staff) => void }) {
+/** Head: role, division, position and phone. Deactivating is its own action (AccountStatusDialog), not a field here.
+ * A role change asks for the Head's own password (checked on the server). */
+function EditAccount({ person, me, onClose, onRefresh }: { person: Staff; me: Staff; onClose: () => void; onRefresh: () => Promise<void> }) {
   const divisionNames = useDivisionNames(); // a person already in a deleted division keeps it listed
-  const [role, setRole] = useState(person.role), [active, setActive] = useState(person.active), [division, setDivision] = useState(person.division || ''), [phone, setPhone] = useState(person.phone || ''), [position, setPosition] = useState(person.position || ''), [busy, setBusy] = useState(false);
-  const { busy: unlocking, unlock } = useUnlock();
+  const [role, setRole] = useState(person.role), [division, setDivision] = useState(person.division || ''), [phone, setPhone] = useState(person.phone || ''), [position, setPosition] = useState(person.position || '');
+  const [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const self = person.id === me.id, owner = isOwnerScoped({ role }), needDivision = owner && !division;
-  const changed = role !== person.role || active !== person.active || (division || '') !== (person.division || '') || (phone || '') !== (person.phone || '') || position !== (person.position || '');
-  // A role change or deactivation asks for the Head's own password (checked on the server).
-  const sensitive = role !== person.role || active !== person.active, [confirmPassword, setConfirmPassword] = useState('');
-  async function save() {
-    setBusy(true);
-    try { await api('users', { id: person.id, active, role, canApprove: approver(role), division: owner ? division : null, position, phone: phone.trim() || null, ...(sensitive ? { currentPassword: confirmPassword } : {}) }); setConfirmPassword(''); await onRefresh(); toast.success('Staff account saved'); }
-    catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  const roleChanged = role !== person.role;
+  const changed = roleChanged || (owner && division !== (person.division || '')) || phone.trim() !== (person.phone || '') || position.trim() !== (person.position || '');
+  async function save(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true); setError('');
+    try {
+      await api('users', { ...accountPayload(person), role, canApprove: roleChanged ? approver(role) : person.canApprove, division: owner ? division : null, position: position.trim(), phone: phone.trim() || null, ...(roleChanged ? { currentPassword: password } : {}) });
+      await onRefresh(); toast.success(person.name + '’s account saved'); onClose();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
-  return <div className="ops-user-row"><span className="ops-avatar">{initials(person.name)}</span>
-    <div><b>{person.name}</b><small>{person.email}</small><small>{person.username ? '@' + person.username : ''}</small></div>
-    <div className="ops-user-extra">
-      <select aria-label={'Role for ' + person.name} value={role} disabled={self} onChange={e => setRole(e.target.value as Staff['role'])}>{HEAD_ROLES.map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
-      {owner && <select aria-label={'Division for ' + person.name} value={division} required aria-invalid={needDivision} onChange={e => setDivision(e.target.value)}><option value="">Choose a division…</option>{[...new Set([...divisionNames, ...(person.division ? [person.division] : [])])].map(d => <option key={d}>{d}</option>)}</select>}
-      <input aria-label={'Position for ' + person.name} value={position} maxLength={200} placeholder="Position" onChange={e => setPosition(e.target.value)} />
-      <input aria-label={'Phone for ' + person.name} type="tel" value={phone} maxLength={40} placeholder="Phone (optional)" onChange={e => setPhone(e.target.value)} />
+  return <Modal title={'Edit ' + person.name} onClose={() => { if (!busy) onClose(); }}>
+    <form className="ops-pad ops-acct-form" onSubmit={save}>
+      <p className="ops-acct-form-who">{person.email}{person.username ? ' · @' + person.username : ''}</p>
+      <label>Role<select aria-label={'Role for ' + person.name} value={role} disabled={self || busy} onChange={e => setRole(e.target.value as Staff['role'])}>{HEAD_ROLES.map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></label>
+      {self && <p className="ops-user-locked">You can’t change your own role.</p>}
+      {owner && <label>Division<select aria-label={'Division for ' + person.name} value={division} required aria-invalid={needDivision} disabled={busy} onChange={e => setDivision(e.target.value)}><option value="">Choose a division…</option>{[...new Set([...divisionNames, ...(person.division ? [person.division] : [])])].map(d => <option key={d}>{d}</option>)}</select></label>}
+      <label>Position<input aria-label={'Position for ' + person.name} value={position} maxLength={200} disabled={busy} onChange={e => setPosition(e.target.value)} /></label>
+      <label>Phone (optional)<input aria-label={'Phone for ' + person.name} type="tel" value={phone} maxLength={40} disabled={busy} onChange={e => setPhone(e.target.value)} /></label>
+      {roleChanged && <label>Your password, to confirm the role change<PasswordInput autoComplete="current-password" value={password} maxLength={200} disabled={busy} onChange={e => setPassword(e.target.value)} /></label>}
+      <p className="ops-acct-note">Saving signs {self ? 'you' : 'them'} out everywhere, so the change applies at the next sign-in.</p>
+      {error && <p role="alert" className="ops-client-error">{error}</p>}
+      <div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button><button className="ops-btn primary" disabled={busy || !changed || needDivision || (roleChanged && !password)}>{busy ? 'Saving…' : 'Save changes'}</button></div>
+    </form>
+  </Modal>;
+}
+
+/** Head: deactivate or reactivate one account. Both need the Head's own password (the server checks it again). */
+function AccountStatusDialog({ person, onClose, onDone, onRefresh }: { person: Staff; onClose: () => void; onDone: () => void; onRefresh: () => Promise<void> }) {
+  const deactivate = person.active, [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  async function submit(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true); setError('');
+    try {
+      await api('users', { ...accountPayload(person), active: !deactivate, currentPassword: password });
+      await onRefresh(); toast.success(deactivate ? person.name + ' is deactivated. Find the account under Deactivated.' : person.name + ' can sign in again.'); onDone();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  return <Modal title={(deactivate ? 'Deactivate ' : 'Reactivate ') + person.name + '?'} onClose={() => { if (!busy) onClose(); }}>
+    <form className="ops-pad ops-acct-form" onSubmit={submit}>
+      <ul className="ops-acct-effects">{deactivate
+        ? <><li>They are signed out everywhere and can’t sign in.</li><li>Phone alerts on their devices stop.</li><li>Their inquiries, history and records stay. You can reactivate the account at any time.</li></>
+        : <><li>They can sign in again with their current password.</li><li>Their role stays {ROLE_LABEL[person.role]}{person.division ? ' · ' + person.division : ''}. Reset the password afterwards if they no longer know it.</li></>}</ul>
+      <label>Your password<PasswordInput autoComplete="current-password" value={password} required maxLength={200} disabled={busy} onChange={e => setPassword(e.target.value)} /></label>
+      {error && <p role="alert" className="ops-client-error">{error}</p>}
+      <div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button>
+        <button className={'ops-btn ' + (deactivate ? 'danger' : 'primary')} disabled={busy || !password}>{busy ? (deactivate ? 'Deactivating…' : 'Reactivating…') : (deactivate ? 'Deactivate account' : 'Reactivate account')}</button></div>
+    </form>
+  </Modal>;
+}
+
+type Dialog = { kind: 'edit' | 'status' | 'reset'; person: Staff } | null;
+
+/** One account in the list. The Head gets Edit / Reset password / Unlock / Deactivate on active accounts and Reactivate on
+ * deactivated ones; an Admin (outside the IT console) gets Reset password and Unlock where the server allows them: Employee
+ * accounts only for a reset, anyone except the Head and other Admins for an unlock. */
+function AccountRow({ person, me, head, onOpen }: { person: Staff; me: Staff; head: boolean; onOpen: (dialog: Dialog) => void }) {
+  const { busy, unlock } = useUnlock();
+  const self = person.id === me.id;
+  const canReset = head ? !self && canResetPassword(me) : person.role === 'Employee';
+  const canUnlock = head ? !self && canResetPassword(me) : person.role !== 'Head' && person.role !== 'Admin';
+  const detail = [person.position, person.division && !person.position?.includes(person.division) ? person.division : ''].filter(Boolean).join(' · ');
+  return <li className={'ops-acct' + (person.active ? '' : ' is-off')}>
+    <span className="ops-avatar" aria-hidden="true">{initials(person.name)}</span>
+    <div className="ops-acct-who"><b>{person.name}{self && <span className="ops-acct-you">You</span>}</b><small>{person.email}{person.username ? ' · @' + person.username : ''}</small></div>
+    <div className="ops-acct-role"><span className="ops-acct-chip">{ROLE_LABEL[person.role]}</span>{detail && <small title={detail}>{detail}</small>}</div>
+    <span className={'ops-acct-status ' + (person.active ? 'is-on' : 'is-off')}>{person.active ? <><i aria-hidden="true" />Active</> : <><UserX size={13} aria-hidden="true" />Deactivated</>}</span>
+    <div className="ops-acct-actions">{person.active ? <>
+      {head && <button type="button" className="ops-btn" onClick={() => onOpen({ kind: 'edit', person })}><Pencil size={14} aria-hidden="true" />Edit<span className="sr-only"> {person.name}</span></button>}
+      {(head ? canReset : true) && <button type="button" className="ops-btn" disabled={!canReset} title={canReset ? undefined : 'Ask the Head to reset this account.'} aria-label={'Reset password for ' + person.name} onClick={() => onOpen({ kind: 'reset', person })}><KeyRound size={14} aria-hidden="true" />Reset password</button>}
+      {(head ? canUnlock : true) && <button type="button" className="ops-btn" disabled={!canUnlock || busy === person.id} title={canUnlock ? undefined : 'Ask the Head to unlock this account.'} aria-label={'Unlock ' + person.name} onClick={() => void unlock(person)}><LockOpen size={14} aria-hidden="true" />{busy === person.id ? 'Unlocking…' : 'Unlock'}</button>}
+      {head && !self && <button type="button" className="ops-btn danger" onClick={() => onOpen({ kind: 'status', person })}><UserX size={14} aria-hidden="true" />Deactivate<span className="sr-only"> {person.name}</span></button>}
+    </> : head
+      ? <button type="button" className="ops-btn" onClick={() => onOpen({ kind: 'status', person })}><UserCheck size={14} aria-hidden="true" />Reactivate<span className="sr-only"> {person.name}</span></button>
+      : <small className="ops-acct-note">The Head can reactivate this account.</small>}
     </div>
-    <label className="ops-check"><input type="checkbox" checked={active} disabled={self} onChange={e => setActive(e.target.checked)} />Active</label>
-    {self && <span className="ops-user-locked">You can’t change your own role.</span>}
-    {needDivision && <span className="ops-user-hint" role="alert">Choose a division.</span>}
-    <div className="ops-user-extra">{sensitive && <PasswordInput aria-label={'Your password to confirm the change for ' + person.name} placeholder="Your password to confirm" autoComplete="current-password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} />}<button className="ops-btn" disabled={busy || !changed || needDivision || (sensitive && !confirmPassword)} onClick={() => void save()}>Save</button>
-      {!self && canResetPassword(me) && <button className="ops-btn" onClick={() => onReset(person)}><KeyRound size={14} aria-hidden="true" />Reset password</button>}
-      {!self && canResetPassword(me) && <button className="ops-btn" disabled={unlocking === person.id} onClick={() => void unlock(person)}><LockOpen size={14} aria-hidden="true" />Unlock</button>}</div>
-  </div>;
+  </li>;
 }
 
 /** Admin (the IT console's Accounts screen): one table row per account with Reset password and Unlock, shown only where the
@@ -73,7 +129,7 @@ function AdminRow({ person, onReset, focus }: { person: Staff; onReset: (p: Staf
     <td><span className="it-person"><span className="it-avatar" aria-hidden="true">{initials(person.name)}</span><b>{person.name}</b></span></td>
     <td className="it-none">{person.username || person.id}</td>
     <td>{ROLE_LABEL[person.role]}{person.division ? ' · ' + person.division : ''}</td>
-    <td className={person.active ? undefined : 'it-none'}>{person.active ? 'Active' : 'Inactive'}</td>
+    <td className={person.active ? undefined : 'it-none'}>{person.active ? 'Active' : 'Deactivated'}</td>
     <td className="it-act"><span className="it-row-actions">
       {canReset && <button type="button" className="it-btn is-sm" aria-label={'Reset password for ' + person.name} onClick={() => onReset(person)}><KeyRound aria-hidden="true" />Reset password</button>}
       {canUnlock && <button type="button" className="it-btn is-sm" disabled={busy === person.id} aria-label={'Unlock ' + person.name} onClick={() => void unlock(person)}><LockOpen aria-hidden="true" />{busy === person.id ? 'Unlocking…' : 'Unlock'}</button>}
@@ -81,33 +137,56 @@ function AdminRow({ person, onReset, focus }: { person: Staff; onReset: (p: Staf
   </tr>;
 }
 
-/** Admin outside the IT console: read-only list with Reset password and Unlock. The server lets an Admin reset Employee accounts only and unlock anyone except the Head and other Admins. */
-function StaffAdminRow({ person, onReset }: { person: Staff; onReset: (p: Staff) => void }) {
-  const { busy, unlock } = useUnlock();
-  const canReset = person.role === 'Employee', canUnlock = person.role !== 'Head' && person.role !== 'Admin';
-  return <div className="ops-user-row"><span className="ops-avatar">{initials(person.name)}</span>
-    <div><b>{person.name}</b><small>{person.email}</small></div>
-    <span>{ROLE_LABEL[person.role]}{person.division ? ' · ' + person.division : ''}</span>
-    <span>{person.active ? 'Active' : 'Inactive'}</span>
-    <div className="ops-user-extra"><button className="ops-btn" disabled={!canReset} aria-label={'Reset password for ' + person.name} title={canReset ? undefined : 'Ask the Head to reset this account.'} onClick={() => onReset(person)}><KeyRound size={14} aria-hidden="true" />Reset password</button>
-      <button className="ops-btn" disabled={!canUnlock || busy === person.id} aria-label={'Unlock ' + person.name} title={canUnlock ? undefined : 'Ask the Head to unlock this account.'} onClick={() => void unlock(person)}><LockOpen size={14} aria-hidden="true" />Unlock</button></div>
-    {!canReset && <span className="ops-user-locked">Ask the Head to reset this account.</span>}
-  </div>;
-}
+type View = 'active' | 'off';
+const VIEWS: [View, string][] = [['active', 'Active'], ['off', 'Deactivated']];
+const byName = (a: Staff, b: Staff) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
 /** `inConsole` (the IT console's People › Reset a password, an Admin): a console table of Employees only (the accounts an Admin
- * may reset), under the console's own heading and the line about the Head's notice; `focus` marks one account. */
+ * may reset), under the console's own heading and the line about the Head's notice; `focus` marks one account.
+ * Elsewhere (PO 2026-12-14): Active and Deactivated accounts are two tabs, so a deactivated account is never mistaken for a
+ * working one; search and a role filter narrow the list. */
 export default function UsersAndRoles({ user, users, onRefresh, inConsole = false, focus }: { user: Staff; users: Staff[]; onRefresh: () => Promise<void>; inConsole?: boolean; focus?: string }) {
-  const [reset, setReset] = useState<Staff | null>(null);
-  const head = canManageAccounts(user), list = head ? users.filter(p => p.role !== 'Admin') : users;
+  const [dialog, setDialog] = useState<Dialog>(null), [view, setView] = useState<View>('active'), [query, setQuery] = useState(''), [role, setRole] = useState<'' | Staff['role']>('');
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const head = canManageAccounts(user), list = useMemo(() => (head ? users.filter(p => p.role !== 'Admin') : users).slice().sort(byName), [head, users]);
+  const counts = { active: list.filter(p => p.active).length, off: list.filter(p => !p.active).length };
+  const needle = query.trim().toLowerCase(), roles = [...new Set(list.map(p => p.role))];
+  const roleShown = role && roles.includes(role) ? role : ''; // the last account of that role may have changed role
+  const shown = list.filter(p => (view === 'active') === p.active && (!roleShown || p.role === roleShown) && (!needle || [p.name, p.email, p.username || '', p.position || '', p.division || ''].some(v => v.toLowerCase().includes(needle))));
   if (inConsole && !head) return <div className="it-page">
     <div className="it-scroll-x"><table className="it-table it-rows" aria-label="Employee accounts">
       <thead><tr><th scope="col">Name</th><th scope="col">Username</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
-      <tbody>{list.filter(p => p.role === 'Employee').map(p => <AdminRow key={p.id} person={p} onReset={setReset} focus={p.id === focus} />)}</tbody>
+      <tbody>{list.filter(p => p.role === 'Employee').map(p => <AdminRow key={p.id} person={p} onReset={person => setDialog({ kind: 'reset', person })} focus={p.id === focus} />)}</tbody>
     </table></div>
-    {reset && <ResetPassword target={reset} onClose={() => setReset(null)} />}
+    {dialog?.kind === 'reset' && <ResetPassword target={dialog.person} onClose={() => setDialog(null)} />}
   </div>;
+  const onTabKey = (event: React.KeyboardEvent, index: number) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? VIEWS.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : VIEWS.length - 1)) % VIEWS.length;
+    setView(VIEWS[next][0]); tabs.current[next]?.focus();
+  };
+  const filtered = Boolean(needle || roleShown);
   return <><div className="ops-heading"><div><h1>Users &amp; roles</h1><p>{head ? 'Create accounts and set roles. Admin accounts are managed by IT.' : 'Reset a password or unlock an account in an emergency. Role changes are made by the Head.'}</p></div>{head && <CreateAccount onRefresh={onRefresh} />}</div>
-    <section className="ops-card ops-admin-users" aria-label="Accounts">{list.map(p => head ? <UserEditor key={p.id + p.role + p.active + (p.division || '') + (p.phone || '')} person={p} me={user} onRefresh={onRefresh} onReset={setReset} /> : <StaffAdminRow key={p.id} person={p} onReset={setReset} />)}</section>
-    {reset && <ResetPassword target={reset} onClose={() => setReset(null)} />}</>;
+    <section className="ops-card ops-accounts" aria-label="Accounts">
+      <div className="ops-acct-bar">
+        <div className="ops-acct-tabs" role="tablist" aria-label="Account status">{VIEWS.map(([key, label], i) => <button key={key} ref={el => { tabs.current[i] = el; }} id={'ops-acct-tab-' + key} type="button" role="tab" aria-selected={view === key} aria-controls="ops-acct-panel" tabIndex={view === key ? 0 : -1} className={view === key ? 'active' : ''} onKeyDown={e => onTabKey(e, i)} onClick={() => setView(key)}>
+          {key === 'off' ? <UserX size={15} aria-hidden="true" /> : <UserCheck size={15} aria-hidden="true" />}{label}<span className="ops-acct-count">{counts[key]}</span></button>)}</div>
+        <div className="ops-acct-filters">
+          <label className="ops-acct-search"><Search size={15} aria-hidden="true" /><span className="sr-only">Search accounts</span><input type="search" value={query} maxLength={100} placeholder="Search name, email or username" onChange={e => setQuery(e.target.value)} /></label>
+          <label className="ops-acct-role-filter"><span className="sr-only">Filter by role</span><select value={roleShown} onChange={e => setRole(e.target.value as '' | Staff['role'])}><option value="">All roles</option>{HEAD_ROLES.concat('Admin').filter(r => roles.includes(r)).map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></label>
+        </div>
+      </div>
+      <div id="ops-acct-panel" role="tabpanel" aria-labelledby={'ops-acct-tab-' + view}>
+        {view === 'off' && counts.off > 0 && <p className="ops-acct-banner"><UserX size={15} aria-hidden="true" />These accounts can’t sign in. Their records and history are kept.{head ? ' Reactivate an account to let the person sign in again.' : ''}</p>}
+        {shown.length ? <ul className="ops-acct-list">{shown.map(p => <AccountRow key={p.id} person={p} me={user} head={head} onOpen={setDialog} />)}</ul>
+          : <div className="ops-acct-empty" role="status">{filtered
+            ? <><b>No {view === 'off' ? 'deactivated' : 'active'} accounts match.</b><button type="button" className="ops-link" onClick={() => { setQuery(''); setRole(''); }}>Clear search and filter</button></>
+            : view === 'off' ? <><b>No deactivated accounts.</b><span>When an account is deactivated, it moves here.</span></> : <b>No active accounts.</b>}</div>}
+      </div>
+    </section>
+    {dialog?.kind === 'reset' && <ResetPassword target={dialog.person} onClose={() => setDialog(null)} />}
+    {dialog?.kind === 'edit' && <EditAccount key={dialog.person.id} person={dialog.person} me={user} onClose={() => setDialog(null)} onRefresh={onRefresh} />}
+    {dialog?.kind === 'status' && <AccountStatusDialog key={dialog.person.id} person={dialog.person} onClose={() => setDialog(null)} onRefresh={onRefresh}
+      onDone={() => { setDialog(null); requestAnimationFrame(() => tabs.current[VIEWS.findIndex(([key]) => key === view)]?.focus()); }} />}</>;
 }

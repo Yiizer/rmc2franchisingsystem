@@ -603,3 +603,9 @@ Format: **Decision** — why — where it applies.
   - Ñ and accented letters becoming `_` in download names.
   - A version-history view for MOA templates.
   - Whether the Division Head is told when they file on an SOA's behalf.
+
+## 2026-12-14: Monitoring for Supervisors; Users & Roles redesign
+
+- **Supervisors no longer see Time per employee.** The PO asked to remove it if Zeo Enorasa (a Supervisor) has a Monitoring tab, and Zeo does. Read as a role rule: Supervisors keep the Monitoring totals, trend, busiest day and pipeline; only the Head sees per-employee time. The server sends Supervisors no timing rows, the employee detail answers 403, and their PDF export leaves the table out. Built by Antigravity, reviewed by Claude. If the PO meant "hide rows whose time is zero", this is cheap to switch.
+- **Users & Roles has Active and Deactivated tabs** (PO: "no clear distinction if the account is no longer active"). A deactivated account appears only under Deactivated, labelled "Deactivated", with only a Reactivate action. Deactivate and Reactivate are their own confirmations with the Head's password; the old "Active" tick box in the row is gone. Edit (role, division, position, phone) moved to a dialog. Search and a role filter were added. No server change. Built by Claude, reviewed by Antigravity (5 Important findings, all confirmed and fixed, including one that would have made a non-approving Supervisor an approver on any save).
+- **Not changed:** the Division Head's "My team" screen (SOA deactivation) keeps its current layout. Ask the PO whether it should get the same tabs.

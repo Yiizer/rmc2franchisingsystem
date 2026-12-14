@@ -1,0 +1,62 @@
+/* Users & Roles (PO 2026-12-14): Active and Deactivated tabs, search, role filter, one clear row per account.
+   Colours are the --ops-* semantic tokens only, so dark mode follows without new --dk-* values. */
+.ops-app .ops-card.ops-accounts{padding:0;overflow:hidden}
+.ops-acct-bar{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:var(--ops-space-3) var(--ops-space-4);padding:var(--ops-space-3) var(--ops-space-4) 0;border-bottom:1px solid var(--ops-line)}
+.ops-acct-tabs{display:flex;gap:var(--ops-space-1)}
+.ops-acct-tabs button{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 var(--ops-space-3);background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;font:inherit;font-size:var(--ops-text);color:var(--ops-muted);cursor:pointer;transition:none}
+.ops-acct-tabs button:hover{color:var(--ops-ink)}
+.ops-acct-tabs button.active{color:var(--ops-navy);font-weight:600;border-bottom-color:var(--ops-action)}
+.ops-acct-count{min-width:22px;padding:1px 7px;border-radius:999px;background:var(--ops-info-tint);color:var(--ops-muted);font-size:var(--ops-text-xs);font-weight:600;text-align:center}
+.ops-acct-tabs button.active .ops-acct-count{background:var(--ops-navy);color:var(--ops-surface)}
+.ops-acct-filters{display:flex;gap:var(--ops-space-2);padding-bottom:var(--ops-space-3);flex-wrap:wrap}
+.ops-app .ops-acct-search{position:relative;display:block;margin:0}
+.ops-acct-search svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--ops-muted);pointer-events:none}
+.ops-app .ops-acct-search input{width:260px;min-height:36px;padding-left:32px;margin:0}
+.ops-app .ops-acct-role-filter{margin:0}
+.ops-app .ops-acct-role-filter select{min-height:36px;margin:0;width:auto;min-width:130px}
+.ops-acct-banner{display:flex;align-items:center;gap:var(--ops-space-2);margin:0;padding:10px var(--ops-space-4);background:var(--ops-info-tint);color:var(--ops-muted);font-size:var(--ops-text-sm);border-bottom:1px solid var(--ops-line)}
+.ops-acct-banner svg{flex:none}
+/* One grid for the whole list (rows are subgrids), so columns line up even on the row without Reset / Unlock / Deactivate.
+   The edge tracks are auto: a subgrid's padding is added to its edge items, and a fixed track would not grow to fit it. */
+.ops-app .ops-acct-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:auto minmax(0,1.3fr) minmax(0,1fr) auto auto;column-gap:var(--ops-space-4)}
+.ops-acct{grid-column:1/-1;display:grid;grid-template-columns:subgrid;column-gap:var(--ops-space-4);align-items:center;padding:14px var(--ops-space-4);border-bottom:1px solid var(--ops-line)}
+.ops-acct:last-child{border-bottom:0}
+.ops-acct-who,.ops-acct-role{display:grid;gap:2px;min-width:0}
+.ops-acct-who b{display:flex;align-items:center;gap:var(--ops-space-2);font-size:var(--ops-text);color:var(--ops-ink);overflow-wrap:anywhere}
+.ops-acct-who small,.ops-acct-role small{font-size:var(--ops-text-xs);color:var(--ops-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ops-acct-you{flex:none;white-space:nowrap;padding:0 6px;border-radius:999px;border:1px solid var(--ops-line);font-size:11px;font-weight:600;color:var(--ops-muted)}
+.ops-acct-chip{justify-self:start;padding:2px 8px;border-radius:var(--ops-radius-chip);border:1px solid var(--ops-line);background:var(--ops-canvas);font-size:var(--ops-text-xs);font-weight:600;color:var(--ops-ink)}
+.ops-acct-status{justify-self:start;display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:var(--ops-text-xs);font-weight:600;white-space:nowrap}
+.ops-acct-status.is-on{background:var(--ops-done-tint);color:var(--ops-done)}
+.ops-acct-status.is-on i{width:7px;height:7px;border-radius:50%;background:var(--ops-done)}
+.ops-acct-status.is-off{background:var(--ops-info-tint);color:var(--ops-muted);border:1px dashed var(--ops-line)}
+.ops-acct-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.ops-app .ops-acct-actions .ops-btn{min-height:32px;padding:0 10px;font-size:var(--ops-text-sm);gap:5px}
+.ops-acct-note{font-size:var(--ops-text-xs);color:var(--ops-muted);margin:0}
+/* A deactivated row reads as switched off: muted avatar and name, but text keeps AA contrast (no opacity on text). */
+.ops-acct.is-off{background:var(--ops-canvas)}
+.ops-acct.is-off .ops-avatar{background:var(--ops-info-tint);color:var(--ops-muted)}
+.ops-acct.is-off .ops-acct-who b{color:var(--ops-muted);font-weight:600}
+.ops-acct-empty{display:grid;justify-items:center;gap:6px;padding:var(--ops-space-8) var(--ops-space-4);text-align:center;color:var(--ops-muted);font-size:var(--ops-text-sm)}
+.ops-acct-empty b{color:var(--ops-ink);font-size:var(--ops-text)}
+/* Dialogs */
+.ops-acct-form{display:grid;gap:var(--ops-space-3)}
+.ops-acct-form label{display:grid;gap:4px;margin:0}
+.ops-acct-form-who{margin:0;font-size:var(--ops-text-sm);color:var(--ops-muted);overflow-wrap:anywhere}
+.ops-app .ops-acct-effects{list-style:disc;margin:0;padding-left:20px;display:grid;gap:6px;font-size:var(--ops-text-sm);color:var(--ops-ink)}
+@media(max-width:1100px){.ops-app .ops-acct-list{grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto;row-gap:0}.ops-acct{row-gap:var(--ops-space-2)}.ops-acct-actions{grid-column:2/-1;justify-content:flex-start}}
+@media(max-width:760px){
+ .ops-acct-bar{flex-direction:column;align-items:stretch}
+ .ops-acct-tabs button{flex:1;justify-content:center;min-height:44px}
+ .ops-acct-filters{display:grid;grid-template-columns:1fr}
+ .ops-app .ops-acct-role-filter select{width:100%}
+ .ops-app .ops-acct-search input{width:100%;font-size:16px;min-height:44px}
+ .ops-app .ops-acct-role-filter select{min-height:44px;font-size:16px}
+ .ops-app .ops-acct-list{display:block}
+ .ops-acct{grid-template-columns:36px minmax(0,1fr) auto;gap:6px var(--ops-space-3);align-items:start}
+ .ops-acct-role{grid-column:2/3}
+ .ops-acct-status{grid-column:3;grid-row:1}
+ .ops-acct-actions{grid-column:1/-1}
+ .ops-app .ops-acct-actions .ops-btn{min-height:44px;flex:1 1 auto;justify-content:center}
+ .ops-app .ops-acct-actions .ops-btn.danger{flex:0 1 auto}
+}

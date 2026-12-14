@@ -110,7 +110,7 @@ if(skip<2){
   // 5. Reset-password window (Head) shows a one-time password.
   page = await open(emerson, '#users-&-roles');
   await page.getByText('Judy Villaruel').first().waitFor();
-  const row = page.locator('.ops-user-row').filter({ hasText: 'Judy Villaruel' });
+  const row = page.locator('.ops-acct').filter({ hasText: 'Judy Villaruel' });
   await row.getByRole('button', { name: /Reset password/ }).click();
   await page.getByRole('dialog').locator('input[type="password"]').fill(password);
   await page.getByRole('dialog').getByRole('button', { name: /^Reset password$/ }).click();
