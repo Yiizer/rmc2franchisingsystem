@@ -80,6 +80,15 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## Monitoring for Supervisors and Users & Roles tabs 2026-12-14 (commits `98e0aad`, `c4d5ba0` on branch `portal-round`, live on deployment `rmc2-preview-kzkeabdoo`, aliased to rmc2-test)
+
+- **Supervisors no longer see Time per employee on Monitoring.** The Head keeps it. The server sends Supervisors no timing rows, the employee detail answers 403, and their PDF leaves the table out. Built by Antigravity, reviewed by Claude.
+- **Users & Roles has Active and Deactivated tabs.** Deactivated accounts are listed apart with a "Deactivated" label and only Reactivate. Deactivate and Reactivate are confirmations with the Head's password. Edit is a dialog. Search and a role filter were added. The IT console says "Deactivated" instead of "Inactive". Built by Claude, reviewed by Antigravity: 5 Important findings, all fixed.
+- **Checked locally:** test-accounts-browser 12/12, test-monitoring-supervisor-browser 8/8, test-proposal-stats 16/16, test-roles-scoping 30/30, test-employee-view and its browser check, test-phase2-ui-browser and test-phase2-ui-extra, typecheck, lint, theme check, build. Signed-out smoke on TEST: home and manifest 200; Monitoring and users API 401.
+- **PO questions:**
+  - [ ] Did "remove the time per employee if zeo…" mean hiding it from Supervisors (built) or hiding rows whose time is zero?
+  - [ ] Should the Division Head's "My team" (SOA deactivation) get the same Active / Deactivated tabs?
+
 ## MOA, final review fixes 2026-12-14 (commits `9fd6033`..`3db8a06` on branch `portal-round`, live on deployment `rmc2-preview-5vjoooa6v`, aliased to rmc2-test)
 
 - **The whole MOA plan was reviewed separately by Claude and by Antigravity.** Nothing Critical was found. Antigravity found two Important issues, and Claude confirmed both in the code. All agreed fixes were made and re-checked (Claude re-checked Antigravity's server fixes, Antigravity re-checked Claude's screen fixes).
