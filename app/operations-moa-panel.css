@@ -57,3 +57,12 @@
 .ops-moa-revision{display:grid;gap:var(--ops-space-2);padding:var(--ops-space-3);border:1px solid var(--ops-amber-line);border-radius:var(--ops-card-radius);background:var(--ops-amber-tint);min-width:0}
 .ops-moa-revision h3{display:flex;align-items:flex-start;gap:8px;margin:0;font-size:var(--ops-text-sm);font-weight:600;color:var(--ops-hold);overflow-wrap:anywhere}
 .ops-moa-revision h3 svg{flex:none;margin-top:2px}
+/* In the inquiry workspace the main column strips card chrome; the MOA panel is one readable card, matching "Review the submitted details". */
+.ops-workspace-redesign .ops-workspace-main .ops-card.ops-moa-panel{background:var(--ops-surface);border:1px solid var(--ops-rule);border-radius:12px;overflow:hidden;margin:0 0 var(--ops-space-4)}
+.ops-workspace-redesign .ops-card.ops-moa-panel>.ops-card-head{padding:20px 24px;border-bottom:1px solid var(--ops-rule);align-items:center}
+.ops-workspace-redesign .ops-card.ops-moa-panel>.ops-card-head h2{font-size:16px}
+.ops-workspace-redesign .ops-card.ops-moa-panel>.ops-moa-body{padding:24px}
+@media (max-width:760px){
+  .ops-workspace-redesign .ops-card.ops-moa-panel>.ops-card-head{padding:18px;align-items:flex-start}
+  .ops-workspace-redesign .ops-card.ops-moa-panel>.ops-moa-body{padding:18px}
+}
