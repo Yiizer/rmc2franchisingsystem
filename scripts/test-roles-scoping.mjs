@@ -49,6 +49,8 @@ const PASSWORD=database.LOCAL_PASSWORD,DAY=86400000;
   row(perm.canRunInboxCheck,            [true, true,  true,  false, false, true ]);
   row(perm.canSeeItConsole,             [false,false, false, false, false, true ]);
   row(perm.canConfirmDelivery,          [true, false, false, false, false, false]);
+  row(perm.canSeeProposalStats,         [true, true,  false, false, false, false]);
+  row(perm.canSeeEmployeeTiming,        [true, false, false, false, false, false]);
   assert.equal(perm.canApproveProposal({role:'Supervisor',canApprove:false}),false);
   assert.equal(types.canTakeOver(head),true,'types.ts re-export');
   assert.equal(types.canEditInquiry(head,{status:'Supervisor editing'}),true);

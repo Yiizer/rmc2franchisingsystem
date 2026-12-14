@@ -157,7 +157,9 @@ const min = 60000;
   assert.equal(live.funnel.length, 5);
   const perm = await t.load('permissions');
   assert.equal(perm.canSeeSystemHealth({ role: 'Admin' }), true, 'canSeeSystemHealth is unchanged');
-  t.pass('Head and Supervisor read the stats; Employee, Admin, Division Head, SOA get 403; bad period or half a range gets 400');
+  assert.equal(perm.canSeeEmployeeTiming({ role: 'Head' }), true, 'Head sees employee timing');
+  for (const role of ['Supervisor', 'Employee', 'DivisionHead', 'SOA', 'Admin']) assert.equal(perm.canSeeEmployeeTiming({ role }), false, 'non-Head does not see employee timing: ' + role);
+  t.pass('Head and Supervisor read the stats; Employee, Admin, Division Head, SOA get 403; bad period or half a range gets 400; canSeeEmployeeTiming is Head-only');
 }
 
 // ---------- "Started handling": logged once per user, without a revision bump ----------
@@ -352,8 +354,16 @@ const ms = text => Date.parse(M(text));
   t.pass('Not yet sent: the backlog as of now (current) or the period end (past), whatever the received date; declined, transferred and sent excluded; dry runs are not sends');
 }
 
-// ---------- The route: roles and validation ----------
+// ---------- The route: roles, Supervisor timing omission, and validation ----------
 {
+  // Seed a current-period delivered inquiry in SQLite so live timing rows exist for Head and must be stripped for Supervisor.
+  const nowMs = Date.now(), tStart = new Date(nowMs - 20 * 60000).toISOString(), tSub = new Date(nowMs - 10 * 60000).toISOString(), tSent = new Date(nowMs - 5 * 60000).toISOString();
+  const timed = rec('TIMED-' + randomUUID().slice(0, 8), new Date(nowMs - 30 * 60000).toISOString(), 'Sent', {
+    history: [entry(new Date(nowMs - 30 * 60000).toISOString(), 'intake', 'Agent inquiry received'), entry(tStart, 'cryssa', 'Started handling')],
+    submissions: [sub(1, tSub, 'cryssa', { decision: approve(tSent), delivery: delivery(tSent) })],
+  });
+  await t.db.run('INSERT INTO inquiries(id,revision,data) VALUES (?,?,?)', timed.id, timed.revision, JSON.stringify(timed));
+
   const view = async (who, query) => t.status(stats.proposalStats(who, new URLSearchParams(query)));
   assert.equal(await view(t.user('emerson'), { range: 'month' }), 200);
   assert.equal(await view(t.user('zeo'), { range: 'year' }), 200);
@@ -362,11 +372,20 @@ const ms = text => Date.parse(M(text));
     assert.equal(await view(t.user('emerson'), query), 400, JSON.stringify(query));
   const live = await stats.proposalStats(t.user('emerson'), new URLSearchParams({ range: 'month' }));
   assert.equal(live.summary.range, 'month'); assert.equal(live.summary.period, live.summary.currentPeriod); assert.equal(live.summary.weekdays.length, 7);
+  assert.ok(live.timing.length > 0, 'Head receives timing rows on range path');
+  const supLive = await stats.proposalStats(t.user('zeo'), new URLSearchParams({ range: 'month' }));
+  assert.deepEqual(supLive.timing, [], 'Supervisor receives timing: [] on range path');
+  assert.deepEqual(supLive.funnel, live.funnel, 'Supervisor keeps Monitoring funnel totals');
+  assert.deepEqual(supLive.summary.current, live.summary.current, 'Supervisor keeps Monitoring KPI totals');
   const lastYear = await stats.proposalStats(t.user('emerson'), new URLSearchParams({ range: 'year', period: String(Number(live.summary.currentPeriod.slice(0, 4)) - 1) }));
   assert.equal(lastYear.summary.toDate, false);
   const old = await stats.proposalStats(t.user('emerson'), new URLSearchParams({ period: 'day' }));
   assert.equal(old.summary, undefined, 'the period form is unchanged');
-  t.pass('range: Head and Supervisor 200; others 403; old ranges, malformed, non-Monday, future and too-old periods 400; the period form still works');
+  assert.ok(old.timing.length > 0, 'Head receives timing rows on older period path');
+  const supOld = await stats.proposalStats(t.user('zeo'), new URLSearchParams({ period: 'day' }));
+  assert.deepEqual(supOld.timing, [], 'Supervisor receives timing: [] on older period path');
+  assert.deepEqual(supOld.funnel, old.funnel, 'Supervisor keeps older period funnel totals');
+  t.pass('range & period: Head gets timing rows; Supervisor gets 200 with timing: [] on both paths; others 403; invalid params 400');
 }
 
 // ---------- Drill-down (item 5): one employee's summary and timeline ----------
@@ -410,12 +429,18 @@ const ms = text => Date.parse(M(text));
   t.pass('Drill-down: summary equals the Time per employee row; chronological timeline with versions, time to create and handling; past period and decline; outside-period events marked; empty; capped list');
 }
 
-// ---------- Drill-down endpoint: the same Head/Supervisor rule, validation, unknown user ----------
+// ---------- Drill-down endpoint: Head only (checked before parsing/reading), validation, unknown user ----------
 {
   const get = async (who, query) => t.status(stats.proposalEmployee(who, new URLSearchParams(query)));
   assert.equal(await get(t.user('emerson'), { user: 'cryssa', range: 'week' }), 200);
-  assert.equal(await get(t.user('zeo'), { user: 'cryssa', range: 'month', period: '2026-10' }), 200);
-  for (const id of ['cryssa', 'jefferson', 'admin', 'division-head', 'soa']) assert.equal(await get(t.user(id), { user: 'cryssa', range: 'week' }), 403, id);
+  for (const id of ['zeo', 'cryssa', 'jefferson', 'admin', 'division-head', 'soa']) {
+    const err = await stats.proposalEmployee(t.user(id), new URLSearchParams({ user: 'cryssa', range: 'week' })).catch(e => e);
+    assert.equal(err.status, 403, id);
+    assert.equal(err.message, 'You do not have access to employee details.', id);
+  }
+  // Permission check runs BEFORE parsing/reading (invalid/missing query params still return 403, not 400).
+  assert.equal(await get(t.user('zeo'), {}), 403, 'zeo missing params -> 403 before parse');
+  assert.equal(await get(t.user('zeo'), { user: 'nobody', range: '7d', period: '2099-01-05' }), 403, 'zeo invalid params -> 403 before parse');
   assert.equal(await get(t.user('emerson'), { user: 'nobody-' + randomUUID(), range: 'week' }), 404);
   assert.equal(await get(t.user('emerson'), { user: 'cryssa', range: 'week', period: '2099-01-05' }), 400, 'future');
   assert.equal(await get(t.user('emerson'), { user: 'cryssa', range: 'week', period: '2026-11-03' }), 400, 'not a Monday');
@@ -423,7 +448,7 @@ const ms = text => Date.parse(M(text));
   assert.equal(await get(t.user('emerson'), { user: 'cryssa', range: '7d' }), 400, 'old range');
   const live = await stats.proposalEmployee(t.user('emerson'), new URLSearchParams({ user: 'cryssa', range: 'year' }));
   assert.equal(live.user.id, 'cryssa'); assert.ok(Array.isArray(live.proposals));
-  t.pass('Drill-down endpoint: Head and Supervisor 200; Employee, Admin, Division Head, SOA 403; unknown user 404; future, non-Monday, missing user and old ranges 400');
+  t.pass('Drill-down endpoint: Head 200; Supervisor, Employee, Admin, Division Head, SOA 403 ("You do not have access to employee details.", before parsing); unknown user 404; invalid params 400');
 }
 
 console.log(t.checks.length + ' checks passed');

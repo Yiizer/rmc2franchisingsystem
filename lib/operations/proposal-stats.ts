@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { STARTED_HANDLING } from './activity';
 import { AppError, allUsers, db, inquiries } from './database';
-import { canSeeProposalStats } from './permissions';
+import { canSeeEmployeeTiming, canSeeProposalStats } from './permissions';
 import { RANGE_KEYS, earliestStart, parsePeriod, periodEnd, periodKey, periodLabel, periodStart, sameMomentEarlier, shiftPeriod } from './proposal-periods';
 import type { AuditEntry, InquiryRecord, ProposalEmployeeDetail, ProposalStats, ProposalStatsPeriod, ProposalStatsRange, ProposalTimelineEvent, ProposalWindowTotals, Staff } from './types';
 
@@ -248,18 +248,21 @@ const readSnapshot = () => db.snapshot(async () => ({ records: await inquiries()
  * (Manila dates). With range, `period` is the period key (see proposal-periods.ts) and defaults to the current period. Head and Supervisors only. */
 export async function proposalStats(user: Staff, params: URLSearchParams): Promise<ProposalStats> {
   if (!canSeeProposalStats(user)) throw new AppError('You do not have access to Monitoring.', 403);
+  const includeTiming = canSeeEmployeeTiming(user);
   if (params.has('range')) {
     const query = rangeSchema.parse({ range: params.get('range'), period: params.get('period') ?? undefined });
     const { records, users } = await readSnapshot();
-    return computeRangeStats(records, users, query.range, Date.now(), query.period);
+    const stats = computeRangeStats(records, users, query.range, Date.now(), query.period);
+    return includeTiming ? stats : { ...stats, timing: [] };
   }
   const query = querySchema.parse({ period: params.get('period') || 'day', from: params.get('from') || undefined, to: params.get('to') || undefined });
   const { records, users } = await readSnapshot();
-  return computeProposalStats(records, users, query.period, Date.now(), query.from !== undefined ? { from: query.from, to: query.to! } : undefined);
+  const stats = computeProposalStats(records, users, query.period, Date.now(), query.from !== undefined ? { from: query.from, to: query.to! } : undefined);
+  return includeTiming ? stats : { ...stats, timing: [] };
 }
-/** GET monitoring/proposals/employee?user=<id>&range=…[&period=…]. Head and Supervisors only (the same rule as the dashboard); unknown user 404. */
+/** GET monitoring/proposals/employee?user=<id>&range=…[&period=…]. Head only; unknown user 404. */
 export async function proposalEmployee(user: Staff, params: URLSearchParams): Promise<ProposalEmployeeDetail> {
-  if (!canSeeProposalStats(user)) throw new AppError('You do not have access to Monitoring.', 403);
+  if (!canSeeEmployeeTiming(user)) throw new AppError('You do not have access to employee details.', 403);
   const query = employeeSchema.parse({ user: params.get('user') ?? undefined, range: params.get('range') ?? undefined, period: params.get('period') ?? undefined });
   const now = Date.now();
   periodWindows(query.range, now, query.period); // validate the period before reading anything

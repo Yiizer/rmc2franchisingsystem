@@ -9,7 +9,7 @@ export type PdfModel = {
   trend: { noun: string; labels: string[]; received: number[]; sent: number[]; future: boolean[] };
   weekdays: { day: string; sent: number }[] | null; weekdayNote: string;
   funnel: { step: string; count: number; ofFirst: string; ofBefore: string }[];
-  timing: { name: string; created: string; avgCreate: string; sent: string; avgHandling: string }[];
+  timing: { name: string; created: string; avgCreate: string; sent: string; avgHandling: string }[] | null;
 };
 
 const TOKENS = ['--ops-ink', '--ops-muted', '--ops-line', '--ops-surface', '--ops-navy', '--ops-done', '--ops-error', '--pd-received', '--pd-sent', '--pd-track', '--pd-neutral-bar', '--pd-declined', '--pd-idle'] as const;
@@ -110,11 +110,12 @@ export async function buildMonitoringPdf(model: PdfModel, root: HTMLElement): Pr
   }
   if (model.weekdayNote) text(model.weekdayNote, narrowX + 10, rowY + rowH - 10, 7.5, regular, c['--ops-muted'], { width: narrowW - 20 });
 
-  // ---------- Row 3: pipeline + time per employee ----------
+  // ---------- Row 3: pipeline (+ time per employee when included) ----------
   const lowY = rowY + rowH + 12, lowH = H - M - 14 - lowY;
-  card(M, lowY, wideW, lowH, 'Pipeline', 'Inquiries received in this period, step by step');
+  const pipeW = model.timing ? wideW : W - 2 * M;
+  card(M, lowY, pipeW, lowH, 'Pipeline', 'Inquiries received in this period, step by step');
   {
-    const first = model.funnel[0]?.count || 0, colX = [M + 10, M + 80, M + wideW - 190, M + wideW - 140, M + wideW - 76], barW = colX[2] - colX[1] - 14;
+    const first = model.funnel[0]?.count || 0, colX = [M + 10, M + 80, M + pipeW - 190, M + pipeW - 140, M + pipeW - 76], barW = colX[2] - colX[1] - 14;
     text('Count', colX[2], lowY + 44, 7, bold, c['--ops-muted'], { width: 36, align: 'right' }); text('Of received', colX[3], lowY + 44, 7, bold, c['--ops-muted'], { width: 54, align: 'right' }); text('Of step before', colX[4], lowY + 44, 7, bold, c['--ops-muted'], { width: 64, align: 'right' });
     model.funnel.forEach((step, i) => {
       const y = lowY + 54 + i * ((lowH - 62) / Math.max(1, model.funnel.length)), last = i === model.funnel.length - 1;
@@ -126,31 +127,33 @@ export async function buildMonitoringPdf(model: PdfModel, root: HTMLElement): Pr
       text(step.ofBefore, colX[4], y + 9, 8, regular, c['--ops-muted'], { width: 64, align: 'right' });
     });
   }
-  // Time per employee: as many rows as fit on page 1, the rest on following pages (full width, header repeated).
-  // The numeric columns keep fixed widths (they sum to 188); the name takes the rest.
-  const columns = (x: number, w: number) => { const nameW = w - 188; return [{ x, w: nameW, key: 'name' as const, label: 'Employee', right: false }, { x: x + nameW, w: 38, key: 'created' as const, label: 'Created', right: true }, { x: x + nameW + 38, w: 62, key: 'avgCreate' as const, label: 'Avg to prepare', right: true }, { x: x + nameW + 100, w: 26, key: 'sent' as const, label: 'Sent', right: true }, { x: x + nameW + 126, w: 62, key: 'avgHandling' as const, label: 'Avg total time', right: true }]; };
-  const table = (x: number, y: number, w: number, rows: PdfModel['timing'], rowH2: number) => {
-    const cols = columns(x, w);
-    box(x, y, w, 15, c['--pd-track']);
-    for (const col of cols) text(col.label, col.x + 4, y + 10.5, 7, bold, c['--ops-muted'], { width: col.w - 8, align: col.right ? 'right' : 'left' });
-    rows.forEach((row, i) => { const ry = y + 15 + i * rowH2; for (const col of cols) text(row[col.key], col.x + 4, ry + rowH2 - 4, 7.5, col.key === 'name' ? bold : regular, c['--ops-ink'], { width: col.w - 8, align: col.right ? 'right' : 'left' }); line(x, ry + rowH2, x + w, ry + rowH2); });
-  };
-  card(narrowX, lowY, narrowW, lowH, 'Time per employee', 'Wall-clock averages for this period');
-  const ROW = 14, fits = Math.max(1, Math.floor((lowH - 40 - 15 - 14) / ROW));
-  if (!model.timing.length) text('No employee activity in this period.', narrowX + 10, lowY + 56, 8, regular, c['--ops-muted']);
-  else {
-    const firstRows = model.timing.length <= fits + 1 ? model.timing : model.timing.slice(0, fits);
-    table(narrowX + 6, lowY + 38, narrowW - 12, firstRows, ROW);
-    if (firstRows.length < model.timing.length) {
-      text(`${model.timing.length - firstRows.length} more on the next page`, narrowX + 10, lowY + lowH - 7, 7.5, bold, c['--ops-navy']);
-      let rest = model.timing.slice(firstRows.length);
-      while (rest.length) {
-        page = newPage();
-        text('Time per employee (continued)', M, M + 14, 13, bold, c['--ops-navy']);
-        text(`${model.rangeLabel} · ${model.periodLabel}`, M, M + 28, 8.5, regular, c['--ops-muted']);
-        const perPage = Math.floor((H - 2 * M - 60) / 16);
-        table(M, M + 40, W - 2 * M, rest.slice(0, perPage), 16);
-        rest = rest.slice(perPage);
+  if (model.timing) {
+    // Time per employee: as many rows as fit on page 1, the rest on following pages (full width, header repeated).
+    // The numeric columns keep fixed widths (they sum to 188); the name takes the rest.
+    const columns = (x: number, w: number) => { const nameW = w - 188; return [{ x, w: nameW, key: 'name' as const, label: 'Employee', right: false }, { x: x + nameW, w: 38, key: 'created' as const, label: 'Created', right: true }, { x: x + nameW + 38, w: 62, key: 'avgCreate' as const, label: 'Avg to prepare', right: true }, { x: x + nameW + 100, w: 26, key: 'sent' as const, label: 'Sent', right: true }, { x: x + nameW + 126, w: 62, key: 'avgHandling' as const, label: 'Avg total time', right: true }]; };
+    const table = (x: number, y: number, w: number, rows: NonNullable<PdfModel['timing']>, rowH2: number) => {
+      const cols = columns(x, w);
+      box(x, y, w, 15, c['--pd-track']);
+      for (const col of cols) text(col.label, col.x + 4, y + 10.5, 7, bold, c['--ops-muted'], { width: col.w - 8, align: col.right ? 'right' : 'left' });
+      rows.forEach((row, i) => { const ry = y + 15 + i * rowH2; for (const col of cols) text(row[col.key], col.x + 4, ry + rowH2 - 4, 7.5, col.key === 'name' ? bold : regular, c['--ops-ink'], { width: col.w - 8, align: col.right ? 'right' : 'left' }); line(x, ry + rowH2, x + w, ry + rowH2); });
+    };
+    card(narrowX, lowY, narrowW, lowH, 'Time per employee', 'Wall-clock averages for this period');
+    const ROW = 14, fits = Math.max(1, Math.floor((lowH - 40 - 15 - 14) / ROW));
+    if (!model.timing.length) text('No employee activity in this period.', narrowX + 10, lowY + 56, 8, regular, c['--ops-muted']);
+    else {
+      const firstRows = model.timing.length <= fits + 1 ? model.timing : model.timing.slice(0, fits);
+      table(narrowX + 6, lowY + 38, narrowW - 12, firstRows, ROW);
+      if (firstRows.length < model.timing.length) {
+        text(`${model.timing.length - firstRows.length} more on the next page`, narrowX + 10, lowY + lowH - 7, 7.5, bold, c['--ops-navy']);
+        let rest = model.timing.slice(firstRows.length);
+        while (rest.length) {
+          page = newPage();
+          text('Time per employee (continued)', M, M + 14, 13, bold, c['--ops-navy']);
+          text(`${model.rangeLabel} · ${model.periodLabel}`, M, M + 28, 8.5, regular, c['--ops-muted']);
+          const perPage = Math.floor((H - 2 * M - 60) / 16);
+          table(M, M + 40, W - 2 * M, rest.slice(0, perPage), 16);
+          rest = rest.slice(perPage);
+        }
       }
     }
   }

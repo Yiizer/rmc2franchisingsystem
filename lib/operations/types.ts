@@ -173,7 +173,7 @@ export type ProposalStats = {
   summary?: { range: ProposalStatsRange; period: string; label: string; currentPeriod: string; earliestPeriod: string; previousLabel: string; toDate: boolean;
     current: ProposalWindowTotals; previous: ProposalWindowTotals; weekdays: { day: 'Mon'|'Tue'|'Wed'|'Thu'|'Fri'|'Sat'|'Sun'; sent: number }[]; sentRate: number|null };
 };
-/** GET monitoring/proposals/employee?user=&range=&period= (Head, Supervisor): one employee's work in the selected period.
+/** GET monitoring/proposals/employee?user=&range=&period= (Head only since 2026-12-14): one employee's work in the selected period.
  * summary.created / avgCreateMs / sent / avgHandlingMs are the same numbers as that employee's Time per employee row.
  * declined = inquiries this employee declined in the period. Events: the inquiry's received time, this employee's first start, their submitted
  * versions with the decisions on them, the send of a version they prepared, and a decline. inPeriod is false for events outside the period. */

@@ -48,7 +48,9 @@ export const DIVISIONS = ['Division 1', 'Division 2', 'Division 3', 'Division 4'
 export const STAFF_ROLES = ['Head', 'Supervisor', 'Employee', 'DivisionHead', 'SOA', 'Admin'] as const;
 
 // ---- Feedback round 2026-11-07 ----
-/** Proposal dashboard (sent / declined / not started, funnel, time per employee): Head and Supervisors. The Admin keeps service health. */
+/** Proposal dashboard (sent / declined / not started, funnel): Head and Supervisors. The Admin keeps service health. */
 export const canSeeProposalStats = (user: Pick<Staff, 'role'>) => is(user, 'Head', 'Supervisor');
+/** Per-employee timing on Monitoring (PO 2026-12-14: Supervisors see Monitoring totals but not per-employee time). */
+export const canSeeEmployeeTiming = (user: Pick<Staff, 'role'>) => is(user, 'Head');
 /** A Division Head adds, deactivates and resets the SOAs of their own division (server also checks the division). */
 export const canManageDivisionSoas = (user: Pick<Staff, 'role'>) => is(user, 'DivisionHead');

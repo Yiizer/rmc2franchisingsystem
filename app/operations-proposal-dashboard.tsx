@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ArrowDown, ArrowLeft, ArrowUp, CalendarDays, ChevronLeft, ChevronRight, CircleX, Download, Hourglass, Inbox, Percent, RefreshCw, Send, ShieldAlert, TriangleAlert, X } from 'lucide-react';
+import { canSeeEmployeeTiming } from '@/lib/operations/permissions';
 import { kpiDelta, manilaTime } from '@/lib/operations/types';
 import type { ProposalEmployeeDetail, ProposalStats, ProposalStatsRange, ProposalTimelineEvent, Staff } from '@/lib/operations/types';
 import { MONTH_NAMES, earliestStart, formatDurationWords, prepareText, startToSentText, stepGapText, manilaDay, manilaDayStart, parsePeriod, periodKey, periodLabel, periodStart, shiftPeriod } from '@/lib/operations/proposal-periods';
@@ -75,7 +76,7 @@ const delta = kpiDelta;
 const byMostSent = (rows: TimingRow[]) => [...rows].sort((a, b) => b.sent - a.sent || b.created - a.created || a.name.localeCompare(b.name));
 
 // ---------- PDF export (built from the numbers on screen; no extra request) ----------
-export function monitoringPdfModel(stats: ProposalStats, generated: Date): PdfModel {
+export function monitoringPdfModel(stats: ProposalStats, generated: Date, includeTiming = true): PdfModel {
   const s = stats.summary!, first = stats.funnel[0].count, received = first, sent = stats.funnel[stats.funnel.length - 1].count;
   const few = s.weekdays.reduce((sum, d) => sum + d.sent, 0) < FEW_SENDS;
   return {
@@ -89,11 +90,12 @@ export function monitoringPdfModel(stats: ProposalStats, generated: Date): PdfMo
     weekdays: s.range === 'day' ? null : s.weekdays,
     weekdayNote: s.range === 'day' ? 'Pick Weekly or longer to compare days.' : few ? (s.weekdays.every(d => !d.sent) ? 'No proposals sent in this period.' : 'Too few sends to compare days.') : '',
     funnel: stats.funnel.map((f, i) => ({ step: f.step, count: f.count, ofFirst: first ? Math.round(f.count / first * 100) + '%' : '—', ofBefore: i ? pct(f.count, stats.funnel[i - 1].count) : '—' })),
-    timing: byMostSent(stats.timing).map(t => ({ name: t.name, created: String(t.created), avgCreate: formatDuration(t.avgCreateMs), sent: String(t.sent), avgHandling: formatDuration(t.avgHandlingMs) })),
+    timing: includeTiming ? byMostSent(stats.timing).map(t => ({ name: t.name, created: String(t.created), avgCreate: formatDuration(t.avgCreateMs), sent: String(t.sent), avgHandling: formatDuration(t.avgHandlingMs) })) : null,
   };
 }
 
-export default function ProposalDashboard({ user }: { user: Pick<Staff, 'id'> }) {
+export default function ProposalDashboard({ user }: { user: Pick<Staff, 'id' | 'role'> }) {
+  const showTiming = canSeeEmployeeTiming(user);
   const [selection, setSelection] = useState<Selection>(() => typeof window === 'undefined' ? { range: DEFAULT_RANGE, key: null } : readSelection());
   const [view, setViewState] = useState<View>(() => typeof window === 'undefined' ? 'charts' : readView(user.id));
   // `loaded.request` is the request the stats answer, so a response is shown only for the selection (and current period) it was asked for.
@@ -132,7 +134,7 @@ export default function ProposalDashboard({ user }: { user: Pick<Staff, 'id'> })
     setExporting(true); setExportError('');
     try {
       const { buildMonitoringPdf, downloadPdf } = await import('./operations-proposal-dashboard-pdf');
-      const model = monitoringPdfModel(shown, new Date());
+      const model = monitoringPdfModel(shown, new Date(), showTiming);
       downloadPdf(await buildMonitoringPdf(model, page.current), model.fileName);
     } catch { setExportError('The PDF could not be made. Try again.'); } finally { setExporting(false); }
   };
@@ -152,8 +154,8 @@ export default function ProposalDashboard({ user }: { user: Pick<Staff, 'id'> })
     </div>
     {denied ? <div className="ops-card pd-state" role="alert"><ShieldAlert size={24} aria-hidden="true" /><div><h2>You don’t have access to this page</h2><p>Monitoring is for the Head and Supervisors. Ask the Head if you need it.</p></div></div>
       : error ? <div className="ops-card pd-state pd-error" role="alert"><TriangleAlert size={24} aria-hidden="true" /><div><h2>We couldn’t load the monitoring numbers</h2><p>{error}</p></div><button className="ops-btn primary" onClick={retry}>Retry</button></div>
-      : shown ? <Body stats={shown} view={view} busy={loading} selection={selection} />
-      : <Skeleton />}
+      : shown ? <Body stats={shown} view={view} busy={loading} selection={selection} showTiming={showTiming} />
+      : <Skeleton showTiming={showTiming} />}
   </div>;
 }
 
@@ -204,12 +206,12 @@ function JumpPanel({ range, start, now, onGo, onCancel }: { range: ProposalStats
   </div>;
 }
 
-function Skeleton() {
+function Skeleton({ showTiming }: { showTiming: boolean }) {
   return <>
     <span className="sr-only" role="status">Loading monitoring numbers…</span>
     <div className="pd-kpis" aria-hidden="true">{[0, 1, 2, 3, 4].map(i => <div key={i} className="ops-skeleton pd-sk" />)}</div>
     <div className="pd-row pd-row-main" aria-hidden="true"><div className="ops-skeleton pd-sk" /><div className="ops-skeleton pd-sk" /></div>
-    <div className="pd-row pd-row-low" aria-hidden="true"><div className="ops-skeleton pd-sk" /><div className="ops-skeleton pd-sk" /></div>
+    <div className={'pd-row pd-row-low' + (showTiming ? '' : ' is-single')} aria-hidden="true"><div className="ops-skeleton pd-sk" />{showTiming && <div className="ops-skeleton pd-sk" />}</div>
   </>;
 }
 
@@ -364,7 +366,7 @@ function Timing({ stats, selection }: { stats: ProposalStats; selection: Selecti
 
 const EVENT_LABEL: Record<ProposalTimelineEvent['kind'], string> = { received: 'Inquiry received', started: 'Started handling', submitted: 'Submitted for approval', returned: 'Returned for correction', approved: 'Approved', sent: 'Proposal sent', declined: 'Declined' };
 const OUTCOME: Record<ProposalEmployeeDetail['proposals'][number]['outcome'], string> = { sent: 'Sent', declined: 'Declined', open: 'In progress' };
-/** Item 5: one employee in the selected range and period. Fetched on open; the server applies the same Head/Supervisor rule as the dashboard. */
+/** Item 5: one employee in the selected range and period. Fetched on open; Head only on the server. */
 function EmployeeDetail({ person, initial, onBack, onClose }: { person: TimingRow; initial: Selection; onBack: () => void; onClose: () => void }) {
   // The view's own period: starts on the dashboard's, then moves on its own. It never writes back to the dashboard or its URL.
   const [selection, setSelection] = useState<Selection>(initial), now = useNow();
@@ -377,7 +379,7 @@ function EmployeeDetail({ person, initial, onBack, onClose }: { person: TimingRo
     let active = true;
     api<ProposalEmployeeDetail>(`monitoring/proposals/employee?user=${encodeURIComponent(person.userId)}&range=${range}&period=${encodeURIComponent(period)}`)
       .then(result => { if (active) setLoaded({ request, detail: result }); })
-      .catch(e => { if (active) setError((e as { status?: number }).status === 403 ? 'You do not have access to Monitoring.' : (e as Error).message); });
+      .catch(e => { if (active) setError((e as { status?: number }).status === 403 ? 'You do not have access to employee details.' : (e as Error).message); });
     return () => { active = false; };
   }, [person.userId, range, period, request, attempt]);
   const detail = loaded?.request === request ? loaded.detail : null, d = detail?.summary;
@@ -418,7 +420,7 @@ function EmployeeDetail({ person, initial, onBack, onClose }: { person: TimingRo
   </>;
 }
 
-function Body({ stats, view, busy, selection }: { stats: ProposalStats; view: View; busy: boolean; selection: Selection }) {
+function Body({ stats, view, busy, selection, showTiming }: { stats: ProposalStats; view: View; busy: boolean; selection: Selection; showTiming: boolean }) {
   const summary = stats.summary!, c = summary.current, noun = BUCKET_NOUN[stats.period].toLowerCase();
   // No empty-page takeover (PO 2026-11-08c): every card always renders, with its own zero state.
   const quiet = c.received === 0 && c.sent === 0;
@@ -434,9 +436,9 @@ function Body({ stats, view, busy, selection }: { stats: ProposalStats; view: Vi
       </Card>
       <Card id="pd-days-h" title="Busiest day" note="Proposals sent by weekday"><BusiestDay summary={summary} /></Card>
     </div>
-    <div className="pd-row pd-row-low" data-busy={busy || undefined}>
+    <div className={'pd-row pd-row-low' + (showTiming ? '' : ' is-single')} data-busy={busy || undefined}>
       <Card id="pd-funnel-h" title="Pipeline" note={drop > 0 ? <>Biggest drop: <b>{steps[drop - 1].step} → {steps[drop].step}</b> ({lost})</> : steps[0].count ? 'Inquiries received in this period, step by step' : 'No inquiries received in this period'}><Pipeline stats={stats} view={view} /></Card>
-      <Card id="pd-time-h" title="Time per employee" note="Wall-clock averages · click a name for details"><Timing stats={stats} selection={selection} /></Card>
+      {showTiming && <Card id="pd-time-h" title="Time per employee" note="Wall-clock averages · click a name for details"><Timing stats={stats} selection={selection} /></Card>}
     </div>
   </>;
 }
