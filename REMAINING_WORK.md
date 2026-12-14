@@ -80,6 +80,11 @@ production must be fully working by Tuesday 24 Nov.
 - [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
 
+## MOA panel card layout 2026-12-14 (commit `8030499` on branch `portal-round`, live on deployment `rmc2-preview-5yrg48tuo`, aliased to rmc2-test)
+
+- **The MOA panel in the inquiry workspace is now one white, bordered card**, matching "Review the submitted details" on the proposal side (it had blended into the grey page). CSS only; Supervisor Review is unchanged.
+- **Checked locally:** test-moa-staff-browser 18/18 (1280px and 390px screenshots), build. Signed-out smoke on TEST: home and manifest 200; session API 401.
+
 ## Monitoring for Supervisors and Users & Roles tabs 2026-12-14 (commits `98e0aad`, `c4d5ba0` on branch `portal-round`, live on deployment `rmc2-preview-kzkeabdoo`, aliased to rmc2-test)
 
 - **Supervisors no longer see Time per employee on Monitoring.** The Head keeps it. The server sends Supervisors no timing rows, the employee detail answers 403, and their PDF leaves the table out. Built by Antigravity, reviewed by Claude.
