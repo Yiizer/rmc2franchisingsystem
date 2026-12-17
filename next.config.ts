@@ -19,6 +19,5 @@ const securityHeaders=[
 const apiCspHeaders=[
   {key:'Content-Security-Policy',value:"frame-ancestors 'self'"},
 ];
-const config:NextConfig={async headers(){return [{source:'/:path*',headers:securityHeaders},{source:'/api/:path*',headers:apiCspHeaders}];},images:{unoptimized:true},devIndicators:false,serverExternalPackages:['exceljs','pizzip','playwright-core','imapflow','mailparser','web-push','pdfjs-dist'],outputFileTracingIncludes:{'/api/operations/[[...path]]':['./resources/private/**/*',...attachedPdfWorker]},outputFileTracingExcludes:{'/*':['./.data/**/*','./test-results/**/*']}};
-if(process.env.VERCEL)console.log('[rmc2] build env present:',['RMC2_DB','RMC2_DATABASE_URL','RMC2_STORAGE','RMC2_SUPABASE_SECRET_KEY'].map(name=>name+'='+Boolean(process.env[name])).join(' '));
+const config:NextConfig={poweredByHeader:false,async headers(){return [{source:'/:path*',headers:securityHeaders},{source:'/api/:path*',headers:apiCspHeaders}];},images:{unoptimized:true},devIndicators:false,serverExternalPackages:['exceljs','pizzip','imapflow','mailparser','web-push','pdfjs-dist'],outputFileTracingIncludes:{'/api/operations/[[...path]]':['./resources/private/**/*',...attachedPdfWorker]},outputFileTracingExcludes:{'/*':['./.data/**/*','./test-results/**/*','./scripts/**/*','./docs/**/*','./supabase/**/*']}};
 export default config;

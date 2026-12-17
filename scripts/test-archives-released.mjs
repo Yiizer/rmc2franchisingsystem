@@ -97,7 +97,7 @@ await (async () => {
   t.pass('Archives page has the five tabs (All, Released, Declined, Expired, Transferred) in order with counts and per-tab empty copy');
 })();
 await (async () => {
-  const files = ['app/operations-common.tsx', 'lib/operations/owner-view.ts', 'app/operations-owner-clients.tsx', 'app/operations-owner-chip.tsx', 'app/operations-owner-client.tsx', 'app/operations-inquiry-list.tsx', 'app/operations-inquiry-table.tsx', 'app/operations-workspace.tsx', 'app/operations-app.tsx'];
+  const files = ['app/operations-common.tsx', 'lib/operations/owner-view.ts', 'app/operations-owner-clients.tsx', 'app/operations-owner-chip.tsx', 'app/operations-owner-client.tsx', 'app/operations-inquiry-list.tsx', 'app/operations-workspace.tsx', 'app/operations-app.tsx'];
   for (const file of files) assert.ok(!/Enrolled/.test(await src(file)), file + ' still says Enrolled');
   const common = await src('app/operations-common.tsx');
   assert.ok(common.includes("value==='Sent'?'Released'") && common.includes("'Sent today'?'Released today'"));

@@ -82,10 +82,9 @@ export default function OwnerApp({ initial, onSignedOut }: { initial: OwnerBoot;
   const user = boot.user as unknown as Staff;
   const found = useMemo(() => boot.clients.find(c => c.id === route.id), [boot.clients, route.id]);
   const names = useMemo(() => new Map(boot.clients.map(c => [c.id, c.client])), [boot.clients]);
-  const borPending = useMemo(() => boot.clients.filter(c => c.canUploadBor || c.bor?.status === 'pending').length, [boot.clients]);
   const archivedCount = useMemo(() => boot.clients.filter(c => ownerArchiveCategory(c) !== null).length, [boot.clients]);
   return <div className="ops-app ops-owner-app"><Toaster position="top-right" theme={theme} mobileOffset={{ top: 72 }} />
-    <OperationsShell user={{ ...user, active: true, canApprove: false }} page={page} pending={borPending} archivedCount={archivedCount} unread={boot.unreadCount} onGo={go} onSignOut={signOut}>
+    <OperationsShell user={{ ...user, active: true, canApprove: false }} page={page} pending={0} archivedCount={archivedCount} unread={boot.unreadCount} onGo={go} onSignOut={signOut}>
       <main className="ops-main ops-owner-main" id="main">
         {page === 'My Clients' && <MyClients division={boot.user.role === 'DivisionHead'} clients={boot.clients} loading={loading} error={error} onRetry={() => void refresh()} onOpen={id => openClient(id, 'My Clients')} onSubmit={() => void go('Submit inquiry')} onOpenArchives={() => void go('Archives')} now={now} />}
         {page === 'Archives' && <OwnerArchives division={boot.user.role === 'DivisionHead'} clients={boot.clients} loading={loading} error={error} onRetry={() => void refresh()} onOpen={id => openClient(id, 'Archives')} onChanged={() => void refresh()} onBackToActive={() => void go('My Clients')} now={now} />}

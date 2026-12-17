@@ -42,6 +42,9 @@ next-env.d.ts
 /.sites-runtime/
 /.agents/
 /.codex/
+/.claude/
+/.superpowers/
+/.taste-skill/
 /outputs/
 /work/
 *.tsbuildinfo

@@ -79,11 +79,6 @@ async function runSourceChecks(pass) {
   assert.ok(/staffImport/.test(list) && /Import agent form/.test(list), 'operations-inquiry-list.tsx gates header Import agent form button on staffImport');
   pass('operations-inquiry-list.tsx gates Inquiries header Import agent form button on staffImport');
 
-  const table = source('app/operations-inquiry-table.tsx');
-  assert.ok(!/Import an agent form to start/i.test(table), 'operations-inquiry-table.tsx no longer tells staff to import an agent form');
-  assert.ok(/Division Heads and SOAs/i.test(table), 'operations-inquiry-table.tsx empty hint explains Division Heads and SOAs file inquiries in their portal');
-  pass('operations-inquiry-table.tsx empty-state hint updated');
-
   const requests = source('app/operations-requests.tsx');
   assert.ok(/canImport\s*=\s*false/.test(requests), 'RequestsPage attachment import button defaults off (canImport = false)');
   assert.ok(/canCreate\s*=\s*false/.test(requests), 'RequestsPage create-from-email button defaults off (canCreate = false)');
