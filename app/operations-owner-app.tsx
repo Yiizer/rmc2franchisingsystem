@@ -12,6 +12,7 @@ import { noticeStyle } from './operations-notifications';
 import MyClients from './operations-owner-clients';
 import ClientPage from './operations-owner-client';
 import SubmitInquiry from './operations-owner-submit';
+import { clearAllOwnerInquiryDrafts } from './operations-inquiry-entry';
 import BorTransferPage from './operations-owner-bor-page';
 import OwnerTeam from './operations-owner-team';
 import './operations-notifications.css';
@@ -41,7 +42,7 @@ export default function OwnerApp({ initial, onSignedOut }: { initial: OwnerBoot;
   const refresh = useCallback(async () => {
     setLoading(true);
     try { const next = await api<OwnerBoot>('bootstrap'); setBoot(next); setError(''); }
-    catch (e) { if ((e as { status?: number }).status === 401) onSignedOut(); else setError((e as Error).message); }
+    catch (e) { if ((e as { status?: number }).status === 401) { clearAllOwnerInquiryDrafts(); onSignedOut(); } else setError((e as Error).message); }
     finally { setLoading(false); }
   }, [onSignedOut]);
   useEffect(() => {
@@ -59,7 +60,7 @@ export default function OwnerApp({ initial, onSignedOut }: { initial: OwnerBoot;
 
   const go = useCallback(async (target: string) => { window.location.hash = hashFor(target); window.scrollTo(0, 0); return true; }, []);
   const openClient = useCallback((id: string) => { window.location.hash = hashFor('Client', id); window.scrollTo(0, 0); }, []);
-  const signOut = useCallback(async () => { try { await api('logout', {}); } catch { /* the session is gone either way */ } onSignedOut(); }, [onSignedOut]);
+  const signOut = useCallback(async () => { clearAllOwnerInquiryDrafts(); try { await api('logout', {}); } catch { /* the session is gone either way */ } onSignedOut(); }, [onSignedOut]);
   async function read(ids: string[], all = false) { try { await api('notifications', all ? { all: true } : { ids }); await refresh(); } catch (e) { toast.error((e as Error).message); } }
 
   const { theme } = useTheme();

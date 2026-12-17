@@ -6,7 +6,7 @@ import { api } from './operations-common';
 import { manilaDate, OwnerStatus } from './operations-owner-chip';
 import { BorUploadModal } from './operations-owner-bor';
 import type { OwnerClientWithBor } from './operations-owner-bor';
-import InquiryEntry from './operations-inquiry-entry';
+import InquiryEntry, { clearInquiryDraft } from './operations-inquiry-entry';
 
 type IntakeResult = { client: OwnerClientWithBor; alreadyProtected: boolean; message?: string };
 type SubmissionOutcome =
@@ -91,9 +91,7 @@ export default function BorTransferPage({
     setBorTried(false);
     setOutcome(null);
     setHasDraft(false);
-    if (draftKey && typeof window !== 'undefined') {
-      try { window.localStorage.removeItem(draftKey); } catch { /* ignore */ }
-    }
+    clearInquiryDraft(draftKey);
     setFormKey(k => k + 1);
   }, [draftKey]);
 
@@ -119,9 +117,7 @@ export default function BorTransferPage({
 
   const handleCreated = async (raw: unknown) => {
     const res = raw as IntakeResult;
-    if (draftKey && typeof window !== 'undefined') {
-      try { window.localStorage.removeItem(draftKey); } catch { /* ignore */ }
-    }
+    clearInquiryDraft(draftKey);
     setHasDraft(false);
 
     if (!res.alreadyProtected) {

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Building2, CheckCircle2, RotateCcw, TriangleAlert, Upload } from 'lucide-react';
 import { manilaDate } from './operations-owner-chip';
-import InquiryEntry from './operations-inquiry-entry';
+import InquiryEntry, { clearInquiryDraft } from './operations-inquiry-entry';
 import { BorUploadModal } from './operations-owner-bor';
 import type { OwnerClientWithBor } from './operations-owner-bor';
 
@@ -23,9 +23,7 @@ export default function SubmitInquiry({ userId, division, branch, branches, onDo
 
   const reset = () => { setResult(null); setBorOpen(false); setBorSent(false); setHasDraft(false); setFormKey(k => k + 1); };
   const clearDraft = useCallback(() => {
-    if (draftKey && typeof window !== 'undefined') {
-      try { window.localStorage.removeItem(draftKey); } catch { /* storage blocked */ }
-    }
+    clearInquiryDraft(draftKey);
     setHasDraft(false);
     setFormKey(k => k + 1);
   }, [draftKey]);
@@ -59,9 +57,7 @@ export default function SubmitInquiry({ userId, division, branch, branches, onDo
       division={division}
       branch={branch ? { locked: branch } : branches?.length ? { options: branches } : undefined}
       onCreated={r => {
-        if (draftKey && typeof window !== 'undefined') {
-          try { window.localStorage.removeItem(draftKey); } catch { /* ignore */ }
-        }
+        clearInquiryDraft(draftKey);
         setHasDraft(false);
         setResult(r as Result);
         setBorSent(false);

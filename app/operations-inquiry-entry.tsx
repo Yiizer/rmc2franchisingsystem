@@ -97,10 +97,33 @@ type DraftPayload = {
   step?: number;
 };
 
+const OWNER_DRAFT_PREFIXES = ['rmc2.submitDraft.', 'rmc2.borDraft.'];
+
+export function clearInquiryDraft(draftKey?: string) {
+  if (!draftKey || typeof window === 'undefined') return;
+  try { window.sessionStorage.removeItem(draftKey); } catch { /* storage blocked */ }
+  try { window.localStorage.removeItem(draftKey); } catch { /* scrub legacy localStorage copy */ }
+}
+
+export function clearAllOwnerInquiryDrafts() {
+  if (typeof window === 'undefined') return;
+  for (const store of [window.sessionStorage, window.localStorage]) {
+    try {
+      const keys: string[] = [];
+      for (let i = 0; i < store.length; i++) {
+        const k = store.key(i);
+        if (k && OWNER_DRAFT_PREFIXES.some(prefix => k.startsWith(prefix))) keys.push(k);
+      }
+      for (const k of keys) store.removeItem(k);
+    } catch { /* storage blocked */ }
+  }
+}
+
 function loadDraft(draftKey?: string): DraftPayload | null {
   if (!draftKey || typeof window === 'undefined') return null;
+  try { window.localStorage.removeItem(draftKey); } catch { /* scrub any legacy localStorage draft */ }
   try {
-    const raw = window.localStorage.getItem(draftKey);
+    const raw = window.sessionStorage.getItem(draftKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as DraftPayload;
     return parsed && typeof parsed === 'object' ? parsed : null;
@@ -124,7 +147,7 @@ type Props = {
   endpoint?: string;
   /** Division Head / SOA (PO, 2026-11-19): `locked` is the SOA's own branch (shown, not editable); `options` are a Division Head's branches to pick from. */
   branch?: { locked?: string; options?: string[] };
-  /** Owner Submit inquiry: localStorage key for user-scoped draft persistence. */
+  /** Owner Submit inquiry: sessionStorage key for user-scoped draft persistence (cleared on tab close or sign-out). */
   draftKey?: string;
   onDraftChange?: (hasDraft: boolean) => void;
   division?: string;
@@ -269,7 +292,7 @@ export default function InquiryEntry({ variant, emailOn = false, upload, onCreat
 
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
 
-  // Persist user-scoped draft in localStorage + notify parent
+  // Persist user-scoped draft in sessionStorage (cleared on tab close or sign-out) + notify parent
   useEffect(() => {
     if (!owner || !draftKey) return;
     onDraftChange?.(hasUserContent);
@@ -277,9 +300,9 @@ export default function InquiryEntry({ variant, emailOn = false, upload, onCreat
     try {
       if (hasUserContent) {
         const payload: DraftPayload = { values, reference, preferred, sameAsContact, step };
-        window.localStorage.setItem(draftKey, JSON.stringify(payload));
+        window.sessionStorage.setItem(draftKey, JSON.stringify(payload));
       } else {
-        window.localStorage.removeItem(draftKey);
+        window.sessionStorage.removeItem(draftKey);
       }
     } catch { /* private mode / quota */ }
   }, [owner, draftKey, hasUserContent, values, reference, preferred, sameAsContact, step, onDraftChange]);
