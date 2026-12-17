@@ -606,5 +606,5 @@ export function fillDivisionFromBranch(record:InquiryRecord,table:DivisionTable)
 // One atomic statement on both databases: the row lock makes concurrent imports take distinct numbers and a rollback gives the number back.
 /** The year in an inquiry number is the Manila year (the server clock is UTC, so 1 January before 8 a.m. would otherwise get last year). */
 export const manilaYear=(at=new Date())=>Number(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Manila',year:'numeric'}).format(at));
-async function nextInquiryNumber() { const row=await db.get<{n:number}>("UPDATE counters SET n=n+1 WHERE name='inquiry' RETURNING n");if(!row)throw new Error('The inquiry counter is missing.');return Number(row.n); }
+export async function nextInquiryNumber() { const row=await db.get<{n:number}>("UPDATE counters SET n=n+1 WHERE name='inquiry' RETURNING n");if(!row)throw new Error('The inquiry counter is missing.');return Number(row.n); }
 export async function alternatives(record:InquiryRecord) { return suggestTemplates(record.fields,await catalog()).map(option=>option.template); }

@@ -1,8 +1,8 @@
-import { reviewClientRegistration } from './client-service';
+import { reviewClientRegistration, updateClientReview } from './client-service';
 import { colleagueHolding } from './activity';
-import { lockedInquiry, matchingInquiries, reviewFor, stateFor } from './inquiry-index';
+import { lockedInquiry, lockRegistry, matchingInquiries, reviewFor, stateFor } from './inquiry-index';
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import path from 'node:path';
 
@@ -12,19 +12,22 @@ import { allUsers, AppError, audit, db, inquiry, lockInquiryRows, notify, persis
 
 import { deleteQuietly, files } from './file-store';
 
-import { clientIdentity, isRegistered, protectionFor, sameRegisteredAgent } from './client-rules';
+import { applyOwner, clientIdentity, isRegistered, protectionFor, sameRegisteredAgent } from './client-rules';
 import { canApproveProposal, canFileProgressReport, canPrepareProposal } from './permissions';
 import { visibleOwnerIds } from './owner-access';
 import { replyRecipient } from './reply-recipient';
 import { getOrganizationList } from './organization-list';
+import { getDivisionTable } from './division-table';
+import { checkRate } from './accounts';
+import { parseForm, sampleForm } from './forms';
 import { mailConfig } from './mail-config';
 import { mailTransport } from './mail-transport';
 import type { SendResult } from './mail-transport';
-import { jsonMerge } from './sql-dialect';
+import { jsonMerge, jsonText } from './sql-dialect';
 import { DECLINE_EMAIL_OFF, proposalEmailOn } from './delivery-mode';
-import { deliveryText, failureStatus, mailSchema, recoverStuckMail, reserveSend, storeEml, toFailure } from './service';
+import { deliveryText, failureStatus, mailSchema, nextInquiryNumber, ownBranch, recoverStuckMail, reserveSend, storeEml, toFailure } from './service';
 
-import { openRevisionRequest } from './types';
+import { defaultEmail, openRevisionRequest } from './types';
 import type { InquiryRecord, Staff } from './types';
 
 
@@ -243,6 +246,132 @@ export async function requestBorFromOwner(id:string,user:Staff,form:FormData){
     await notify(record,'BOR received',`${company} · Franchising will check the BOR and tell you the result here.`,[record.ownerId],true);
     return record;
   });used=true;return saved;}finally{if(written&&!used)await deleteQuietly(storage);}
+}
+
+const quickBorSchema=z.object({
+  company:z.string().trim().min(2,'Enter the account name.').max(200).refine(v=>!/^n\/a$/i.test(v),'Enter the account name.'),
+  sector:z.enum(['Private','DepEd','Government']).default('Private'),
+  agentName:z.string().trim().min(2,'Enter the name of the agent who found this client.').max(120).refine(v=>!/^n\/a$/i.test(v),'Enter the name of the agent who found this client.'),
+  branch:z.string().trim().max(120).optional(),
+  reference:z.string().trim().min(3,'Enter the BOR reference or date (at least 3 characters).').max(300),
+  note:z.string().trim().max(1000).optional(),
+});
+const QUICK_BOR_NO_MATCH='No active protected account held by another agent matches that name. You can submit it as a normal inquiry instead.';
+const manilaTodayStr=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila'}).format(new Date());
+const manilaYearStr=()=>manilaTodayStr().slice(0,4);
+const OWNER_DAILY_CAP=25;
+
+/**
+ * Quick BOR transfer from the owner portal: accepts only Company, Sector, Agent name, Branch, Reference, Note and the signed BOR file (no 16-field re-entry).
+ * Checks privately server-side against active protected accounts without ever listing or revealing the current holder.
+ * If this owner (or their visible division) already has a held inquiry for that client, attaches the BOR directly to it.
+ */
+export async function quickBorFromOwner(user:Staff,form:FormData):Promise<{matched:false;message:string}|{matched:true;inquiryId:string}>{
+  if(!canFileProgressReport(user))throw new AppError('Only a Division Head or SOA can send a BOR transfer.',403);
+  const text=(name:string)=>{const value=form.get(name);return typeof value==='string'?value.trim():'';};
+  const body=quickBorSchema.parse({
+    company:text('company'),
+    sector:(text('sector')||'Private') as 'Private'|'DepEd'|'Government',
+    agentName:text('agentName'),
+    branch:text('branch')||undefined,
+    reference:text('reference'),
+    note:text('note')||undefined,
+  });
+  const bor=await readBorFile(form);
+  await checkRate('bor-quick:'+user.id);
+  const divisionTable=await getDivisionTable();
+  const baseFields={company:body.company,sector:body.sector,agentName:body.agentName,branch:body.branch||'',requestDate:manilaTodayStr(),division:user.division||'Unconfirmed',agentEmail:user.email};
+  const probeAt=new Date().toISOString();
+  const probe:InquiryRecord={
+    id:'PROBE-'+randomUUID(),revision:1,status:'New inquiry',createdAt:probeAt,updatedAt:probeAt,
+    fields:{...baseFields},
+    source:{filename:'Quick BOR.xlsx',storage:'',format:'xlsx',sheet:'',cells:[],fields:{...baseFields},receivedAt:probeAt,sender:user.email,origin:'manual'},
+    email:defaultEmail(baseFields),emailOverrides:[],templateId:'',submissions:[],handledBy:[],history:[],chat:[],notes:'',returnNote:'',returnFlags:[],detailRequests:[],
+  };
+  applyOwner(probe,user);
+  ownBranch(probe,user,divisionTable);
+
+  // Check if the owner (or their division) already has a held inquiry matching this company ready for BOR upload.
+  const visible=await visibleOwnerIds(user);
+  const ownIds=[...visible];
+  if(ownIds.length){
+    const existingRows=await db.all<{data:string}>(`SELECT data FROM inquiries WHERE ${jsonText(db,'data','ownerId')} IN (${ownIds.map(()=>'?').join(',')})`,...ownIds);
+    const probeReview=await reviewFor(probe);
+    const targetMatch=probeReview.matches.length===1&&!probeReview.matches[0].related&&!probeReview.matches[0].sameAgent&&!probeReview.matches[0].expired?probeReview.matches[0]:undefined;
+    if(!targetMatch)return {matched:false,message:QUICK_BOR_NO_MATCH};
+    for(const row of existingRows){
+      const existing=JSON.parse(row.data) as InquiryRecord;
+      if(existing.closure)continue;
+      if(existing.agentTransferRequest&&!existing.agentTransferRequest.decision)continue;
+      const rev=await reviewFor(existing,false);
+      if(rev.matches.length===1&&rev.matches[0].inquiryId===targetMatch.inquiryId&&!rev.matches[0].related&&!rev.matches[0].sameAgent&&!rev.matches[0].expired){
+        await requestBorFromOwner(existing.id,user,form);
+        return {matched:true,inquiryId:existing.id};
+      }
+    }
+  }else{
+    const probeReview=await reviewFor(probe);
+    const targetMatch=probeReview.matches.length===1&&!probeReview.matches[0].related&&!probeReview.matches[0].sameAgent&&!probeReview.matches[0].expired?probeReview.matches[0]:undefined;
+    if(!targetMatch)return {matched:false,message:QUICK_BOR_NO_MATCH};
+  }
+
+  // Verified active match held by another agent — store the BOR letter and minimal workbook, then commit atomically under registry lock.
+  const safeName=body.company.replace(/[\\/:*?"<>|\r\n]+/g,' ').slice(0,80).replace(/[\s.]+$/,'').trim()||'Account';
+  const formBytes=await sampleForm({...probe.fields,sector:body.sector});
+  const source=await parseForm(formBytes,'BOR transfer – '+safeName+'.xlsx',user.email);
+  source.sourceHash=createHash('sha256').update(formBytes).digest('hex');
+  source.sender=user.email;source.origin='manual';
+  const borStorage='bor/'+randomUUID()+bor.ext;
+  let borWritten=false,committed=false;
+  try{
+    await files().put(borStorage,bor.bytes,{contentType:bor.mime});borWritten=true;
+    const saved=await transaction(async()=>{
+      await db.lock('intake-cap:'+user.id);
+      const since=new Date(Date.now()-86400000).toISOString();
+      const recent=await db.get<{n:number}>(`SELECT COUNT(*) AS n FROM inquiries WHERE ${jsonText(db,'data','ownerId')}=? AND ${jsonText(db,'data','createdAt')}>?`,user.id,since);
+      if(Number(recent?.n||0)>=OWNER_DAILY_CAP)throw new AppError(`You can submit up to ${OWNER_DAILY_CAP} inquiries a day. Contact franchising if you need to send more.`,429);
+      const at=new Date().toISOString();
+      const record:InquiryRecord={
+        id:'INQ-'+manilaYearStr()+'-00000',revision:1,status:'New inquiry',createdAt:at,updatedAt:at,
+        fields:{...source.fields},source,email:defaultEmail(source.fields),emailOverrides:[],templateId:'',submissions:[],handledBy:[],
+        history:[{id:randomUUID(),at,actorId:user.id,actor:user.name,action:'Submitted via BOR transfer by '+user.name+' with BOR '+body.reference}],
+        chat:[],notes:'',returnNote:'',returnFlags:[],detailRequests:[],
+      };
+      applyOwner(record,user);
+      ownBranch(record,user,divisionTable);
+      await lockRegistry(record);
+      const earlier=(await matchingInquiries(record)).map(other=>Date.parse(other.createdAt)+1).filter(Number.isFinite);
+      record.createdAt=record.updatedAt=new Date(Math.max(Date.now(),Date.parse(at),...earlier)).toISOString();
+      const review=await reviewFor(record);
+      if(review.matches.length!==1||review.matches[0].related||review.matches[0].sameAgent||review.matches[0].expired){
+        throw new AppError(QUICK_BOR_NO_MATCH,409);
+      }
+      const previous=await inquiry(review.matches[0].inquiryId);
+      if(sameRegisteredAgent(record,previous))throw new AppError(QUICK_BOR_NO_MATCH,409);
+      record.id='INQ-'+manilaYearStr()+'-'+String(await nextInquiryNumber()).padStart(5,'0');
+      await updateClientReview(record,user);
+      record.agentTransferRequest={
+        id:randomUUID(),kind:'bor',source:'owner',at:record.createdAt,by:user.id,
+        previousId:previous.id,previousRevision:previous.revision,
+        identity:transferIdentity(record),previousIdentity:transferIdentity(previous),
+        reference:body.reference,note:body.note||'Sent by '+user.name+' via BOR transfer.',
+        attachment:{storage:borStorage,filename:bor.filename,mime:bor.mime},
+      };
+      record.handledBy=[];
+      await persist(record);
+      const company=record.fields.company||record.id;
+      await notify(record,'Agent change awaiting approval',`${company} · BOR from ${user.name} in the portal · ${body.reference}`,(await allUsers()).filter(person=>person.active&&canApproveProposal(person)).map(person=>person.id));
+      await notify(record,'BOR received',`${company} · Franchising will check the BOR and tell you the result here.`,[user.id],true);
+      return record;
+    });
+    committed=true;
+    return {matched:true,inquiryId:saved.id};
+  }finally{
+    if(!committed){
+      await deleteQuietly(source.storage);
+      if(borWritten)await deleteQuietly(borStorage);
+    }
+  }
 }
 
 export async function decideAgentTransfer(id:string,user:Staff,input:unknown){

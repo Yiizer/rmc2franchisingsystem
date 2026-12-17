@@ -334,4 +334,40 @@
 .ops-app .ops-oc-moa .ops-revision-history{padding:0;margin:0;width:100%}
 .ops-oc-moa .ops-revision-history li{min-width:0;overflow-wrap:anywhere}
 .ops-oc-moa .ops-revision-history span{white-space:pre-wrap}
-@media(max-width:760px){.ops-oc-moa .ops-oc-proposal-actions{display:grid;width:100%}.ops-oc-moa .ops-oc-proposal-actions .ops-btn{justify-content:center;min-height:44px}}
+.ops-oc-moa-archived{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 14px;width:100%;box-sizing:border-box;background:var(--ops-done-tint);border-color:var(--ops-done)}
+.ops-oc-moa-archived>div{display:grid;gap:2px}
+.ops-oc-moa-archived b{color:var(--ops-done)}
+.ops-oc-arch-act{text-align:right;white-space:nowrap}
+.ops-oc-arch-act .ops-btn{min-height:32px;padding:0 10px;font-size:var(--ops-text-xs)}
+
+/* Decluttered BOR transfer tabs & 2-path Quick BOR form */
+.ops-bor-tab-body{display:grid;gap:0}
+.ops-bor-group{border-top:1px solid var(--ops-line)}
+.ops-bor-group:first-child{border-top:0}
+.ops-bor-group-head{padding:14px 20px 10px;display:grid;gap:2px;background:var(--ops-canvas)}
+.ops-bor-group-head h2{margin:0;font-size:var(--ops-text-md);display:flex;align-items:center;gap:8px;color:var(--ops-navy)}
+.ops-bor-group-head p{margin:0;font-size:var(--ops-text-xs);color:var(--ops-muted)}
+.ops-bor-hist-bar{border-top:1px solid var(--ops-line)}
+.ops-bor-hist-list{border-top:1px solid var(--ops-line)}
+.ops-app .ops-card.ops-bor-quick-card{padding:0;overflow:hidden;margin:0}
+.ops-bor-mode-bar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:16px 20px;border-bottom:1px solid var(--ops-line);background:var(--ops-canvas)}
+.ops-bor-mode-opt{text-align:left;padding:12px 14px;border:1px solid var(--ops-line);border-radius:var(--ops-card-radius);background:var(--ops-surface);cursor:pointer;display:grid;gap:3px;font:inherit;transition:border-color .15s,background-color .15s}
+.ops-bor-mode-opt b{font-size:var(--ops-text-sm);color:var(--ops-navy)}
+.ops-bor-mode-opt span{font-size:var(--ops-text-xs);color:var(--ops-muted);line-height:1.4}
+.ops-bor-mode-opt:hover{border-color:var(--ops-navy)}
+.ops-bor-mode-opt.active{border:2px solid var(--ops-orange);padding:11px 13px;background:var(--ops-surface)}
+.ops-bor-form-body{display:grid;gap:20px}
+.ops-bor-step-block{display:grid;gap:12px}
+.ops-bor-step-block h2{margin:0;font-size:var(--ops-text-md);color:var(--ops-navy)}
+.ops-bor-step-hint{margin:-4px 0 0;font-size:var(--ops-text-xs);color:var(--ops-muted);line-height:1.5}
+.ops-bor-divider{padding-top:18px;border-top:1px solid var(--ops-line)}
+.ops-bor-two-col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;align-items:start}
+.ops-bor-two-col label{display:grid;gap:5px;font-size:var(--ops-text-sm);font-weight:600;color:var(--ops-ink)}
+.ops-bor-two-col input,.ops-bor-two-col select,.ops-bor-step-block>label select{width:100%;min-height:40px;padding:0 12px;border:1px solid var(--ops-line);border-radius:var(--ops-radius);background:var(--ops-surface);color:var(--ops-ink);font:inherit;font-weight:400;box-sizing:border-box}
+.ops-bor-step-block>label{display:grid;gap:5px;font-size:var(--ops-text-sm);font-weight:600;color:var(--ops-ink);max-width:520px}
+.ops-bor-sector-field{display:grid;gap:5px}
+.ops-bor-pills{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.ops-bor-pill{min-height:40px;padding:0 10px;border:1px solid var(--ops-line);border-radius:var(--ops-radius);background:var(--ops-surface);color:var(--ops-ink);font:inherit;font-size:var(--ops-text-sm);font-weight:500;cursor:pointer}
+.ops-bor-pill:hover{border-color:var(--ops-navy)}
+.ops-bor-pill.active{background:var(--ops-navy);border-color:var(--ops-navy);color:var(--dk-text-ffffff,#ffffff);font-weight:600}
+@media(max-width:760px){.ops-oc-moa .ops-oc-proposal-actions{display:grid;width:100%}.ops-oc-moa .ops-oc-proposal-actions .ops-btn{justify-content:center;min-height:44px}.ops-bor-mode-bar,.ops-bor-two-col{grid-template-columns:1fr}.ops-bor-group-head{padding:12px 16px}}

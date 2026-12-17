@@ -1,9 +1,10 @@
 'use client';
 import { useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, FileCheck2, Search, TriangleAlert, Upload, Users } from 'lucide-react';
+import { Archive, ChevronLeft, ChevronRight, FileCheck2, Search, TriangleAlert, Upload, Users } from 'lucide-react';
 import { ageLabel, manilaTime } from '@/lib/operations/types';
 import type { OwnerClient } from '@/lib/operations/owner-view';
 import type { OwnerClientWithBor } from './operations-owner-bor';
+import { ownerArchiveCategory } from './operations-owner-archives';
 import { ClientProtectionChip, hasPendingReport, lastReport, OwnerStatus, protectionView } from './operations-owner-chip';
 import './operations-dashboard.css';
 import './operations-lists.css';
@@ -30,11 +31,12 @@ const NeedBadge = () => <span className="ops-badge amber ops-oc-need"><TriangleA
 const BorPendingBadge = () => <span className="ops-badge purple ops-oc-need"><FileCheck2 size={12} aria-hidden="true" />BOR under review</span>;
 const CARDS: { key: Filter; label: string; tone: string }[] = [{ key: 'received', label: 'Received', tone: 'blue' }, { key: 'preparing', label: 'In preparation', tone: 'amber' }, { key: 'review', label: 'Under review', tone: 'purple' }, { key: 'released', label: 'Released', tone: 'green' }, { key: 'ending', label: 'Protection expiring', tone: 'slate' }];
 
-export default function MyClients({ division = false, clients, loading, error, onRetry, onOpen, onSubmit, now }: { division?: boolean; clients: OwnerClientWithBor[] | null; loading: boolean; error: string; onRetry: () => void; onOpen: (id: string) => void; onSubmit: () => void; now: number }) {
+export default function MyClients({ division = false, clients, loading, error, onRetry, onOpen, onSubmit, onOpenArchives, now }: { division?: boolean; clients: OwnerClientWithBor[] | null; loading: boolean; error: string; onRetry: () => void; onOpen: (id: string) => void; onSubmit: () => void; onOpenArchives?: () => void; now: number }) {
   const [search, setSearch] = useState(''), [sort, setSort] = useState<Sort>('activity'), [filter, setFilter] = useState<Filter>('all'), [page, setPage] = useState(1);
-  // Division Head (PO, 2026-11-19): every client in the division, with who submitted it and its branch, and a filter for each.
+  // Division Head (PO, 2026-11-19): every active client in the division, with who submitted it and its branch, and a filter for each.
   const [by, setBy] = useState(''), [branch, setBranch] = useState('');
-  const all = useMemo(() => clients || [], [clients]);
+  const all = useMemo(() => (clients || []).filter(c => ownerArchiveCategory(c) === null), [clients]);
+  const archivedCount = useMemo(() => (clients || []).filter(c => ownerArchiveCategory(c) !== null).length, [clients]);
   const people = useMemo(() => [...new Set(all.map(c => c.submittedBy).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [all]);
   const places = useMemo(() => [...new Set(all.map(c => c.branch).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [all]);
   const list = useMemo(() => all.filter(c => (!by || c.submittedBy === by) && (!branch || c.branch === branch)), [all, by, branch]);
@@ -55,7 +57,7 @@ export default function MyClients({ division = false, clients, loading, error, o
   const chips: [Filter, string][] = [['all', 'All'], ['details', 'Details needed'], ['pending', 'Report under review'], ['rejected', 'Report rejected']];
   const sub = (c: OwnerClient) => [c.division, c.branch].filter(Boolean).join(' · ') || 'Franchising inquiry';
   return <div className="ops-oc-page ops-oc-dash">
-    <div className="ops-heading"><div><h1>My Clients</h1><p>{division ? 'Your clients and your SOAs’ clients, their protection and progress reports.' : 'Your clients, their protection and your progress reports.'}</p></div><button className="ops-btn primary" onClick={onSubmit}><Upload size={16} aria-hidden="true" />Submit inquiry</button></div>
+    <div className="ops-heading"><div><h1>My Clients</h1><p>{division ? 'Active clients for you and your SOAs, their protection and progress reports.' : 'Your active clients, their protection and progress reports.'}</p></div><div className="ops-actions">{onOpenArchives && archivedCount > 0 && <button type="button" className="ops-btn" onClick={onOpenArchives}><Archive size={16} aria-hidden="true" />Archives ({archivedCount})</button>}<button className="ops-btn primary" onClick={onSubmit}><Upload size={16} aria-hidden="true" />Submit inquiry</button></div></div>
     <div className="ops-stats ops-oc-stats" role="group" aria-label="Clients by stage">{CARDS.map(card => <button key={card.key} className={'ops-stat ' + card.tone + (filter === card.key ? ' is-active' : '')} aria-pressed={filter === card.key} onClick={() => pick(card.key)}><span>{card.label}</span><strong>{loading && !clients ? '–' : counts[card.key]}</strong><small className="sr-only">Show only these clients</small></button>)}</div>
     {counts.details > 0 && filter !== 'details' && <p className="ops-message amber ops-oc-need-banner" role="status"><TriangleAlert size={16} aria-hidden="true" /><span>{counts.details} {counts.details === 1 ? 'client needs' : 'clients need'} details from you.</span> <button className="ops-btn" onClick={() => { setFilter('details'); setPage(1); }}>Show them</button></p>}
     <section className="ops-card ops-oc-register" aria-busy={loading} aria-label="My clients">
@@ -71,7 +73,7 @@ export default function MyClients({ division = false, clients, loading, error, o
       <p ref={announce} className="sr-only" role="status">{loading ? 'Loading your clients…' : shown.length + ' client' + (shown.length === 1 ? '' : 's') + ' shown'}</p>
       {error && <p className="ops-message amber" role="alert">We couldn’t load your clients. Check your connection and try again. <button className="ops-btn" onClick={onRetry}>Try again</button></p>}
       {loading && !clients ? <div className="ops-oc-skeletons" aria-busy="true"><span className="sr-only" role="status">Loading your clients…</span>{[0, 1, 2].map(i => <div key={i} className="ops-skeleton" />)}</div>
-        : !all.length ? <div className="ops-oc-empty"><Users size={28} aria-hidden="true" /><h3>No clients yet</h3><p>When you submit an inquiry, the client will show up here with its protection dates.</p><button className="ops-btn primary" onClick={onSubmit}><Upload size={16} />Submit inquiry</button></div>
+        : !all.length ? <div className="ops-oc-empty"><Users size={28} aria-hidden="true" /><h3>{archivedCount > 0 ? 'No active clients right now' : 'No clients yet'}</h3><p>{archivedCount > 0 ? `You have ${archivedCount} archived client${archivedCount === 1 ? '' : 's'} in Archives. Submit a new inquiry when you have an active prospect.` : 'When you submit an inquiry, the client will show up here with its protection dates.'}</p><div className="ops-actions">{onOpenArchives && archivedCount > 0 && <button type="button" className="ops-btn" onClick={onOpenArchives}><Archive size={16} />View Archives ({archivedCount})</button>}<button className="ops-btn primary" onClick={onSubmit}><Upload size={16} />Submit inquiry</button></div></div>
         : !shown.length ? <div className="ops-oc-empty"><Search size={28} aria-hidden="true" /><h3>No clients match</h3><p>Try a different name or clear the filters.</p><button className="ops-btn" onClick={clear}>Clear filters</button></div>
         : <div className={error ? 'ops-oc-dim' : ''}>
           <div className="ops-table-scroll ops-oc-table-wrap"><table className="ops-table ops-inquiry-table ops-oc-inq-table"><thead><tr><th>Inquiry</th><th>Agent</th>{division && <><th>Submitted by</th><th>Branch</th></>}<th>Status</th><th>Received</th><th>Updated</th></tr></thead>

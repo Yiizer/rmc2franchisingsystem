@@ -99,7 +99,7 @@ export function FileReportModal({ client, onClose, onFiled }: { client: OwnerCli
   </Modal>;
 }
 
-export default function ClientPage({ id, initial, onBack, onChanged, now }: { id: string; initial?: OwnerClientWithBor; onBack: () => void; onChanged: () => void; now: number }) {
+export default function ClientPage({ id, initial, backLabel = 'My Clients', onBack, onChanged, now }: { id: string; initial?: OwnerClientWithBor; backLabel?: string; onBack: () => void; onChanged: () => void; now: number }) {
   const [fetched, setClient] = useState<OwnerClientWithBor | null>(null), [missing, setMissing] = useState(false), [error, setError] = useState(''), [fileOpen, setFileOpen] = useState(false), [revisionOpen, setRevisionOpen] = useState(false), [borOpen, setBorOpen] = useState(false), [focusId, setFocusId] = useState('');
   const reasonId = useId(), opener = useRef<HTMLButtonElement>(null), revisionOpener = useRef<HTMLButtonElement>(null), borOpener = useRef<HTMLButtonElement>(null);
   const load = useCallback(() => api<{ client: OwnerClientWithBor }>('my-clients/' + encodeURIComponent(id)).then(
@@ -124,7 +124,7 @@ export default function ClientPage({ id, initial, onBack, onChanged, now }: { id
   const fileButton = <button ref={opener} className="ops-btn primary" aria-disabled={!canFile} aria-describedby={reason ? reasonId : undefined} onClick={open}><FileText size={16} aria-hidden="true" />File progress report</button>;
   const panelCls = 'ops-card ops-client-protection' + (view.tone === 'held' ? ' held' : view.tone === 'urgent' ? ' urgent due' : view.tone === 'warning' ? ' due' : view.tone === 'expired' ? ' archived' : '');
   return <div className="ops-oc-page ops-oc-client">
-    <button className="ops-link ops-oc-back" onClick={onBack}><ChevronLeft size={16} aria-hidden="true" />My Clients</button>
+    <button className="ops-link ops-oc-back" onClick={onBack}><ChevronLeft size={16} aria-hidden="true" />{backLabel}</button>
     <header className="ops-oc-heading"><div><h1>{client.client}</h1><OwnerStatus value={client.status} />{!client.mine && client.submittedBy && <small className="ops-oc-by">Submitted by {client.submittedBy}{client.branch ? ' · ' + client.branch : ''}. You can act on it as their Division Head.</small>}</div>{client.hasSentProposal && <a className="ops-btn ops-oc-desktop-only" href={proposalHref} target="_blank" rel="noopener noreferrer">Open released proposal<ArrowUpRight size={15} aria-hidden="true" /></a>}</header>
     {error && <p className="ops-message amber" role="alert">We couldn’t refresh this client. <button className="ops-btn" onClick={() => void load()}>Try again</button></p>}
     <div className="ops-oc-grid">

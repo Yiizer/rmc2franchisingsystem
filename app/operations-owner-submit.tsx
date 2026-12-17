@@ -8,7 +8,7 @@ import type { OwnerClientWithBor } from './operations-owner-bor';
 
 type Result = { client: OwnerClientWithBor; alreadyProtected: boolean; message?: string };
 
-export default function SubmitInquiry({ userId, division, branch, branches, onDone, onOpenClient }: { userId?: string; division?: string; branch?: string; branches?: string[]; onDone: () => void; onOpenClient: (id: string) => void }) {
+export default function SubmitInquiry({ userId, division, branch, branches, initialFields, onDone, onOpenClient }: { userId?: string; division?: string; branch?: string; branches?: string[]; initialFields?: Record<string, string>; onDone: () => void; onOpenClient: (id: string) => void }) {
   // Division Heads and SOAs fill in the details here; uploading a form is for Franchising staff (PO, 2026-11-09).
   const [result, setResult] = useState<Result | null>(null);
   const [borOpen, setBorOpen] = useState(false);
@@ -55,6 +55,7 @@ export default function SubmitInquiry({ userId, division, branch, branches, onDo
       draftKey={draftKey}
       onDraftChange={setHasDraft}
       division={division}
+      initial={initialFields}
       branch={branch ? { locked: branch } : branches?.length ? { options: branches } : undefined}
       onCreated={r => {
         clearInquiryDraft(draftKey);

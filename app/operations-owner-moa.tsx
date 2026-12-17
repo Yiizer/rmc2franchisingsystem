@@ -1,6 +1,6 @@
 'use client';
 import { useId, useRef, useState } from 'react';
-import { ArrowUpRight, Download } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowUpRight, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import { MOA_REVISION_ITEMS, REVISION_NOTE_MAX, REVISION_NOTE_MIN } from '@/lib/operations/types';
 import type { MoaRevisionItem } from '@/lib/operations/types';
@@ -122,10 +122,33 @@ function CancelMoaDialog({ client, onClose, onCancelled }: { client: OwnerClient
   </Modal>;
 }
 
+function ArchiveMoaDialog({ client, onClose, onArchived }: { client: OwnerClient; onClose: () => void; onArchived: (client: OwnerClient) => void }) {
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  async function confirm() {
+    setBusy(true); setError('');
+    try {
+      const result = await api<{ client: OwnerClient }>('my-clients/' + encodeURIComponent(client.id) + '/archive', {});
+      toast.success(client.client + ' moved to Archives.');
+      onArchived(result.client);
+    } catch (e) {
+      const status = (e as { status?: number }).status;
+      setError(status === 409 || status === 400 ? (e as Error).message : 'We couldn’t archive this client. Check your connection and try again.');
+    } finally { setBusy(false); }
+  }
+  return <Modal title="Move to Archives" onClose={() => { if (!busy) onClose(); }}>
+    <div className="ops-pad ops-file-report">
+      <p>Move <b>{client.client}</b> out of My Clients into Archives? You can restore it any time while protection is active. Franchising records stay unchanged.</p>
+      {error && <p role="alert" className="ops-client-error">{error}</p>}
+      <div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Keep in My Clients</button><button type="button" className="ops-btn primary" disabled={busy} onClick={() => void confirm()}>{busy ? 'Archiving…' : 'Move to Archives'}</button></div>
+    </div>
+  </Modal>;
+}
+
 /** The MOA card under the Proposal card. Only a released proposal gets one. */
 export function MoaCard({ client, onUpdated }: { client: OwnerClient; onUpdated: (client: OwnerClient) => void }) {
-  const [dialog, setDialog] = useState<'' | 'request' | 'cancel' | 'revision'>('');
-  const [openerRequest, setOpenerRequest] = useState<HTMLButtonElement | null>(null), [openerCancel, setOpenerCancel] = useState<HTMLButtonElement | null>(null), [openerRevision, setOpenerRevision] = useState<HTMLButtonElement | null>(null);
+  const [dialog, setDialog] = useState<'' | 'request' | 'cancel' | 'revision' | 'archive'>('');
+  const [restoring, setRestoring] = useState(false);
+  const [openerRequest, setOpenerRequest] = useState<HTMLButtonElement | null>(null), [openerCancel, setOpenerCancel] = useState<HTMLButtonElement | null>(null), [openerRevision, setOpenerRevision] = useState<HTMLButtonElement | null>(null), [openerArchive, setOpenerArchive] = useState<HTMLButtonElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null), historyId = useId(), moa = client.moa;
   const canAsk = client.canRequestMoa && (moa.status === 'none' || moa.status === 'closed' || moa.status === 'cancelled');
   if (!client.hasSentProposal || (!canAsk && (moa.status === 'none' || moa.status === 'cancelled'))) return null;
@@ -133,6 +156,18 @@ export function MoaCard({ client, onUpdated }: { client: OwnerClient; onUpdated:
   const refocus = (el: HTMLElement | null | undefined) => setTimeout(() => (el?.isConnected ? el : headingRef.current)?.focus(), 0);
   const close = (opener: HTMLButtonElement | null) => { setDialog(''); refocus(opener); };
   const done = (next: OwnerClient) => { setDialog(''); onUpdated(next); refocus(headingRef.current); };
+  const canRestore = !!client.ownerArchivedAt && client.status !== 'Protection expired' && client.status !== 'Rejected' && client.status !== 'Transferred';
+  async function restore() {
+    if (restoring) return;
+    setRestoring(true);
+    try {
+      const result = await api<{ client: OwnerClient }>('my-clients/' + encodeURIComponent(client.id) + '/unarchive', {});
+      toast.success(client.client + ' restored to My Clients.');
+      onUpdated(result.client);
+    } catch (e) {
+      toast.error((e as Error).message || 'Could not restore this client.');
+    } finally { setRestoring(false); }
+  }
   const base = endpoint + '/my-clients/' + encodeURIComponent(client.id) + '/moa';
   const openRevision = moa.revisionRequests.find(r => r.status === 'open');
   return <section className="ops-card ops-oc-moa" aria-label="MOA"><div className="ops-card-head"><h2 ref={headingRef} tabIndex={-1}>MOA</h2></div><div className="ops-pad">
@@ -145,7 +180,9 @@ export function MoaCard({ client, onUpdated }: { client: OwnerClient; onUpdated:
         <a className="ops-btn primary" href={base + '?download=1'}><Download size={15} aria-hidden="true" />Download MOA</a>
         <a className="ops-btn" href={base} target="_blank" rel="noopener noreferrer">View MOA<span className="sr-only"> (opens in a new tab)</span><ArrowUpRight size={15} aria-hidden="true" /></a>
         {moa.canRequestRevision && <button ref={setOpenerRevision} className="ops-btn" onClick={() => setDialog('revision')}>Request an MOA revision</button>}
+        {client.canArchive && <button ref={setOpenerArchive} type="button" className="ops-btn" onClick={() => setDialog('archive')}><Archive size={15} aria-hidden="true" />Move to Archives</button>}
       </div>
+      {client.ownerArchivedAt && <div className="ops-oc-note ops-oc-moa-archived" role="status"><div><b>Archived · MOA completed</b><small>Moved to Archives on {manilaDate(client.ownerArchivedAt)}.</small></div>{canRestore && <button type="button" className="ops-btn" disabled={restoring} onClick={() => void restore()}><ArchiveRestore size={14} aria-hidden="true" />{restoring ? 'Restoring…' : 'Restore to My Clients'}</button>}</div>}
       {openRevision && <div className="ops-oc-note amber ops-oc-moa-revision" role="status"><b>MOA revision requested · Franchising is preparing it</b><small>Requested {manilaDate(openRevision.at)}. You keep this MOA until the new one is released.</small></div>}
       {moa.revisionRequests.length > 0 && <div className="ops-oc-moa-history"><h3 id={historyId}>MOA revision requests <span className="ops-count">{moa.revisionRequests.length}</span></h3>
         <ul className="ops-revision-history" aria-labelledby={historyId}>{moa.revisionRequests.map(r => <MoaRevisionEntry key={r.id} r={r} />)}</ul></div>}
@@ -154,5 +191,6 @@ export function MoaCard({ client, onUpdated }: { client: OwnerClient; onUpdated:
     {dialog === 'request' && <RequestMoaDialog client={client} onClose={() => close(openerRequest)} onRequested={done} />}
     {dialog === 'cancel' && <CancelMoaDialog client={client} onClose={() => close(openerCancel)} onCancelled={done} />}
     {dialog === 'revision' && <MoaRevisionDialog client={client} onClose={() => close(openerRevision)} onRequested={done} />}
+    {dialog === 'archive' && <ArchiveMoaDialog client={client} onClose={() => close(openerArchive)} onArchived={done} />}
   </div></section>;
 }

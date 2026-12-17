@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { AppError, allUsers, catalog, moaCatalog, db, inquiries, jsonParam, emitNotice } from './database';
+import { AppError, allUsers, audit, catalog, moaCatalog, db, inquiries, jsonParam, emitNotice, persist, transaction } from './database';
 import { templateDescription } from './template-descriptions';
 import { deliveredSubmission, hasPendingReport, lastActivityAt, protectionDaysLeft, protectionFor, protectionExpired, revisionBlocked } from './client-rules';
-import { synchronizeInquiryIndex, stateFor } from './inquiry-index';
+import { lockedInquiry, synchronizeInquiryIndex, stateFor } from './inquiry-index';
 import { detailLabel, detailsRequestAnswerable, openDetailsRequest } from './detail-items';
 import { isOwnerScoped } from './permissions';
 import { recordServerError } from './problem-reports';
@@ -35,6 +35,10 @@ export type OwnerClient = {
   /** True only for a released proposal with active protection, no open proposal revision and no MOA request open (the server re-checks on POST). */ canRequestMoa:boolean;
   /** Only populated when the inquiry itself was declined/rejected (never for BOR transfers, which keep the new agent private). */
   rejection: { reason: string; at: string } | null;
+  /** Timestamp when the owner manually moved a released-MOA client into Archives (never affects Franchising status). */
+  ownerArchivedAt: string | null;
+  /** True when the MOA is released with no open MOA revision and the client has not yet been archived by the owner. */
+  canArchive: boolean;
   detailsRequest:null|{ revision:number; askedAt:string; note:string; items:{ key:string; label:string; value:string }[] };
 };
 /** One revision request as the owner sees it: labels, never staff names. */
@@ -92,6 +96,8 @@ export function ownerMoaDto(record:InquiryRecord,now=Date.now(),moas:CatalogTemp
 }
 export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.now(),viewer?:string,moas:CatalogTemplate[]=[]):OwnerClient{
   const protection=protectionFor(record),sent=sentSubmission(record),open=detailsRequestAnswerable(record)?openDetailsRequest(record):undefined;
+  const moa=ownerMoaDto(record,now,moas);
+  const canArchive=moa.status==='released'&&!record.closure&&state.state!=='archived'&&!moa.revisionRequests.some(r=>r.status==='open')&&!record.ownerArchivedAt;
   return {
     id:record.id,client:record.fields.company||'Client details pending',status:ownerStatusLabel(record,state),createdAt:record.createdAt,lastActivityAt:lastActivityAt(record),
     division:record.fields.division||'',branch:record.fields.branch||'',
@@ -103,8 +109,10 @@ export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.n
     hasSentProposal:!!sent,sentAt:sent?.delivery?.at||null,currentTemplateId:sent?.generated.templateId||null,
     revisionRequests:(record.revisionRequests||[]).map(item=>({id:item.id,at:item.at,items:item.items.map(key=>({key,label:REVISION_ITEMS.find(entry=>entry.key===key)?.label||key})),note:item.note,template:item.templateName||null,status:item.status==='open'?(state.state==='archived'||record.closure?'lapsed' as const:'open' as const):item.status==='cancelled'?'lapsed' as const:item.status==='closed'?'closed' as const:'done' as const,closedReason:item.status==='closed'?item.closedReason||null:null,doneAt:item.doneAt||(item.status==='closed'?item.closedAt:undefined)||null,fromVersion:item.fromVersion,doneVersion:item.doneVersion??null})).sort((a,b)=>b.at.localeCompare(a.at)),
     canRequestRevision:!revisionBlocked(record,now),
-    moa:ownerMoaDto(record,now,moas),canRequestMoa:!moaRequestBlocked(record,now),
+    moa,canRequestMoa:!moaRequestBlocked(record,now),
     rejection:record.closure?.kind==='declined'?{reason:record.closure.reason,at:record.closure.at}:null,
+    ownerArchivedAt:record.ownerArchivedAt||null,
+    canArchive,
     detailsRequest:open?{revision:record.revision,askedAt:open.updatedAt||open.at,note:open.note||'',items:(open.items||[]).map(key=>({key,label:detailLabel(key,!!state.unit),value:record.fields[key]||''}))}:null,
   };
 }
@@ -147,6 +155,7 @@ export function reminderDue(record:InquiryRecord,now=Date.now()):{threshold:2|7;
 const reminderId=(prefix:string,record:InquiryRecord,due:{threshold:number;expiresAt:string})=>prefix+createHash('sha256').update([record.id,due.expiresAt,due.threshold].join('|')).digest('hex').slice(0,40);
 export async function ownerReminders(user:Staff,records:InquiryRecord[],now=Date.now()){
   for(const record of records){
+    if(record.ownerArchivedAt)continue;
     const due=reminderDue(record,now);
     if(!due)continue;
     const {days}=due,id=reminderId('reminder-',record,due);
@@ -209,6 +218,37 @@ export async function ownedRecord(user:Staff,id:string){
 }
 export async function ownerClient(user:Staff,id:string):Promise<OwnerClient>{
   return (await dtos([await ownedRecord(user,id)],user.id))[0];
+}
+/** Owner-portal archive / restore for MOA-released clients. Never alters Franchising status, protection, or MOA eligibility. */
+export async function setOwnerArchive(id:string,user:Staff,archived:boolean):Promise<OwnerClient>{
+  if(!isOwnerScoped(user))throw new AppError('Only the Division Head or SOA who owns this client can archive it.',403);
+  const visible=await visibleOwnerIds(user);
+  await transaction(async()=>{
+    const record=await lockedInquiry(id).catch(()=>{throw notFound();});
+    if(!record.ownerId||!visible.has(record.ownerId))throw notFound();
+    const state=await stateFor(record);
+    const revision=record.revision,handled=[...record.handledBy];
+    if(archived){
+      if(record.ownerArchivedAt)return;
+      if(!moaReleased(record))throw new AppError('Only clients with a released MOA can be moved to Archives.',409);
+      if(record.closure||state.state==='archived')throw new AppError('This client is already in Archives.',409);
+      if((record.moa?.revisionRequests||[]).some(item=>item.status==='open'))throw new AppError('Finish or close the open MOA revision before archiving this client.',409);
+      record.ownerArchivedAt=new Date().toISOString();
+      record.ownerArchivedBy=user.id;
+      audit(record,user,'Moved to owner portal Archives by '+user.name);
+      record.handledBy=handled;
+      await persist(record,revision);
+      return;
+    }
+    if(!record.ownerArchivedAt)return;
+    if(record.closure||state.state==='archived')throw new AppError('This client has ended and stays in Archives.',409);
+    delete record.ownerArchivedAt;
+    delete record.ownerArchivedBy;
+    audit(record,user,'Restored from owner portal Archives by '+user.name);
+    record.handledBy=handled;
+    await persist(record,revision);
+  });
+  return await ownerClient(user,id);
 }
 /** The delivered proposal PDF only (never a draft or a submission waiting for approval). */
 export async function ownerProposalFile(user:Staff,id:string){

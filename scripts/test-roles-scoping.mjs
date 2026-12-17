@@ -210,9 +210,11 @@ pass('A duplicate submission by another Division Head returns only alreadyProtec
   assert.ok(soaClient,"the Division Head sees their SOA's client");assert.equal(soaClient.mine,false);assert.equal(soaClient.submittedBy,soa.name);
   assert.equal((await ownerView.listOwnerClients(soa)).find(c=>c.id===manual.id).submittedBy,'',"no owner name on the viewer's own client");
   const dto=await ownerView.ownerClient(dhA,clientA.id);
-  const allowedKeys=['id','client','status','createdAt','lastActivityAt','division','branch','protection','progressReports','hasSentProposal','sentAt','submittedBy','mine','detailsRequest','revisionRequests','canRequestRevision','currentTemplateId','bor','canUploadBor','agentName','moa','canRequestMoa','rejection'];
+  const allowedKeys=['id','client','status','createdAt','lastActivityAt','division','branch','protection','progressReports','hasSentProposal','sentAt','submittedBy','mine','detailsRequest','revisionRequests','canRequestRevision','currentTemplateId','bor','canUploadBor','agentName','moa','canRequestMoa','rejection','ownerArchivedAt','canArchive'];
   assert.deepEqual(Object.keys(dto).sort(),allowedKeys.sort(),'DTO has exactly the agreed fields');
   assert.equal(dto.rejection,null,'non-declined client exposes no rejection');
+  assert.equal(dto.ownerArchivedAt,null,'unarchived client has null ownerArchivedAt');
+  assert.equal(dto.canArchive,false,'client without released MOA cannot be archived');
   assert.deepEqual(Object.keys(dto.protection).sort(),['daysLeft','expiresAt','held','startedAt']);
   /* the owner-facing label for a delivered proposal is 'Released' since the 2026-12-10 round (was 'Enrolled') (owner-view.ts ownerStatusLabel) */
   assert.equal(dto.status,'Released');assert.equal(dto.hasSentProposal,true);assert.equal(dto.protection.daysLeft,20);assert.equal(dto.protection.held,false);

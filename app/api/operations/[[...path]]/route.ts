@@ -4,7 +4,7 @@ import { authenticate, createAccount, resetPassword, unlockAccount, updateAccoun
 import { completePasswordReset, requestPasswordReset } from '@/lib/operations/password-reset';
 import { assertItAdminRoute, assertOwnerScopedRoute } from '@/lib/operations/scope-guard';
 import { canManageTemplates, canSeeItConsole, isOwnerScoped } from '@/lib/operations/permissions';
-import { claimReminderSlot, runClaimedReminders, staffProtectionReminders, listOwnerClients, ownerBootstrap, ownerClient, ownerIntakeResult, ownerMoaFile, ownerProposalFile, ownerReportFile, ownerTemplates, ownerMoaTemplates } from '@/lib/operations/owner-view';
+import { claimReminderSlot, runClaimedReminders, staffProtectionReminders, listOwnerClients, ownerBootstrap, ownerClient, ownerIntakeResult, ownerMoaFile, ownerProposalFile, ownerReportFile, ownerTemplates, ownerMoaTemplates, setOwnerArchive } from '@/lib/operations/owner-view';
 import { setInquiryOwner } from '@/lib/operations/owners';
 import { getOrganizationList } from '@/lib/operations/organization-list';
 import { answerDetails } from '@/lib/operations/owner-details';
@@ -12,7 +12,7 @@ import { requestRevision, closeRevisionWithoutChanges } from '@/lib/operations/r
 import { requestMoa, cancelMoaRequest, requestMoaRevision } from '@/lib/operations/moa-requests';
 import { attachMoa, closeMoaRequest, closeMoaRevision, decideMoa, generateMoa, moaWordFile, removeMoaAttachment, saveMoa, selfReleaseMoa, submitMoa } from '@/lib/operations/moa-staff';
 import { excludeOrganization, linkOrganization, organizationSuggestions, readOrganizations, saveOrganizations, unlinkOrganization } from '@/lib/operations/organization-store';
-import { declineInquiry, transferWithBor, decideAgentTransfer, requestExpiredTransfer, requestBorFromOwner } from '@/lib/operations/registration-actions';
+import { declineInquiry, transferWithBor, decideAgentTransfer, requestExpiredTransfer, requestBorFromOwner, quickBorFromOwner } from '@/lib/operations/registration-actions';
 import { beginSupervisorEdit, cancelSupervisorEdit } from '@/lib/operations/supervisor-edit';
 import { stageTemplate, publishTemplate, setTemplateActive, templateStage } from '@/lib/operations/template-admin';
 import { monitoring } from '@/lib/operations/monitoring';
@@ -42,7 +42,6 @@ import { isStorageError } from '@/lib/operations/file-store';
 import { customDocument, customEditsSchema } from '@/lib/operations/custom-documents';
 import { confirmNotSent, confirmSent, customize, decide, generate, intake, intakeFields, recoverStuckMail, releaseStuck, requestDetails, retry, saveDraft, selfRelease, submit } from '@/lib/operations/service';
 import { inboxImportOn, mailStatus } from '@/lib/operations/mail-config';
-import { proposalEmailOn } from '@/lib/operations/delivery-mode';
 import { organizationsPageOn } from '@/lib/operations/organizations-page';
 import { STAFF_IMPORT_OFF, staffImportOn } from '@/lib/operations/staff-import';
 import { sampleForm } from '@/lib/operations/forms';
@@ -137,7 +136,7 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
     if(await claimHealthSample())after(runHealthSample);
     return response(data);
   }
-  if(route[0]==='bootstrap'){await recoverStuckMail();const snap=await db.snapshot(async()=>{const notices=(await db.all('SELECT data FROM notifications') as {data:string}[]).map(r=>JSON.parse(r.data) as Notice).filter(n=>n.recipientIds.includes(user.id)).sort((a,b)=>b.at.localeCompare(a.at));return {notices,records:await inquiries(),users:await allUsers(),activity:await activeInquiryActivity(),templates:await catalog(),orgs:await getOrganizationList()};});const records=snap.records;return response({user,users:snap.users,inquiries:records,clientStates:clientStates(records,undefined,snap.orgs),packageRenderers:await packageRenderers(records),activity:snap.activity,templates:snap.templates.map(({file,text,...t})=>({...t,text,file:''})),notifications:snap.notices,integrations:{database:databaseLabel(),gmail:proposalEmailOn()?'Local test mailbox · no real Gmail sends':'Local testing · password resets stay on this computer',documents:conversionName()},mail:mailStatus(),organizationsPage:organizationsPageOn()});}
+  if(route[0]==='bootstrap'){await recoverStuckMail();const mail=mailStatus();const snap=await db.snapshot(async()=>{const notices=(await db.all('SELECT data FROM notifications') as {data:string}[]).map(r=>JSON.parse(r.data) as Notice).filter(n=>n.recipientIds.includes(user.id)).sort((a,b)=>b.at.localeCompare(a.at));return {notices,records:await inquiries(),users:await allUsers(),activity:await activeInquiryActivity(),templates:await catalog(),orgs:await getOrganizationList()};});const records=snap.records;return response({user,users:snap.users,inquiries:records,clientStates:clientStates(records,undefined,snap.orgs),packageRenderers:await packageRenderers(records),activity:snap.activity,templates:snap.templates.map(({file,text,...t})=>({...t,text,file:''})),notifications:snap.notices,integrations:{database:databaseLabel(),gmail:mail.mode==='local'?(mail.proposalEmail?'Local test mailbox · no real Gmail sends':'Local testing · password resets stay on this computer'):mail.label,documents:conversionName()},mail,organizationsPage:organizationsPageOn()});}
   if(route[0]==='divisions')return response(await readDivisionTable(user));
   if(organizationsPageOn()&&route[0]==='organizations'&&route.length===1)return response(await readOrganizations(user));
   if(organizationsPageOn()&&route[0]==='organization-suggestions'&&route.length===1)return response(await organizationSuggestions(user));
@@ -208,8 +207,10 @@ export async function GET(request:NextRequest,context:Context){const ctx:Failing
 }catch(error){return errorResponse(error,ctx);}}
 export async function POST(request:NextRequest,context:Context){const ctx:Failing={method:'POST',route:[]};try{
   await ensureReady();
+  const forwardedProto=(request.headers.get('x-forwarded-proto')||'').split(',')[0].trim().toLowerCase();
+  const reqProtocol=forwardedProto==='https'||request.nextUrl.protocol==='https:'?'https:':'http:';
   const origin=request.headers.get('origin');
-  if(origin){let from:URL;try{from=new URL(origin);}catch{throw new AppError('The request could not be read.',400);}const host=new URL(request.nextUrl.protocol+'//'+(request.headers.get('host')||request.nextUrl.host));const loopback=['localhost','127.0.0.1','[::1]'];const sameHost=from.host===host.host||(loopback.includes(from.hostname)&&loopback.includes(host.hostname)&&from.port===host.port);if(!sameHost||from.protocol!==host.protocol)throw new AppError('Use the application on the same origin.',403);}
+  if(origin){let from:URL;try{from=new URL(origin);}catch{throw new AppError('The request could not be read.',400);}const host=new URL(reqProtocol+'//'+(request.headers.get('host')||request.nextUrl.host));const loopback=['localhost','127.0.0.1','[::1]'];const sameHost=from.host===host.host||(loopback.includes(from.hostname)&&loopback.includes(host.hostname)&&from.port===host.port);if(!sameHost||from.protocol!==host.protocol)throw new AppError('Use the application on the same origin.',403);}
   const route=(await context.params).path||[];ctx.route=route;
   // Forgot password by email: no session needed. The answer to a request is the same for every address (see lib/operations/password-reset.ts).
   if(route[0]==='password-reset'&&route.length===2&&['request','complete'].includes(route[1])){
@@ -217,7 +218,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     if(route[1]==='request')return response(await requestPasswordReset(await json(request),ip,run=>{try{after(run);}catch{void run();}}));
     return response(await completePasswordReset(await json(request),ip));
   }
-  if(route[0]==='login'&&route.length===1){const user=await authenticate(await json(request),(request.headers.get('x-forwarded-for')||'').split(',')[0].trim()),token=randomBytes(32).toString('hex');await db.run('INSERT INTO sessions (token,user_id,expires) VALUES (?,?,?)',tokenHash(token),user.id,new Date(Date.now()+12*3600000).toISOString());const result=response({user});result.cookies.set('rmc2_session',token,{httpOnly:true,sameSite:'strict',secure:request.nextUrl.protocol==='https:',path:'/',maxAge:12*3600});return result;}
+  if(route[0]==='login'&&route.length===1){const user=await authenticate(await json(request),(request.headers.get('x-forwarded-for')||'').split(',')[0].trim()),token=randomBytes(32).toString('hex');await db.run('INSERT INTO sessions (token,user_id,expires) VALUES (?,?,?)',tokenHash(token),user.id,new Date(Date.now()+12*3600000).toISOString());const result=response({user});result.cookies.set('rmc2_session',token,{httpOnly:true,sameSite:'strict',secure:reqProtocol==='https:',path:'/',maxAge:12*3600});return result;}
   const user=await staff(request);ctx.user=user;
   assertItAdminRoute(user,'POST',route);
   if(user.mustChangePassword&&!['account-settings','logout'].includes(route[0]))throw new AppError('Change your temporary password in Settings before continuing.',403);
@@ -229,10 +230,14 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     if(route[0]==='my-clients'&&route[2]==='moa-request'&&route.length===3)return response({client:await requestMoa(route[1],user,await json(request))},201);
     if(route[0]==='my-clients'&&route[2]==='moa-cancel'&&route.length===3)return response({client:await cancelMoaRequest(route[1],user,await optionalJson(request))});
     if(route[0]==='my-clients'&&route[2]==='moa-revision'&&route.length===3)return response({client:await requestMoaRevision(route[1],user,await json(request))},201);
+    if(route[0]==='my-clients'&&route[1]==='bor-quick'&&route.length===2){const res=await quickBorFromOwner(user,await resolveUploads(user,await request.formData()));return response(res.matched?{matched:true,client:await ownerClient(user,res.inquiryId)}:{matched:false,message:res.message},res.matched?201:200);}
     if(route[0]==='my-clients'&&route[2]==='bor'&&route.length===3){await requestBorFromOwner(route[1],user,await resolveUploads(user,await request.formData()));return response({client:await ownerClient(user,route[1])},201);}
+    if(route[0]==='my-clients'&&(route[2]==='archive'||route[2]==='unarchive')&&route.length===3)return response({client:await setOwnerArchive(route[1],user,route[2]==='archive')});
     if(route[0]==='my-clients'){const form=await resolveUploads(user,await request.formData()),file=form.get('file');const text=(name:string)=>{const value=form.get(name);return typeof value==='string'&&value.trim()?value:undefined;};await addProgressReport(route[1],user,{requestId:text('requestId'),sentAt:text('sentAt'),summary:form.get('summary'),reference:form.get('reference')},file instanceof File?file:undefined);return response({client:await ownerClient(user,route[1])},201);}
   }
   // Revision requests are for the owning Division Head / SOA only; staff roles are refused here.
+  if(route[0]==='my-clients'&&route[1]==='bor-quick'&&route.length===2)throw new AppError('Only a Division Head or SOA can send a BOR transfer.',403);
+  if(route[0]==='my-clients'&&(route[2]==='archive'||route[2]==='unarchive')&&route.length===3)throw new AppError('Only the Division Head or SOA who owns this client can archive it.',403);
   if(route[0]==='my-clients'&&route[2]==='revision-request'&&route.length===3)throw new AppError('Only the Division Head or SOA who owns this client can request a revision.',403);
   if(route[0]==='my-clients'&&(route[2]==='moa-request'||route[2]==='moa-cancel')&&route.length===3)throw new AppError('Only the Division Head or SOA who owns this client can request or cancel an MOA.',403);
   if(route[0]==='my-clients'&&route[2]==='moa-revision'&&route.length===3)throw new AppError('Only the Division Head or SOA who owns this client can request an MOA revision.',403);
