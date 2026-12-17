@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
 import localFont from 'next/font/local';
 import './globals.css';
 import './operations.css';
@@ -18,15 +19,30 @@ const plex = localFont({
 });
 
 export const metadata: Metadata = {
-  title: 'RMC2 | Franchising Operations',
-  description: 'Shared insurance inquiry, proposal preparation and supervisor approval workspace.',
+  title: 'RMC2 | Rose Managed Care',
+  description: 'Shared portal for inquiries, proposals, MOAs, approvals and client protection.',
+  robots: {
+    index: false,
+    follow: false,
+    nocache: true,
+    googleBot: {
+      index: false,
+      follow: false,
+      noimageindex: true,
+      'max-snippet': 0,
+      'max-image-preview': 'none',
+      'max-video-preview': 0,
+    },
+  },
   icons: { icon: '/rmc2-logo.png', apple: '/apple-touch-icon.png' },
   // iPhone: installable from Safari (Add to Home Screen), which is required for phone notifications.
   appleWebApp: { capable: true, title: 'RMC2', statusBarStyle: 'default' },
 };
 export const viewport: Viewport = { themeColor: '#172e50' };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  // Per-request nonce from proxy.ts; reading headers() also ensures dynamic rendering so Next.js attaches the nonce to its scripts.
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
   // The theme script sets data-theme on <html> before React loads, hence suppressHydrationWarning on that element only.
-  return <html lang="en" className={plex.variable} suppressHydrationWarning><head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head><body>{children}</body></html>;
+  return <html lang="en" className={plex.variable} suppressHydrationWarning><head><script nonce={nonce} dangerouslySetInnerHTML={{ __html: themeScript }} /></head><body>{children}</body></html>;
 }
