@@ -25,6 +25,7 @@ type TimelineItem = { key: string; at: string; label: string };
 function timeline(client: OwnerClientWithBor): TimelineItem[] {
   const items: TimelineItem[] = [{ key: 'received', at: client.createdAt, label: 'Received' }];
   if (client.sentAt) items.push({ key: 'sent', at: client.sentAt, label: 'Released' });
+  if (client.rejection) items.push({ key: 'rejected', at: client.rejection.at, label: 'Rejected' });
   if (client.bor) {
     items.push({ key: 'bor-sent', at: client.bor.at, label: 'BOR uploaded' });
     if (client.bor.status === 'approved' && client.bor.decidedAt) items.push({ key: 'bor-approved', at: client.bor.decidedAt, label: 'BOR accepted' });
@@ -128,6 +129,7 @@ export default function ClientPage({ id, initial, onBack, onChanged, now }: { id
     {error && <p className="ops-message amber" role="alert">We couldn’t refresh this client. <button className="ops-btn" onClick={() => void load()}>Try again</button></p>}
     <div className="ops-oc-grid">
       <div className="ops-oc-main">
+        {client.rejection && <section className="ops-card ops-oc-bor rejected" aria-label="Rejection reason"><div className="ops-card-head"><h2><TriangleAlert size={18} aria-hidden="true" /><span>Request rejected</span></h2></div><div className="ops-pad"><p className="ops-oc-bor-meta"><span>Decided {manilaDate(client.rejection.at)}</span></p><blockquote className="ops-oc-note-quote ops-oc-bor-reason"><small>Reason</small><p>{client.rejection.reason || 'No reason given.'}</p></blockquote></div></section>}
         {client.bor?.status === 'approved' && <section className="ops-message green ops-oc-bor-approved" role="status" aria-label="BOR status"><CheckCircle2 size={20} aria-hidden="true" /><div><b>BOR accepted: this client is now yours</b></div></section>}
         {client.bor?.status === 'pending' && <section className="ops-card ops-oc-bor pending" aria-label="BOR status"><div className="ops-card-head"><h2><FileCheck2 size={18} aria-hidden="true" /><span>BOR sent · Franchising is checking it</span></h2></div><div className="ops-pad"><p className="ops-oc-bor-meta"><span>Reference: <b>{client.bor.reference}</b></span><span>Sent {manilaDate(client.bor.at)}</span></p><p className="ops-oc-muted">A Head or Supervisor approves the agent change, and you&apos;ll see the result here.</p></div></section>}
         {client.bor?.status === 'rejected' && <section className="ops-card ops-oc-bor rejected" aria-label="BOR status"><div className="ops-card-head"><h2><TriangleAlert size={18} aria-hidden="true" /><span>BOR not accepted</span></h2></div><div className="ops-pad"><p className="ops-oc-bor-meta"><span>Reference: <b>{client.bor.reference}</b></span><span>Decided {manilaDate(client.bor.decidedAt || client.bor.at)}</span></p><blockquote className="ops-oc-note-quote ops-oc-bor-reason"><small>Reason</small><p>{client.bor.reason || 'No reason given.'}</p></blockquote>{client.canUploadBor && <button ref={borOpener} className="ops-btn primary" onClick={() => setBorOpen(true)}><Upload size={16} aria-hidden="true" />Upload BOR letter</button>}</div></section>}

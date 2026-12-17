@@ -33,6 +33,8 @@ export type OwnerClient = {
   /** True only while the proposal is released, protection is active and no request is open (the server re-checks on POST). */ canRequestRevision:boolean;
   /** The MOA card. Always present (status 'none' with defaults before any request) so the request dialog can pre-fill. */ moa:OwnerMoa;
   /** True only for a released proposal with active protection, no open proposal revision and no MOA request open (the server re-checks on POST). */ canRequestMoa:boolean;
+  /** Only populated when the inquiry itself was declined/rejected (never for BOR transfers, which keep the new agent private). */
+  rejection: { reason: string; at: string } | null;
   detailsRequest:null|{ revision:number; askedAt:string; note:string; items:{ key:string; label:string; value:string }[] };
 };
 /** One revision request as the owner sees it: labels, never staff names. */
@@ -102,6 +104,7 @@ export function ownerClientDto(record:InquiryRecord,state:ClientState,now=Date.n
     revisionRequests:(record.revisionRequests||[]).map(item=>({id:item.id,at:item.at,items:item.items.map(key=>({key,label:REVISION_ITEMS.find(entry=>entry.key===key)?.label||key})),note:item.note,template:item.templateName||null,status:item.status==='open'?(state.state==='archived'||record.closure?'lapsed' as const:'open' as const):item.status==='cancelled'?'lapsed' as const:item.status==='closed'?'closed' as const:'done' as const,closedReason:item.status==='closed'?item.closedReason||null:null,doneAt:item.doneAt||(item.status==='closed'?item.closedAt:undefined)||null,fromVersion:item.fromVersion,doneVersion:item.doneVersion??null})).sort((a,b)=>b.at.localeCompare(a.at)),
     canRequestRevision:!revisionBlocked(record,now),
     moa:ownerMoaDto(record,now,moas),canRequestMoa:!moaRequestBlocked(record,now),
+    rejection:record.closure?.kind==='declined'?{reason:record.closure.reason,at:record.closure.at}:null,
     detailsRequest:open?{revision:record.revision,askedAt:open.updatedAt||open.at,note:open.note||'',items:(open.items||[]).map(key=>({key,label:detailLabel(key,!!state.unit),value:record.fields[key]||''}))}:null,
   };
 }

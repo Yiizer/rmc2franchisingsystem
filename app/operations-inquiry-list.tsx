@@ -89,7 +89,7 @@ export default function InquiryList({view,filter,data,user,search,searching,load
 
 function Cell({column,record,data,user,now}:{column:string;record:InquirySummary;data:WorkspaceView;user:Staff;now:number}){
  const state=data.clientStates[record.id];
- if(column==='status')return <><Status value={record.status} moa={record.moaStatus} expired={record.status==='Sent'&&state?.state==='archived'}/><small>{nextStepLabel(record,state,user.canApprove)}</small></>;
+ if(column==='status')return <><Status value={record.status} moa={record.moaStatus} expired={record.status==='Sent'&&state?.state==='archived'}/><small title={record.closureReason||undefined}>{record.closureReason?record.closureReason:nextStepLabel(record,state,user.canApprove)}</small></>;
  if(column==='handler'){const handler=data.activity.find(a=>a.inquiryId===record.id),person=data.users.find(u=>u.id===handler?.userId);return handler?<div className="ops-handler-cell"><span className="ops-avatar small">{initials(person?.name||handler.userId)}</span><HandlingBadge activity={[handler]} users={data.users} currentUserId={user.id}/></div>:<HandlerFree record={record} state={state}/>;}
  if(column==='agent')return <>{record.fields.agentName||'Not recorded'}<small>{record.fields.branch||''}</small></>;
  if(column==='filedBy'){const person=record.ownerId?data.users.find(u=>u.id===record.ownerId):undefined;return person?<>{person.name}<small>{filedByDetail(person)}</small></>:record.ownerId?<>Division Head / SOA</>:<span className="ops-muted">Not linked</span>;}
@@ -113,7 +113,7 @@ export function ColorLegend(){
  return <details className="ops-legend"><summary aria-label="What the colors mean"><Info size={15}/>Colors</summary><div>
   <section><h3>Buttons</h3><ul><li className="lg-action">Orange · your next step</li><li className="lg-avail">Blue · available to pick up</li></ul></section>
   <section><h3>Who is handling</h3><ul><li className="lg-avail"><Users size={13}/>Available</li><li className="lg-mine"><CheckCircle2 size={13}/>You</li><li className="lg-other"><LockKeyhole size={13}/>A colleague · view only</li></ul></section>
-  <section><h3>Status</h3><ul><li className="ops-badge blue">New inquiry</li><li className="ops-badge amber">Preparing</li><li className="ops-badge purple">Awaiting approval</li><li className="ops-badge red">Needs correction</li><li className="ops-badge amber">Revision requested</li><li className="ops-badge green">Released</li><li className="ops-badge slate">Closed</li></ul></section>
+  <section><h3>Status</h3><ul><li className="ops-badge blue">New inquiry</li><li className="ops-badge amber">Preparing</li><li className="ops-badge purple">Awaiting approval</li><li className="ops-badge red">Needs correction</li><li className="ops-badge amber">Revision requested</li><li className="ops-badge green">Released</li><li className="ops-badge slate">Declined / Archived</li></ul></section>
   <section><h3>Protection countdown</h3><ul><li className="ops-client-pill protected">More than 7 days</li><li className="ops-client-pill warning">7 days or less</li><li className="ops-client-pill duplicate">Expired or on hold</li><li className="ops-client-pill neutral">Not started</li></ul></section>
  </div></details>;
 }
@@ -131,6 +131,7 @@ function InquiryPreview({record,data,user,now,onClose,onOpen,onPrevious,onNext}:
   <div className="dir-panel-heading"><h2>{f.company||'Account name missing'}</h2><div className="ops-preview-status"><Status value={record.status} moa={record.moaStatus} expired={record.status==='Sent'&&state?.state==='archived'}/><span>{record.id}</span>{record.sharedMobile&&<span className="ops-shared-chip" title="The client’s mobile number is the same as the agent’s">Shared mobile</span>}</div></div>
   <div className="dir-panel-body">
    {tone&&<div className={'ops-handling-card '+tone}><div>{tone==='mine'?<CheckCircle2 size={18}/>:tone==='other'?<LockKeyhole size={18}/>:<Users size={18}/>}<span><b>{tone==='mine'?'You’re handling this':tone==='other'?(handler!.reserved?'Reserved for '+staffName(data.users,handler!.userId):staffName(data.users,handler!.userId)+' is handling this · '+heldFor(handler!.startedAt)):'Available to pick up'}</b><small>{tone==='other'?'View only until they release it.':tone==='mine'?'Continue where you left off.':'Open it and choose Start handling.'}</small></span></div></div>}
+   {record.closureReason&&<div className="ops-archive-reason"><h2>{record.closureKind==='transferred'?'Transferred':'Reason declined'}</h2><p>{record.closureReason}</p></div>}
    <div className="ops-preview-row"><span>Next step</span><b>{nextStepLabel(record,state,user.canApprove)}</b></div>
    <div className="ops-preview-row"><span>Protection</span><ProtectionIndicator state={state} now={now}/></div>
    <div className="ops-preview-row"><span>Filed by</span><b>{record.ownerId?staffName(data.users,record.ownerId):'Not linked'}</b></div>

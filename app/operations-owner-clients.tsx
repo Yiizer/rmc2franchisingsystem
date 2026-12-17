@@ -79,12 +79,13 @@ export default function MyClients({ division = false, clients, loading, error, o
               <td data-label="Account"><b className="ops-account">{c.client}</b><small>{sub(c)}</small><small>{(t => /^Protection\b/.test(t) ? t : 'Protection: ' + t)(protectionView(c, now).text)}</small></td>
               <td data-label="Agent">{c.agentName || '—'}</td>
               {division && <><td data-label="Submitted by">{c.mine ? 'You' : c.submittedBy || '—'}</td><td data-label="Branch">{c.branch || '—'}</td></>}
-              <td data-label="Status"><div className="ops-oc-status-badges"><OwnerStatus value={c.status} />{c.detailsRequest && <NeedBadge />}{hasPendingBor(c) && <BorPendingBadge />}</div>{hasPendingReport(c) && <small>Progress report under review</small>}</td>
+              <td data-label="Status"><div className="ops-oc-status-badges"><OwnerStatus value={c.status} />{c.detailsRequest && <NeedBadge />}{hasPendingBor(c) && <BorPendingBadge />}</div>{c.rejection?.reason && <small className="ops-oc-oneline" title={c.rejection.reason}>Reason: {c.rejection.reason}</small>}{hasPendingReport(c) && <small>Progress report under review</small>}</td>
               <td data-label="Received">{manilaTime(c.createdAt)}<small>{ageLabel(c.createdAt, now)}</small></td>
               <td data-label="Updated" title={manilaTime(c.lastActivityAt)}>{ageLabel(c.lastActivityAt, now)}</td></tr>)}</tbody></table></div>
           <ul className="ops-oc-cards">{slice.map(c => <li key={c.id}><a className="ops-client-card" href={'#my-clients/' + c.id} aria-label={'Open ' + c.client + (c.detailsRequest ? ', details needed' : '') + (hasPendingBor(c) ? ', BOR under review' : '')}>
             <span className="ops-client-card-head"><b>{c.client}</b><OwnerStatus value={c.status} /></span>
             <span className="ops-client-card-meta"><ClientProtectionChip client={c} now={now} />{c.detailsRequest && <NeedBadge />}{hasPendingBor(c) && <BorPendingBadge />}</span>
+            {c.rejection?.reason && <small className="ops-oc-oneline" title={c.rejection.reason}>Reason: {c.rejection.reason}</small>}
             <small className="ops-oc-agent">Agent: {c.agentName || '—'}</small>
             {division && <small className="ops-oc-by">{c.mine ? 'You' : c.submittedBy || '—'} · {c.branch || 'No branch'}</small>}
             <small>Received {manilaTime(c.createdAt)} · Updated {ageLabel(c.lastActivityAt, now)}</small></a></li>)}</ul>

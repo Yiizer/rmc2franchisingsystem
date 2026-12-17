@@ -23,6 +23,7 @@ export function inquirySummary(record: InquiryRecord): InquirySummary {
     approvedBy: record.submissions.at(-1)?.decision?.action==='approve'?record.submissions.at(-1)?.decision?.actorId:undefined,
     sentBy: record.submissions.at(-1)?.delivery?.sentBy,
     ...(hasSharedMobile(record) ? {sharedMobile: true as const} : {}),
+    ...(record.closure ? {closureReason: record.closure.reason, closureKind: record.closure.kind} : {}),
     // The MOA track (lists, Approval Queue, Archives badge). moaPreparedBy: submitter while awaiting approval, else who is preparing it now.
     moaStatus: moaStatus(record),
     ...(record.moa ? {
