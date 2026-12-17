@@ -55,7 +55,7 @@ const sentSubmission=deliveredSubmission; // the latest DELIVERED version: a rev
 /** Short, owner-facing label for the internal status. */
 export function ownerStatusLabel(record:InquiryRecord,state:ClientState):string{
   if(state.state==='duplicate'&&!record.closure)return 'Already protected';
-  if(record.closure)return record.closure.kind==='transferred'?'Transferred':'Closed';
+  if(record.closure)return record.closure.kind==='transferred'?'Transferred':'Rejected';
   if(state.state==='archived')return 'Protection expired';
   if(state.state==='identify')return 'Received';
   if(openRevisionRequest(record))return 'Revision requested'; // until the new version is released, whatever the staff step is
@@ -67,7 +67,7 @@ export function ownerStatusLabel(record:InquiryRecord,state:ClientState):string{
     case 'Awaiting approval':case 'Supervisor editing':return 'Proposal under review';
     case 'Approved — sending':case 'Approved — email failed':return 'Proposal approved';
     case 'Sent':return 'Released';
-    case 'Declined':return 'Closed';
+    case 'Declined':return 'Rejected';
     case 'Transferred':return 'Transferred';
     default:return 'Received';
   }

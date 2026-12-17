@@ -128,9 +128,11 @@ type Props = {
   draftKey?: string;
   onDraftChange?: (hasDraft: boolean) => void;
   division?: string;
+  /** Optional pre-submit guard (e.g. BOR transfer page validates the attached BOR file before creating the inquiry). */
+  beforeSubmit?: () => boolean;
 };
 
-export default function InquiryEntry({ variant, emailOn = false, upload, onCreated, ownerId, extra, onCancel, onBusyChange, submitLabel, initial, endpoint = 'intake-fields', branch, draftKey, onDraftChange, division }: Props) {
+export default function InquiryEntry({ variant, emailOn = false, upload, onCreated, ownerId, extra, onCancel, onBusyChange, submitLabel, initial, endpoint = 'intake-fields', branch, draftKey, onDraftChange, division, beforeSubmit }: Props) {
   const owner = variant === 'owner';
   const locked = branch?.locked;
   const picks = branch?.options?.length ? branch.options : undefined;
@@ -397,6 +399,8 @@ export default function InquiryEntry({ variant, emailOn = false, upload, onCreat
         return;
       }
     }
+
+    if (beforeSubmit && !beforeSubmit()) return;
 
     setBusy(true);
     try {

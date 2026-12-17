@@ -1,6 +1,6 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
-import { Check, CheckCircle2, Copy, Download, Plus, RefreshCw, Server, Upload, XCircle } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, CheckCircle2, ChevronDown, Copy, Download, FileText, Plus, RefreshCw, Search, Server, Upload, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import type { CatalogTemplate, Staff } from '@/lib/operations/types';
 import { manilaTime } from '@/lib/operations/types';
@@ -127,17 +127,238 @@ export function CreateAccount({onRefresh}:{onRefresh:()=>Promise<void>}){
 }
 
 export function TemplateAdministration({templates,onRefresh}:{templates:CatalogTemplate[];onRefresh:()=>Promise<void>}){
-  const [target,setTarget]=useState<CatalogTemplate|null|undefined>(undefined),[showRetired,setShowRetired]=useState(false),[versions,setVersions]=useState<{id:string;templateId:string;hash:string;at:string;state:string}[]>([]);
-  async function history(){try{setVersions((await api<{versions:typeof versions}>('template-history')).versions);}catch(e){toast.error((e as Error).message);}}
-  const active=templates.filter(template=>template.active);
-  return <><div className="ops-heading"><div><h1>Proposal templates</h1><p>{active.length} available templates · Previous proposals retain their saved versions.</p></div><button className="ops-btn primary" onClick={()=>setTarget(null)}><Plus size={16}/>Add template</button></div><div className="ops-admin-filter"><label className="ops-check"><input type="checkbox" checked={showRetired} onChange={e=>setShowRetired(e.target.checked)}/>Show retired templates</label></div><div className="ops-template-library">{templates.filter(template=>showRetired||template.active).map(template=><section className="ops-card" key={template.id}><div className="ops-card-head"><div><h2>{template.name}</h2><p>{template.sourceId} · {template.active?'Available':'Retired'}</p></div><button className="ops-btn" onClick={()=>setTarget(template)}><Upload size={15}/>Upload updated version</button></div><div className="ops-pad"><p>{template.sourceName}</p><div className="ops-inline-actions"><a className="ops-link" href={endpoint+'/source/'+template.id}><Download size={15}/>Word template</a><button className="ops-link" onClick={async()=>{try{await api('template-active',{id:template.id,expectedHash:template.sourceHash,active:!template.active});await onRefresh();}catch(e){toast.error((e as Error).message);}}}>{template.active?'Retire template':'Make available'}</button></div><details onToggle={e=>{if(e.currentTarget.open)void history();}}><summary>Version history & source notes</summary><p>Current source: {template.sourceHash.slice(0,16)}</p>{versions.filter(version=>version.templateId===template.id).map(version=><p key={version.id}>{manilaTime(version.at)} · {version.state} · {version.hash.slice(0,16)}</p>)}{template.warnings.map(note=><p key={note}>{note}</p>)}</details></div></section>)}</div>{target!==undefined&&<TemplateUpload existing={target} onClose={()=>setTarget(undefined)} onRefresh={onRefresh}/>}<MoaTemplates proposals={templates}/></>;
+  const [kind,setKind]=useState<'proposal'|'moa'>('proposal');
+  const [status,setStatus]=useState<'active'|'retired'>('active');
+  const [family,setFamily]=useState('all');
+  const [query,setQuery]=useState('');
+  const [openHistory,setOpenHistory]=useState('');
+  const [target,setTarget]=useState<{kind:'proposal'|'moa';existing:CatalogTemplate|null}|null>(null);
+  const [versions,setVersions]=useState<{id:string;templateId:string;hash:string;at:string;state:string}[]>([]);
+  const [historyLoaded,setHistoryLoaded]=useState(false);
+  const [moaList,setMoaList]=useState<CatalogTemplate[]|null>(null);
+  const [moaError,setMoaError]=useState('');
+
+  const loadMoas=async()=>{try{setMoaList((await api<{templates:CatalogTemplate[]}>('moa-templates')).templates);setMoaError('');}catch(e){setMoaError((e as Error).message);}};
+  useEffect(()=>{let live=true;api<{templates:CatalogTemplate[]}>('moa-templates').then(result=>{if(live)setMoaList(result.templates);},e=>{if(live)setMoaError((e as Error).message);});return()=>{live=false;};},[]);
+
+  async function toggleHistory(id:string){
+    const next=openHistory===id?'':id;
+    setOpenHistory(next);
+    if(next&&!historyLoaded){
+      try{setVersions((await api<{versions:typeof versions}>('template-history')).versions);setHistoryLoaded(true);}
+      catch(e){toast.error((e as Error).message);}
+    }
+  }
+
+  const proposalNames=useMemo(()=>new Map(templates.map(item=>[item.id,item.name])),[templates]);
+  const propActiveCount=templates.filter(t=>t.active).length;
+  const propRetiredCount=templates.length-propActiveCount;
+  const moaItems=useMemo(()=>moaList||[],[moaList]);
+  const moaActiveCount=moaItems.filter(t=>t.active).length;
+  const moaRetiredCount=moaItems.length-moaActiveCount;
+
+  const statusFilteredProps=useMemo(()=>templates.filter(t=>status==='active'?t.active:!t.active),[templates,status]);
+  const families=useMemo(()=>{
+    const map=new Map<string,number>();
+    for(const t of statusFilteredProps){const key=t.family||'Other';map.set(key,(map.get(key)||0)+1);}
+    return [...map.entries()];
+  },[statusFilteredProps]);
+  const activeFamily=family==='all'||families.some(([name])=>name===family)?family:'all';
+
+  const needle=query.trim().toLowerCase();
+  const visibleProps=useMemo(()=>statusFilteredProps.filter(t=>{
+    if(activeFamily!=='all'&&(t.family||'Other')!==activeFamily)return false;
+    if(!needle)return true;
+    return [t.name,t.family,t.variant,t.sourceId,t.sourceName].some(v=>(v||'').toLowerCase().includes(needle));
+  }),[statusFilteredProps,activeFamily,needle]);
+
+  const visibleMoas=useMemo(()=>moaItems.filter(t=>{
+    if(status==='active'?!t.active:t.active)return false;
+    if(!needle)return true;
+    return [t.name,t.family,t.variant,t.sourceId,t.sourceName,t.description].some(v=>(v||'').toLowerCase().includes(needle));
+  }),[moaItems,status,needle]);
+
+  const toggleActive=async(item:CatalogTemplate,itemKind:'proposal'|'moa')=>{
+    try{
+      await api('template-active',{id:item.id,...(itemKind==='moa'?{kind:'moa'}:{}),expectedHash:item.sourceHash,active:!item.active});
+      if(itemKind==='moa')await loadMoas(); else await onRefresh();
+      toast.success(item.active?'Template retired':'Template made available');
+    }catch(e){toast.error((e as Error).message);}
+  };
+
+  return <div className="ops-tpl-page">
+    <div className="ops-heading">
+      <div>
+        <h1>Templates</h1>
+        <p>Manage proposal and MOA Word templates · Previous proposals retain their saved versions.</p>
+      </div>
+      <button className="ops-btn primary" onClick={()=>setTarget({kind,existing:null})}>
+        <Plus size={16} aria-hidden="true"/>{kind==='proposal'?'Add proposal template':'Add MOA template'}
+      </button>
+    </div>
+
+    <div className="ops-card ops-tpl-toolbar-card">
+      <div className="ops-acct-bar">
+        <div className="ops-acct-tabs" role="tablist" aria-label="Template type">
+          <button type="button" role="tab" aria-selected={kind==='proposal'} className={kind==='proposal'?'active':''} onClick={()=>{setKind('proposal');setQuery('');}}>
+            Proposal templates<span className="ops-acct-count">{propActiveCount}</span>
+          </button>
+          <button type="button" role="tab" aria-selected={kind==='moa'} className={kind==='moa'?'active':''} onClick={()=>{setKind('moa');setQuery('');}}>
+            MOA templates<span className="ops-acct-count">{moaList?moaActiveCount:'…'}</span>
+          </button>
+        </div>
+        <div className="ops-acct-filters">
+          <div className="ops-tpl-seg" role="group" aria-label="Availability">
+            <button type="button" className={status==='active'?'is-active':''} aria-pressed={status==='active'} onClick={()=>setStatus('active')}>
+              Active ({kind==='proposal'?propActiveCount:moaActiveCount})
+            </button>
+            <button type="button" className={status==='retired'?'is-active':''} aria-pressed={status==='retired'} onClick={()=>setStatus('retired')}>
+              Retired ({kind==='proposal'?propRetiredCount:moaRetiredCount})
+            </button>
+          </div>
+          <label className="ops-acct-search">
+            <Search size={15} aria-hidden="true"/>
+            <span className="sr-only">Search templates</span>
+            <input type="search" value={query} maxLength={100} placeholder="Search family, code, file…" onChange={e=>setQuery(e.target.value)}/>
+          </label>
+        </div>
+      </div>
+
+      {kind==='proposal'&&families.length>1&&(
+        <div className="ops-tpl-chips" role="group" aria-label="Filter by plan family">
+          <button type="button" className={'ops-tpl-chip'+(activeFamily==='all'?' is-active':'')} aria-pressed={activeFamily==='all'} onClick={()=>setFamily('all')}>
+            All <b>{statusFilteredProps.length}</b>
+          </button>
+          {families.map(([name,count])=>(
+            <button key={name} type="button" className={'ops-tpl-chip'+(activeFamily===name?' is-active':'')} aria-pressed={activeFamily===name} onClick={()=>setFamily(name)}>
+              {name} <b>{count}</b>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+
+    {kind==='proposal'&&(
+      visibleProps.length===0
+        ? <div className="ops-card ops-acct-empty">
+            <b>{needle?'No matching proposal templates':status==='retired'?'No retired proposal templates':'No active proposal templates'}</b>
+            <span>{needle?'Try a different family, code, or filename.':status==='retired'?'Retired templates stay archived here for reference.':'Add your first proposal Word template.'}</span>
+            {(needle||activeFamily!=='all')&&<button type="button" className="ops-btn" onClick={()=>{setQuery('');setFamily('all');}}>Clear filters</button>}
+          </div>
+        : <div className="ops-tpl-grid">
+            {visibleProps.map(template=>{
+              const histOpen=openHistory===template.id;
+              const tplVersions=versions.filter(v=>v.templateId===template.id);
+              const isGov=template.sector==='Government';
+              return <article className={'ops-card ops-tpl-card'+(template.active?'':' is-retired')} key={template.id}>
+                <div className="ops-tpl-head">
+                  <div className="ops-tpl-titles">
+                    <h2>{template.family||template.name}</h2>
+                    <p>{template.variant||'Standard'}</p>
+                  </div>
+                  <span className="ops-tpl-code">{template.sourceId}</span>
+                </div>
+                <div className="ops-tpl-tags">
+                  <span className={'ops-tpl-tag '+(isGov?'is-gov':'is-all')}>{isGov?'Gov / DepEd':'All sectors'}</span>
+                  <span className="ops-tpl-tag">{template.annualOnly?'Annual only':'Annual & semiannual'}</span>
+                  {!template.active&&<span className="ops-tpl-tag is-off">Retired</span>}
+                </div>
+                <div className="ops-tpl-file" title={template.sourceName}>
+                  <FileText size={13} aria-hidden="true"/><span>{template.sourceName}</span>
+                </div>
+                <div className="ops-tpl-foot">
+                  <button type="button" className="ops-tpl-link" aria-expanded={histOpen} onClick={()=>void toggleHistory(template.id)}>
+                    History &amp; notes<ChevronDown size={13} className={histOpen?'ops-tpl-rot':''} aria-hidden="true"/>
+                  </button>
+                  <div className="ops-tpl-acts">
+                    <a className="ops-tpl-link" href={endpoint+'/source/'+template.id}><Download size={13} aria-hidden="true"/>.docx</a>
+                    <button type="button" className="ops-btn ops-tpl-btn" onClick={()=>setTarget({kind:'proposal',existing:template})}><Upload size={13} aria-hidden="true"/>Upload</button>
+                    <button type="button" className="ops-tpl-link muted" onClick={()=>void toggleActive(template,'proposal')}>{template.active?'Retire':'Restore'}</button>
+                  </div>
+                </div>
+                {histOpen&&(
+                  <div className="ops-tpl-drawer">
+                    <p><b>Current source:</b> <code>{template.sourceHash.slice(0,16)}</code></p>
+                    {tplVersions.map(v=><p key={v.id}>{manilaTime(v.at)} · {v.state} · <code>{v.hash.slice(0,16)}</code></p>)}
+                    {template.warnings.map(note=><p key={note}>{note}</p>)}
+                  </div>
+                )}
+              </article>;
+            })}
+          </div>
+    )}
+
+    {kind==='moa'&&(
+      <>
+        {moaError&&<p role="alert" className="ops-message amber">{moaError}</p>}
+        {!moaList&&!moaError
+          ? <SkeletonCards label="Loading MOA templates…" count={2} height={150}/>
+          : visibleMoas.length===0
+            ? <div className="ops-card ops-acct-empty">
+                <b>{needle?'No matching MOA templates':status==='retired'?'No retired MOA templates':'No MOA templates yet'}</b>
+                <span>{needle?'Try a different name or filename.':status==='retired'?'Retired MOA templates will appear here.':'Add an MOA Word template so Division Heads and SOAs can request it.'}</span>
+                {needle&&<button type="button" className="ops-btn" onClick={()=>setQuery('')}>Clear search</button>}
+              </div>
+            : <div className="ops-tpl-grid">
+                {visibleMoas.map(item=>(
+                  <article className={'ops-card ops-tpl-card'+(item.active?'':' is-retired')} key={item.id}>
+                    <div className="ops-tpl-head">
+                      <div className="ops-tpl-titles">
+                        <h2>{item.family||item.name}</h2>
+                        <p>{item.variant||'Standard'}</p>
+                      </div>
+                      <span className="ops-tpl-code">{item.sourceId}</span>
+                    </div>
+                    {item.description&&<p className="ops-tpl-desc">{item.description}</p>}
+                    <div className="ops-tpl-file" title={item.sourceName}>
+                      <FileText size={13} aria-hidden="true"/><span>{item.sourceName}</span>
+                    </div>
+                    <div className="ops-tpl-paired">
+                      <span>Used for:</span>
+                      {(item.proposalTemplateIds||[]).length
+                        ? (item.proposalTemplateIds||[]).map(id=><span key={id} className="ops-tpl-tag is-paired">{proposalNames.get(id)||id}</span>)
+                        : <span className="ops-tpl-tag">None paired</span>}
+                    </div>
+                    <div className="ops-tpl-foot">
+                      <a className="ops-tpl-link" href={endpoint+'/source/'+item.id}><Download size={13} aria-hidden="true"/>Word template</a>
+                      <div className="ops-tpl-acts">
+                        <button type="button" className="ops-btn ops-tpl-btn" onClick={()=>setTarget({kind:'moa',existing:item})}><Upload size={13} aria-hidden="true"/>Upload</button>
+                        <button type="button" className="ops-tpl-link muted" onClick={()=>void toggleActive(item,'moa')}>{item.active?'Retire':'Restore'}</button>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>}
+      </>
+    )}
+
+    {target&&<TemplateUpload kind={target.kind} existing={target.existing} proposals={templates} onClose={()=>setTarget(null)} onRefresh={target.kind==='moa'?loadMoas:onRefresh}/>}
+  </div>;
 }
 function TemplateUpload({existing,onClose,onRefresh,kind='proposal',proposals=[]}:{existing:CatalogTemplate|null;onClose:()=>void;onRefresh:()=>Promise<void>;kind?:'proposal'|'moa';proposals?:CatalogTemplate[]}){
   const moa=kind==='moa',[paired,setPaired]=useState<string[]>(existing?.proposalTemplateIds||[]);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[stage,setStage]=useState<{id:string;template:CatalogTemplate;pages:number}|null>(null),[reviewed,setReviewed]=useState(false);
   async function upload(event:React.FormEvent<HTMLFormElement>){event.preventDefault();setBusy(true);setError('');try{const form=new FormData(event.currentTarget);form.set('templateId',existing?.id||'');if(moa){form.set('kind','moa');form.set('sector','All');form.set('annualOnly','false');form.set('proposalTemplateIds',paired.join(','));}form.set('expectedHash',existing?.sourceHash||'');setStage(await api('template-upload',form));}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   async function publish(){setBusy(true);setError('');try{await api('template-publish',{id:stage!.id,reviewed,...(moa?{kind:'moa'}:{})});await onRefresh();toast.success('Template published');onClose();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
-  return <Modal title={existing?'Upload updated template':moa?'Add MOA template':'Add proposal template'} wide onClose={()=>{if(!busy)onClose();}}>{stage?<div className="ops-pad"><h2>{stage.template.name}</h2><p>{stage.pages} pages · Review the exact uploaded layout.</p><SavedProposalPdf src={endpoint+'/template-stage/'+stage.id} title="Uploaded template preview"/><label className="ops-check"><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>{moa?'I checked the blanks, the parties and the terms in this MOA file.':'I reviewed the layout, rates, benefits and template details.'}</label>{error&&<p role="alert" className="ops-client-error">{error}</p>}<div className="ops-actions"><button className="ops-btn" disabled={busy} onClick={()=>{setStage(null);setReviewed(false);}}>Choose another file</button><button className="ops-btn primary" disabled={busy||!reviewed} onClick={publish}>{busy?'Publishing…':'Publish template'}</button></div></div>:<form className="ops-pad ops-upload-template-form" onSubmit={upload}><div className="ops-admin-grid"><label>Plan family<input name="family" defaultValue={existing?.family} required minLength={2} maxLength={100}/></label><label>Variant<input name="variant" defaultValue={existing?.variant||'Standard'} required minLength={2} maxLength={100}/></label>{!moa&&<><label>Sector<select name="sector" defaultValue={existing?.sector||'All'}><option value="All">All sectors</option><option value="Government">Government / DepEd</option></select></label><label>Premium schedules in source<select name="annualOnly" defaultValue={String(existing?.annualOnly??true)}><option value="true">Annual only</option><option value="false">Annual and semiannual</option></select></label></>}</div><label>Source notes / limitations<textarea name="warnings" defaultValue={existing?.warnings.join('\n')} maxLength={5000} rows={3}/></label>{moa&&<><label>Description shown to Division Heads and SOAs<textarea name="description" defaultValue={existing?.description} maxLength={400} rows={2}/></label><fieldset className="ops-moa-pairing"><legend>Used for proposals</legend>{proposals.filter(item=>item.active).map(item=><label className="ops-check" key={item.id}><input type="checkbox" checked={paired.includes(item.id)} onChange={e=>setPaired(e.target.checked?[...paired,item.id]:paired.filter(id=>id!==item.id))}/>{item.name}</label>)}</fieldset></>}<label>Word template<input type="file" name="file" accept=".docx" required/></label><details><summary>Supported autofill placeholders</summary>{moa?<p>[ACCOUNT NAME], [Address], [SIGNATORY], [Designation], [Effective date], [Signing month]. Signatures, witness lines and the notary block stay blank.</p>:<p>[Date], [Client], [Position], [Account name], [Address], [Agent name], [CP number]. Existing supported equivalents also work. Phone slots use the national number; include (+63) in the template.</p>}<p>Use a .docx up to 15 MB with embedded images. Remove external links, macros and attached objects.</p></details>{error&&<p role="alert" className="ops-client-error">{error}</p>}<div className="ops-actions"><button className="ops-btn primary" disabled={busy}><Upload size={16}/>{busy?'Checking and preparing preview…':'Upload & preview'}</button></div></form>}</Modal>;
+  return <Modal title={existing?'Upload updated template':moa?'Add MOA template':'Add proposal template'} wide onClose={()=>{if(!busy)onClose();}}>{stage?<div className="ops-pad"><h2>{stage.template.name}</h2><p>{stage.pages} pages · Review the exact uploaded layout.</p><SavedProposalPdf src={endpoint+'/template-stage/'+stage.id} title="Uploaded template preview"/><label className="ops-check"><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/>{moa?'I checked the blanks, the parties and the terms in this MOA file.':'I reviewed the layout, rates, benefits and template details.'}</label>{error&&<p role="alert" className="ops-client-error">{error}</p>}<div className="ops-actions"><button className="ops-btn" disabled={busy} onClick={()=>{setStage(null);setReviewed(false);}}>Choose another file</button><button className="ops-btn primary" disabled={busy||!reviewed} onClick={publish}>{busy?'Publishing…':'Publish template'}</button></div></div>:<form className="ops-pad ops-acct-modal ops-upload-template-form" onSubmit={upload}>
+    <div className="ops-acct-grid">
+      <div className="ops-acct-field"><div className="ops-acct-field-top"><label htmlFor="tpl-family">Plan family <span className="ops-acct-req" aria-hidden="true">*</span></label></div><input id="tpl-family" name="family" defaultValue={existing?.family} required minLength={2} maxLength={100} placeholder="e.g. BureauHealth 7K & 5K" disabled={busy}/></div>
+      <div className="ops-acct-field"><div className="ops-acct-field-top"><label htmlFor="tpl-variant">Variant <span className="ops-acct-req" aria-hidden="true">*</span></label></div><input id="tpl-variant" name="variant" defaultValue={existing?.variant||'Standard'} required minLength={2} maxLength={100} placeholder="e.g. Standard" disabled={busy}/></div>
+      {!moa&&<>
+        <div className="ops-acct-field"><div className="ops-acct-field-top"><label htmlFor="tpl-sector">Sector</label></div><select id="tpl-sector" name="sector" defaultValue={existing?.sector||'All'} disabled={busy}><option value="All">All sectors</option><option value="Government">Government / DepEd</option></select></div>
+        <div className="ops-acct-field"><div className="ops-acct-field-top"><label htmlFor="tpl-sched">Premium schedules in source</label></div><select id="tpl-sched" name="annualOnly" defaultValue={String(existing?.annualOnly??true)} disabled={busy}><option value="true">Annual only</option><option value="false">Annual and semiannual</option></select></div>
+      </>}
+    </div>
+    <div className="ops-acct-field"><div className="ops-acct-field-top"><label htmlFor="tpl-notes">Source notes / limitations</label><span className="ops-acct-opt">Optional</span></div><textarea id="tpl-notes" name="warnings" defaultValue={existing?.warnings.join('\n')} maxLength={5000} rows={3} disabled={busy}/></div>
+    {moa&&<>
+      <div className="ops-acct-field"><div className="ops-acct-field-top"><label htmlFor="tpl-desc">Description shown to Division Heads and SOAs</label></div><textarea id="tpl-desc" name="description" defaultValue={existing?.description} maxLength={400} rows={2} disabled={busy}/></div>
+      <fieldset className="ops-moa-pairing"><legend>Used for proposals</legend>{proposals.filter(item=>item.active).map(item=><label className="ops-check" key={item.id}><input type="checkbox" checked={paired.includes(item.id)} disabled={busy} onChange={e=>setPaired(e.target.checked?[...paired,item.id]:paired.filter(id=>id!==item.id))}/>{item.name}</label>)}</fieldset>
+    </>}
+    <div className="ops-acct-field"><div className="ops-acct-field-top"><label htmlFor="tpl-file">Word template (.docx) <span className="ops-acct-req" aria-hidden="true">*</span></label></div><input id="tpl-file" type="file" name="file" accept=".docx" required disabled={busy}/></div>
+    <details className="ops-tpl-placeholders"><summary>Supported autofill placeholders</summary>{moa?<p>[ACCOUNT NAME], [Address], [SIGNATORY], [Designation], [Effective date], [Signing month]. Signatures, witness lines and the notary block stay blank.</p>:<p>[Date], [Client], [Position], [Account name], [Address], [Agent name], [CP number]. Existing supported equivalents also work. Phone slots use the national number; include (+63) in the template.</p>}<p>Use a .docx up to 15 MB with embedded images. Remove external links, macros and attached objects.</p></details>
+    {error&&<p role="alert" className="ops-client-error">{error}</p>}
+    <div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button><button className="ops-btn primary" disabled={busy}><Upload size={16} aria-hidden="true"/>{busy?'Checking and preparing preview…':'Upload & preview'}</button></div>
+  </form>}</Modal>;
 }
 
 type Health={checkedAt:string;durationMs:number;services:{name:string;state:string;detail:string}[]};
@@ -170,12 +391,4 @@ export function StoredFiles({onChange,inConsole=false,refreshKey}:{onChange?:(sw
   </div>
   {confirm&&sweep&&<Modal title="Delete unused files" onClose={()=>setConfirm(false)}><div className="ops-pad"><p>This permanently deletes up to {sweep.ready} stored {sweep.ready===1?'file':'files'} that no record points to. They are checked again first, and anything a record now uses is kept. This cannot be undone.</p><div className="ops-actions"><button className="ops-btn" disabled={!!busy} onClick={()=>setConfirm(false)}>Cancel</button><button className="ops-btn danger" disabled={!!busy} onClick={()=>run('delete')}>{busy==='delete'?'Deleting…':'Delete files'}</button></div></div></Modal>}
   </section>;
-}
-
-function MoaTemplates({proposals}:{proposals:CatalogTemplate[]}){
-  const [list,setList]=useState<CatalogTemplate[]|null>(null),[loadError,setLoadError]=useState(''),[target,setTarget]=useState<CatalogTemplate|null|undefined>(undefined),[showRetired,setShowRetired]=useState(false);
-  const load=async()=>{try{setList((await api<{templates:CatalogTemplate[]}>('moa-templates')).templates);setLoadError('');}catch(e){setLoadError((e as Error).message);}};
-  useEffect(()=>{let live=true;api<{templates:CatalogTemplate[]}>('moa-templates').then(result=>{if(live)setList(result.templates);},e=>{if(live)setLoadError((e as Error).message);});return()=>{live=false;};},[]);
-  const names=new Map(proposals.map(item=>[item.id,item.name]));
-  return <section className="ops-moa-templates" aria-labelledby="moa-templates-title"><div className="ops-heading"><div><h2 id="moa-templates-title">MOA templates</h2><p>{list?list.filter(item=>item.active).length+' available MOA templates · Division Heads and SOAs see only the names and descriptions.':'Loading MOA templates…'}</p></div><button className="ops-btn primary" onClick={()=>setTarget(null)}><Plus size={16}/>Add MOA template</button></div>{loadError&&<p role="alert" className="ops-client-error">{loadError}</p>}<div className="ops-admin-filter"><label className="ops-check"><input type="checkbox" checked={showRetired} onChange={e=>setShowRetired(e.target.checked)}/>Show retired MOA templates</label></div><div className="ops-template-library">{(list||[]).filter(item=>showRetired||item.active).map(item=><section className="ops-card" key={item.id}><div className="ops-card-head"><div><h2>{item.name}</h2><p>{item.sourceId} · {item.active?'Available':'Retired'}</p></div><button className="ops-btn" onClick={()=>setTarget(item)}><Upload size={15}/>Upload updated version</button></div><div className="ops-pad"><p>{item.sourceName}</p>{item.description&&<p>{item.description}</p>}<p>Used for proposals: {(item.proposalTemplateIds||[]).length?(item.proposalTemplateIds||[]).map(id=>names.get(id)||id).join(', '):'None'}</p><div className="ops-inline-actions"><a className="ops-link" href={endpoint+'/source/'+item.id}><Download size={15}/>Word template</a><button className="ops-link" onClick={async()=>{try{await api('template-active',{id:item.id,kind:'moa',expectedHash:item.sourceHash,active:!item.active});await load();}catch(e){toast.error((e as Error).message);}}}>{item.active?'Retire template':'Make available'}</button></div></div></section>)}</div>{target!==undefined&&<TemplateUpload kind="moa" proposals={proposals} existing={target} onClose={()=>setTarget(undefined)} onRefresh={load}/>}</section>;
 }

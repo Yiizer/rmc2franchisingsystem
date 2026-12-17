@@ -12,23 +12,25 @@ import { noticeStyle } from './operations-notifications';
 import MyClients from './operations-owner-clients';
 import ClientPage from './operations-owner-client';
 import SubmitInquiry from './operations-owner-submit';
+import BorTransferPage from './operations-owner-bor-page';
 import OwnerTeam from './operations-owner-team';
 import './operations-notifications.css';
 import './operations-report-queue.css';
 import './operations-owner-app.css';
 
 export type OwnerBoot = { scoped: true; user: OwnerUser; clients: OwnerClient[]; notifications: OwnerNotice[]; unreadCount: number };
-type Route = { page: 'My Clients' | 'Client' | 'Submit inquiry' | 'My team' | 'Notifications' | 'Settings'; id: string };
+type Route = { page: 'My Clients' | 'Client' | 'Submit inquiry' | 'BOR transfer' | 'My team' | 'Notifications' | 'Settings'; id: string };
 const parse = (hash: string): Route => {
   const h = hash.replace(/^#/, ''), [a, b] = h.split('/');
   if (a === 'my-clients' && b) return { page: 'Client', id: decodeURIComponent(b) };
   if (a === 'submit-inquiry') return { page: 'Submit inquiry', id: '' };
+  if (a === 'bor-transfer') return { page: 'BOR transfer', id: '' };
   if (a === 'my-team') return { page: 'My team', id: '' };
   if (a === 'notifications') return { page: 'Notifications', id: '' };
   if (a === 'settings') return { page: 'Settings', id: '' };
   return { page: 'My Clients', id: '' };
 };
-const hashFor = (page: string, id = '') => ({ 'My Clients': 'my-clients', Client: 'my-clients/' + encodeURIComponent(id), 'Submit inquiry': 'submit-inquiry', 'My team': 'my-team', Notifications: 'notifications', Settings: 'settings' } as Record<string, string>)[page] || 'my-clients';
+const hashFor = (page: string, id = '') => ({ 'My Clients': 'my-clients', Client: 'my-clients/' + encodeURIComponent(id), 'Submit inquiry': 'submit-inquiry', 'BOR transfer': 'bor-transfer', 'My team': 'my-team', Notifications: 'notifications', Settings: 'settings' } as Record<string, string>)[page] || 'my-clients';
 
 export default function OwnerApp({ initial, onSignedOut }: { initial: OwnerBoot; onSignedOut: () => void }) {
   const [boot, setBoot] = useState<OwnerBoot>(initial), [loading, setLoading] = useState(false), [error, setError] = useState(''), [now, setNow] = useState(() => Date.now());
@@ -64,12 +66,14 @@ export default function OwnerApp({ initial, onSignedOut }: { initial: OwnerBoot;
   const user = boot.user as unknown as Staff;
   const found = useMemo(() => boot.clients.find(c => c.id === route.id), [boot.clients, route.id]);
   const names = useMemo(() => new Map(boot.clients.map(c => [c.id, c.client])), [boot.clients]);
+  const borPending = useMemo(() => boot.clients.filter(c => c.canUploadBor || c.bor?.status === 'pending').length, [boot.clients]);
   return <div className="ops-app ops-owner-app"><Toaster position="top-right" theme={theme} mobileOffset={{ top: 72 }} />
-    <OperationsShell user={{ ...user, active: true, canApprove: false }} page={page} pending={0} unread={boot.unreadCount} onGo={go} onSignOut={signOut}>
+    <OperationsShell user={{ ...user, active: true, canApprove: false }} page={page} pending={borPending} unread={boot.unreadCount} onGo={go} onSignOut={signOut}>
       <main className="ops-main ops-owner-main" id="main">
         {page === 'My Clients' && <MyClients division={boot.user.role === 'DivisionHead'} clients={boot.clients} loading={loading} error={error} onRetry={() => void refresh()} onOpen={openClient} onSubmit={() => void go('Submit inquiry')} now={now} />}
         {page === 'Client' && <ClientPage key={route.id} id={route.id} initial={found} onBack={() => void go('My Clients')} onChanged={() => void refresh()} now={now} />}
         {page === 'Submit inquiry' && <SubmitInquiry userId={boot.user.id} division={boot.user.division} branch={boot.user.branch} branches={boot.user.branches} onDone={() => void refresh()} onOpenClient={openClient} />}
+        {page === 'BOR transfer' && <BorTransferPage userId={boot.user.id} division={boot.user.division} branch={boot.user.branch} branches={boot.user.branches} clients={boot.clients} onDone={() => void refresh()} onOpenClient={openClient} />}
         {page === 'My team' && <OwnerTeam />}
         {page === 'Notifications' && <OwnerNotifications notices={boot.notifications} names={names} now={now} onReadAll={() => void read([], true)} onOpen={n => { void read([n.id]); openClient(n.inquiryId); }} />}
         {page === 'Settings' && <AccountSettings user={user} onSignedOut={onSignedOut} />}

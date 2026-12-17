@@ -303,7 +303,22 @@
 .ops-oc-bor-reason{width:100%}
 .ops-oc-bor-approved{align-items:center}
 .ops-bor-form .ops-file-row{margin:4px 0}
-@media(max-width:760px){.ops-oc-bor .ops-pad{justify-items:stretch}.ops-oc-bor .ops-btn{width:100%;justify-content:center;min-height:44px}}
+/* Dedicated BOR transfer tab */
+.ops-bor-list-wrap,.ops-bor-new-wrap{display:grid;gap:16px;max-width:880px}
+.ops-app .ops-card.ops-bor-section{padding:0;overflow:hidden;margin:0}
+.ops-bor-items{list-style:none;margin:0;padding:0;display:grid}
+.ops-bor-item{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 16px;padding:14px 20px;border-top:1px solid var(--ops-line)}
+.ops-bor-item:first-child{border-top:0}
+.ops-bor-item-main{display:grid;gap:4px;min-width:0;flex:1 1 260px}
+.ops-bor-item-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ops-bor-item-top b{font-size:15px;color:var(--ops-navy);overflow-wrap:anywhere}
+.ops-bor-item-main small{font-size:var(--ops-text-xs);color:var(--ops-muted)}
+.ops-bor-reject-note{margin:2px 0 0;padding:6px 10px;border-left:3px solid var(--ops-error);background:var(--ops-error-tint);border-radius:0 var(--ops-radius) var(--ops-radius) 0;font-size:var(--ops-text-xs);color:var(--ops-error)}
+.ops-bor-item-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ops-app .ops-card.ops-bor-letter-card{padding:0;overflow:hidden;margin:0}
+.ops-bor-file-inline{margin:0;padding:8px 10px}
+.ops-bor-file-inline .ops-btn{min-height:32px;padding:0 10px;font-size:var(--ops-text-xs)}
+@media(max-width:760px){.ops-oc-bor .ops-pad{justify-items:stretch}.ops-oc-bor .ops-btn{width:100%;justify-content:center;min-height:44px}.ops-bor-item{padding:14px 16px}.ops-bor-item-acts{width:100%}.ops-bor-item-acts .ops-btn{flex:1;justify-content:center;min-height:44px}}
 /* MOA card (owner portal) */
 .ops-oc-moa .ops-pad{display:grid;gap:10px;justify-items:start}
 .ops-oc-moa .ops-pad p,.ops-oc-moa .ops-pad small{margin:0}
