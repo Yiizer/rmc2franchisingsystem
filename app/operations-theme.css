@@ -8,3 +8,7 @@
 @media(max-width:760px){.ops-theme-toggle{width:40px;height:40px}}
 .ops-login-panel{position:relative}
 .ops-login-theme{position:absolute;top:16px;right:16px}
+.ops-login-flow.ops-login-flow-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:32px;max-width:460px}
+.ops-login-flow.ops-login-flow-grid span{padding:10px 12px;border-radius:var(--ops-radius-chip);background:var(--dk-bg-193150,#193150);border:1px solid var(--dk-line-ffffff1a,#ffffff1a);font-size:13px;font-weight:600}
+.ops-login-roles{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.ops-login-roles span{font-size:var(--ops-text-xs);font-weight:600;padding:3px 10px;border-radius:999px;background:var(--ops-info-tint);color:var(--ops-ink)}

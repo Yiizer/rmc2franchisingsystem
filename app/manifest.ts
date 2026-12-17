@@ -3,9 +3,9 @@ import type { MetadataRoute } from 'next';
 // Installable app (Add to Home Screen). Needed on iPhone for phone notifications.
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'RMC2 Franchising Operations',
+    name: 'RMC2 Portal — Rose Managed Care',
     short_name: 'RMC2',
-    description: 'Franchising inquiries, proposals, approvals and client protection.',
+    description: 'Shared portal for inquiries, proposals, MOAs, approvals and client protection.',
     start_url: '/',
     scope: '/',
     display: 'standalone',

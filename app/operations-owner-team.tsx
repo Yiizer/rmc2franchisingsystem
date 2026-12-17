@@ -1,16 +1,19 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, KeyRound, MapPin, Plus, RefreshCw, ShieldAlert, UserX, UsersRound } from 'lucide-react';
+import { Building2, Check, CheckCircle2, Copy, KeyRound, MapPin, Plus, RefreshCw, ShieldAlert, UserX, UsersRound } from 'lucide-react';
 import { toast } from 'sonner';
 import type { TeamMember } from '@/lib/operations/types';
 import { api, initials, Modal, PasswordInput } from './operations-common';
 import './operations-report-queue.css';
 import './operations-administration.css';
+import './operations-accounts.css';
 
 // Division Head only: the SOAs of their own division. The server re-checks the role, the division and the password on every call;
 // a Division Head cannot reactivate (the Head does that), so deactivated people only show as Inactive here.
 type TeamResponse = { division: string; branches: string[]; members: TeamMember[] };
 type Dialog = { kind: 'add' } | { kind: 'reset'; member: TeamMember } | { kind: 'deactivate'; member: TeamMember } | { kind: 'branch'; member: TeamMember } | null;
+
+const suggestHandle = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 30);
 
 export default function OwnerTeam() {
   const [data, setData] = useState<TeamResponse | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState(''), [denied, setDenied] = useState(false), [dialog, setDialog] = useState<Dialog>(null);
@@ -48,11 +51,32 @@ export default function OwnerTeam() {
 }
 
 function Credentials({ name, username, temporaryPassword, lead, onDone }: { name: string; username?: string; temporaryPassword: string; lead: string; onDone: () => void }) {
-  return <div className="ops-pad"><div className="ops-message green"><CheckCircle2 size={25} aria-hidden="true" /><div><b>{lead} {name}</b><p>They must set a new password at first sign-in.</p></div></div>{username && <label>Username<input aria-label="Username" readOnly value={username} /></label>}<label>Temporary password<input aria-label="Temporary password" readOnly value={temporaryPassword} onFocus={e => e.currentTarget.select()} /></label><p>Shown once. Share these credentials privately with this person.</p><button className="ops-btn primary" onClick={onDone}>Done</button></div>;
+  const [copied, setCopied] = useState<'user' | 'pass' | ''>('');
+  const copy = async (which: 'user' | 'pass', value: string) => {
+    try { await navigator.clipboard.writeText(value); setCopied(which); setTimeout(() => setCopied(''), 2000); } catch { /* clipboard unavailable */ }
+  };
+  return <div className="ops-pad ops-acct-modal">
+    <div className="ops-message green"><CheckCircle2 size={22} aria-hidden="true" /><div><b>{lead} {name}</b><p>They must set a new password at first sign-in.</p></div></div>
+    <div className="ops-acct-grid">
+      {username && <div className="ops-acct-field">
+        <div className="ops-acct-field-top"><label htmlFor="soa-cred-user">Username</label><button type="button" className="ops-acct-copy" onClick={() => void copy('user', username)}>{copied === 'user' ? <><Check size={12} aria-hidden="true" />Copied</> : <><Copy size={12} aria-hidden="true" />Copy</>}</button></div>
+        <input id="soa-cred-user" aria-label="Username" readOnly value={username} onFocus={e => e.currentTarget.select()} />
+      </div>}
+      <div className={'ops-acct-field' + (username ? '' : ' wide')}>
+        <div className="ops-acct-field-top"><label htmlFor="soa-cred-pass">Temporary password</label><button type="button" className="ops-acct-copy" onClick={() => void copy('pass', temporaryPassword)}>{copied === 'pass' ? <><Check size={12} aria-hidden="true" />Copied</> : <><Copy size={12} aria-hidden="true" />Copy</>}</button></div>
+        <input id="soa-cred-pass" aria-label="Temporary password" readOnly value={temporaryPassword} onFocus={e => e.currentTarget.select()} />
+      </div>
+    </div>
+    <p className="ops-acct-note">Shown once. Share these credentials privately with this person.</p>
+    <div className="ops-actions"><button className="ops-btn primary" onClick={onDone}>Done</button></div>
+  </div>;
 }
 
 function AddSoa({ division, branches, onClose, onDone }: { division: string; branches: string[]; onClose: () => void; onDone: () => void }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [created, setCreated] = useState<{ user: TeamMember; temporaryPassword: string } | null>(null);
+  const [fullName, setFullName] = useState(''), [username, setUsername] = useState('');
+  const suggestion = suggestHandle(fullName);
+
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError('');
     const form = new FormData(event.currentTarget), phone = String(form.get('phone') || '').trim();
@@ -63,17 +87,72 @@ function AddSoa({ division, branches, onClose, onDone }: { division: string; bra
   }
   return <Modal title="Add SOA" onClose={() => { if (!busy) onClose(); }}>{created
     ? <Credentials lead="Account created for" name={created.user.name} username={created.user.username} temporaryPassword={created.temporaryPassword} onDone={onClose} />
-    : <form className="ops-pad" onSubmit={submit}>
-      <label>Division<input aria-label="Division" value={division} readOnly aria-readonly="true" /><small>SOAs you add always join your own division.</small></label>
-      {branches.length > 0 && <label>Branch<select aria-label="Branch" name="branch" required defaultValue=""><option value="" disabled>Choose the branch they handle…</option>{branches.map(b => <option key={b}>{b}</option>)}</select><small>The branch this SOA handles. Their inquiries are filed under it.</small></label>}
-      <label>Full name<input aria-label="Full name" name="name" required minLength={2} maxLength={100} autoComplete="off" /></label>
-      <label>Username<input aria-label="Username" name="username" autoComplete="off" required minLength={3} maxLength={50} /></label>
-      <label>Email<input aria-label="Email" name="email" type="email" required maxLength={254} /></label>
-      <label>Position<input aria-label="Position" name="position" maxLength={200} defaultValue="SOA" /></label>
-      <label>Phone (optional)<input aria-label="Phone (optional)" name="phone" type="tel" maxLength={40} autoComplete="off" /></label>
-      <label>Your password<PasswordInput aria-label="Your password" name="password" autoComplete="current-password" required maxLength={200} /><small>We ask for your password to confirm it’s you.</small></label>
+    : <form className="ops-pad ops-acct-modal" onSubmit={submit}>
+      <div className="ops-acct-ctx" aria-label="Division">
+        <strong><Building2 size={14} aria-hidden="true" />{division}</strong>
+        <span>SOAs you add always join your division</span>
+      </div>
+
+      <div className="ops-acct-sec">
+        <p className="ops-acct-sec-title">Assignment</p>
+        <div className="ops-acct-grid">
+          {branches.length > 0 && <div className="ops-acct-field">
+            <div className="ops-acct-field-top"><label htmlFor="add-soa-branch">Branch <span className="ops-acct-req" aria-hidden="true">*</span></label></div>
+            <select id="add-soa-branch" aria-label="Branch" name="branch" required defaultValue="" disabled={busy}>
+              <option value="" disabled>Choose the branch they handle…</option>
+              {branches.map(b => <option key={b}>{b}</option>)}
+            </select>
+            <small>Their new inquiries are filed under this branch.</small>
+          </div>}
+          <div className={'ops-acct-field' + (branches.length ? '' : ' wide')}>
+            <div className="ops-acct-field-top"><label htmlFor="add-soa-pos">Position</label></div>
+            <input id="add-soa-pos" aria-label="Position" name="position" maxLength={200} defaultValue="SOA" disabled={busy} />
+            <small>Shown on their profile and team list.</small>
+          </div>
+        </div>
+      </div>
+
+      <div className="ops-acct-sec">
+        <p className="ops-acct-sec-title">Account details</p>
+        <div className="ops-acct-grid">
+          <div className="ops-acct-field">
+            <div className="ops-acct-field-top"><label htmlFor="add-soa-name">Full name <span className="ops-acct-req" aria-hidden="true">*</span></label></div>
+            <input id="add-soa-name" aria-label="Full name" name="name" value={fullName} onChange={e => setFullName(e.target.value)} required minLength={2} maxLength={100} autoComplete="off" placeholder="e.g. Ana Reyes" disabled={busy} />
+          </div>
+          <div className="ops-acct-field">
+            <div className="ops-acct-field-top">
+              <label htmlFor="add-soa-user">Username <span className="ops-acct-req" aria-hidden="true">*</span></label>
+              {suggestion.length >= 3 && suggestion !== username && <button type="button" className="ops-acct-suggest" onClick={() => setUsername(suggestion)}>Use @{suggestion}</button>}
+            </div>
+            <input id="add-soa-user" aria-label="Username" name="username" value={username} onChange={e => setUsername(e.target.value)} autoComplete="off" required minLength={3} maxLength={50} placeholder="anareyes" disabled={busy} />
+          </div>
+          <div className="ops-acct-field">
+            <div className="ops-acct-field-top"><label htmlFor="add-soa-email">Email <span className="ops-acct-req" aria-hidden="true">*</span></label></div>
+            <input id="add-soa-email" aria-label="Email" name="email" type="email" required maxLength={254} placeholder="name@company.com" disabled={busy} />
+          </div>
+          <div className="ops-acct-field">
+            <div className="ops-acct-field-top"><label htmlFor="add-soa-phone">Phone</label><span className="ops-acct-opt">Optional</span></div>
+            <input id="add-soa-phone" aria-label="Phone (optional)" name="phone" type="tel" maxLength={40} autoComplete="off" placeholder="0917 123 4567" disabled={busy} />
+          </div>
+        </div>
+      </div>
+
+      <div className="ops-acct-confirm">
+        <div className="ops-acct-confirm-copy">
+          <b>Confirm it’s you</b>
+          <small>Enter your password to authorize adding this SOA.</small>
+        </div>
+        <div className="ops-acct-field">
+          <label className="sr-only" htmlFor="add-soa-pw">Your password</label>
+          <PasswordInput id="add-soa-pw" aria-label="Your password" name="password" autoComplete="current-password" placeholder="Your password" required maxLength={200} disabled={busy} />
+        </div>
+      </div>
+
       {error && <p role="alert" className="ops-client-error">{error}</p>}
-      <div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button><button className="ops-btn primary" disabled={busy}>{busy ? 'Adding…' : 'Add SOA'}</button></div>
+      <div className="ops-actions">
+        <button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button>
+        <button className="ops-btn primary" disabled={busy}>{busy ? 'Adding…' : 'Add SOA'}</button>
+      </div>
     </form>}</Modal>;
 }
 
@@ -86,7 +165,7 @@ function ResetSoa({ member, onClose }: { member: TeamMember; onClose: () => void
   }
   return <Modal title={'Reset password for ' + member.name + '?'} onClose={() => { if (!busy) onClose(); }}>{done
     ? <Credentials lead="Password reset for" name={member.name} username={member.username} temporaryPassword={done.temporaryPassword} onDone={onClose} />
-    : <form className="ops-pad" onSubmit={submit}><p>A temporary password is shown once. {member.name} must set a new one at next sign-in.</p><label>Your password<PasswordInput aria-label="Your password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required maxLength={200} /></label>{error && <p role="alert" className="ops-client-error">{error}</p>}<div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button><button className="ops-btn primary" disabled={busy || !password}>{busy ? 'Resetting…' : 'Reset password'}</button></div></form>}</Modal>;
+    : <form className="ops-pad ops-acct-modal" onSubmit={submit}><p className="ops-acct-note">A temporary password is shown once. {member.name} must set a new one at next sign-in.</p><div className="ops-acct-confirm"><div className="ops-acct-confirm-copy"><b>Confirm it’s you</b><small>Enter your password to reset this account.</small></div><div className="ops-acct-field"><label className="sr-only" htmlFor="reset-soa-pw">Your password</label><PasswordInput id="reset-soa-pw" aria-label="Your password" autoComplete="current-password" placeholder="Your password" value={password} onChange={e => setPassword(e.target.value)} required maxLength={200} /></div></div>{error && <p role="alert" className="ops-client-error">{error}</p>}<div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button><button className="ops-btn primary" disabled={busy || !password}>{busy ? 'Resetting…' : 'Reset password'}</button></div></form>}</Modal>;
 }
 
 function DeactivateSoa({ member, onClose, onDone }: { member: TeamMember; onClose: () => void; onDone: () => void }) {
@@ -97,7 +176,7 @@ function DeactivateSoa({ member, onClose, onDone }: { member: TeamMember; onClos
     catch (e) { setError((e as Error).message); setBusy(false); }
   }
   return <Modal title={'Deactivate ' + member.name + '?'} onClose={() => { if (!busy) onClose(); }}>
-    <form className="ops-pad" onSubmit={submit}><p>{member.name} will be signed out and won’t be able to sign in. Their clients and history stay. Only the Head can turn the account back on.</p><label>Your password<PasswordInput aria-label="Your password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required maxLength={200} /></label>{error && <p role="alert" className="ops-client-error">{error}</p>}<div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button><button className="ops-btn danger" disabled={busy || !password}>{busy ? 'Deactivating…' : 'Deactivate'}</button></div></form></Modal>;
+    <form className="ops-pad ops-acct-modal" onSubmit={submit}><p className="ops-acct-note">{member.name} will be signed out and won’t be able to sign in. Their clients and history stay. Only the Head can turn the account back on.</p><div className="ops-acct-confirm"><div className="ops-acct-confirm-copy"><b>Confirm it’s you</b><small>Enter your password to deactivate this SOA.</small></div><div className="ops-acct-field"><label className="sr-only" htmlFor="deact-soa-pw">Your password</label><PasswordInput id="deact-soa-pw" aria-label="Your password" autoComplete="current-password" placeholder="Your password" value={password} onChange={e => setPassword(e.target.value)} required maxLength={200} /></div></div>{error && <p role="alert" className="ops-client-error">{error}</p>}<div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button><button className="ops-btn danger" disabled={busy || !password}>{busy ? 'Deactivating…' : 'Deactivate'}</button></div></form></Modal>;
 }
 
 function BranchSoa({ member, branches, onClose, onDone }: { member: TeamMember; branches: string[]; onClose: () => void; onDone: () => void }) {
@@ -108,5 +187,5 @@ function BranchSoa({ member, branches, onClose, onDone }: { member: TeamMember; 
     catch (e) { setError((e as Error).message); setBusy(false); }
   }
   return <Modal title={(member.branch ? 'Change branch for ' : 'Set branch for ') + member.name} onClose={() => { if (!busy) onClose(); }}>
-    <form className="ops-pad" onSubmit={submit}><label>Branch<select aria-label="Branch" value={branch} onChange={e => setBranch(e.target.value)} required><option value="" disabled>Choose a branch…</option>{branches.map(b => <option key={b}>{b}</option>)}</select><small>Only new inquiries use the new branch. Clients {member.name} already has keep the branch they were filed under.</small></label>{error && <p role="alert" className="ops-client-error">{error}</p>}<div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button><button className="ops-btn primary" disabled={busy || !branch || branch === member.branch}>{busy ? 'Saving…' : 'Save branch'}</button></div></form></Modal>;
+    <form className="ops-pad ops-acct-modal" onSubmit={submit}><div className="ops-acct-field"><div className="ops-acct-field-top"><label htmlFor="branch-soa-sel">Branch</label></div><select id="branch-soa-sel" aria-label="Branch" value={branch} onChange={e => setBranch(e.target.value)} required><option value="" disabled>Choose a branch…</option>{branches.map(b => <option key={b}>{b}</option>)}</select><small>Only new inquiries use the new branch. Clients {member.name} already has keep the branch they were filed under.</small></div>{error && <p role="alert" className="ops-client-error">{error}</p>}<div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button><button className="ops-btn primary" disabled={busy || !branch || branch === member.branch}>{busy ? 'Saving…' : 'Save branch'}</button></div></form></Modal>;
 }

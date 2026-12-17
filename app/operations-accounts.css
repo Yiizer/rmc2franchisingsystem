@@ -39,11 +39,48 @@
 .ops-acct.is-off .ops-acct-who b{color:var(--ops-muted);font-weight:600}
 .ops-acct-empty{display:grid;justify-items:center;gap:6px;padding:var(--ops-space-8) var(--ops-space-4);text-align:center;color:var(--ops-muted);font-size:var(--ops-text-sm)}
 .ops-acct-empty b{color:var(--ops-ink);font-size:var(--ops-text)}
-/* Dialogs */
+/* Dialogs (unified compact 2-column modals for Add SOA, Create account, Edit account, Reset & Deactivate) */
+.ops-modal:has(.ops-acct-modal){width:min(640px,100%)}
+.ops-acct-modal{display:grid;gap:16px}
+.ops-acct-ctx{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:10px 14px;border-radius:var(--ops-radius-chip);background:var(--ops-avail-tint);border:1px solid var(--ops-avail-line);color:var(--ops-avail-ink);font-size:var(--ops-text-sm)}
+.ops-acct-ctx strong{display:inline-flex;align-items:center;gap:6px;font-weight:700;overflow-wrap:anywhere}
+.ops-acct-ctx span{font-size:var(--ops-text-xs);color:var(--ops-muted)}
+.ops-acct-sec{display:grid;gap:8px;min-width:0}
+.ops-acct-sec-title{margin:0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--ops-muted)}
+.ops-acct-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px}
+.ops-acct-field{display:grid;gap:5px;align-content:start;min-width:0}
+.ops-acct-field.wide{grid-column:1/-1}
+.ops-acct-field-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:20px}
+.ops-app .ops-acct-field label{margin:0;font-size:var(--ops-text-sm);font-weight:600;color:var(--ops-ink)}
+.ops-app .ops-acct-field :is(input:not([type=checkbox]):not([type=radio]),select){width:100%;box-sizing:border-box;height:40px;min-height:40px;margin:0;padding:0 12px}
+.ops-app .ops-acct-field .ops-password{margin-top:0}
+.ops-app .ops-acct-field .ops-password input{padding-right:42px}
+.ops-acct-field small{font-size:var(--ops-text-xs);color:var(--ops-muted);line-height:1.4}
+.ops-acct-req{color:var(--ops-error)}
+.ops-acct-opt{font-size:11px;font-weight:500;color:var(--ops-muted)}
+.ops-acct-suggest,.ops-acct-copy{appearance:none;display:inline-flex;align-items:center;gap:4px;border:0;border-radius:999px;padding:2px 8px;background:var(--ops-avail-tint);color:var(--ops-avail-ink);font:inherit;font-size:11px;font-weight:600;cursor:pointer;line-height:1.4;flex:none}
+.ops-acct-suggest:hover,.ops-acct-copy:hover{background:var(--ops-info-tint)}
+.ops-acct-roles{display:flex;flex-wrap:wrap;gap:6px}
+.ops-acct-role-pill{appearance:none;border:1px solid var(--ops-line);background:var(--ops-surface);color:var(--ops-ink);border-radius:var(--ops-radius-chip);padding:7px 12px;min-height:36px;font:inherit;font-size:var(--ops-text-sm);font-weight:600;cursor:pointer;transition:border-color .14s ease-out,background-color .14s ease-out,color .14s ease-out}
+.ops-acct-role-pill:hover:not(:disabled){border-color:var(--ops-avail);background:var(--ops-avail-tint)}
+.ops-acct-role-pill.is-active{background:var(--ops-avail-tint);border-color:var(--ops-avail);color:var(--ops-avail-ink);box-shadow:inset 0 0 0 1px var(--ops-avail)}
+.ops-acct-role-desc{margin:0;padding:8px 12px;border-radius:var(--ops-radius);background:var(--ops-canvas);border:1px solid var(--ops-line);font-size:var(--ops-text-xs);color:var(--ops-muted);line-height:1.45}
+.ops-acct-role-desc b{color:var(--ops-ink)}
+.ops-acct-confirm{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:12px;align-items:center;padding:12px 14px;border-radius:var(--ops-radius-chip);background:var(--ops-amber-tint);border:1px solid var(--ops-amber-line)}
+.ops-acct-confirm-copy b{display:block;font-size:var(--ops-text-sm);color:var(--ops-hold)}
+.ops-acct-confirm-copy small{display:block;font-size:var(--ops-text-xs);color:var(--ops-hold);margin-top:2px;line-height:1.4}
+.ops-acct-modal .ops-actions{margin-top:0;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 .ops-acct-form{display:grid;gap:var(--ops-space-3)}
 .ops-acct-form label{display:grid;gap:4px;margin:0}
 .ops-acct-form-who{margin:0;font-size:var(--ops-text-sm);color:var(--ops-muted);overflow-wrap:anywhere}
 .ops-app .ops-acct-effects{list-style:disc;margin:0;padding-left:20px;display:grid;gap:6px;font-size:var(--ops-text-sm);color:var(--ops-ink)}
+@media(max-width:640px){
+ .ops-acct-grid,.ops-acct-confirm{grid-template-columns:minmax(0,1fr)}
+ .ops-acct-field.wide{grid-column:auto}
+ .ops-app .ops-acct-field :is(input:not([type=checkbox]):not([type=radio]),select){font-size:16px;height:44px;min-height:44px}
+ .ops-acct-role-pill{min-height:40px}
+ .ops-acct-modal .ops-actions .ops-btn{flex:1;min-height:44px;justify-content:center}
+}
 @media(max-width:1100px){.ops-app .ops-acct-list{grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto;row-gap:0}.ops-acct{row-gap:var(--ops-space-2)}.ops-acct-actions{grid-column:2/-1;justify-content:flex-start}}
 @media(max-width:760px){
  .ops-acct-bar{flex-direction:column;align-items:stretch}

@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Download, Plus, RefreshCw, Server, Upload, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Download, Plus, RefreshCw, Server, Upload, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import type { CatalogTemplate, Staff } from '@/lib/operations/types';
 import { manilaTime } from '@/lib/operations/types';
@@ -9,13 +9,121 @@ import { api, endpoint, Modal, PasswordInput } from './operations-common';
 import { useItApi } from './it-console-api';
 import SavedProposalPdf from './operations-saved-pdf';
 import './operations-administration.css';
+import './operations-accounts.css';
 import { SkeletonCards } from './operations-skeleton';
+
+const ACCOUNT_ROLES: { value: Staff['role']; label: string; desc: string }[] = [
+  { value: 'Employee', label: 'Employee', desc: 'Handles inquiries, prepares proposals and MOAs, and submits for approval.' },
+  { value: 'Supervisor', label: 'Supervisor', desc: 'Reviews and approves proposals, MOAs, and progress reports.' },
+  { value: 'Head', label: 'Head', desc: 'Full Franchising oversight, approvals, templates, divisions, and account management.' },
+  { value: 'DivisionHead', label: 'Division Head', desc: 'Submits inquiries, manages SOAs, and tracks clients for their division.' },
+  { value: 'SOA', label: 'SOA', desc: 'Submits inquiries and tracks their own branch clients and proposals.' },
+];
+const suggestHandle = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 30);
 
 export function CreateAccount({onRefresh}:{onRefresh:()=>Promise<void>}){
   const divisionNames=useDivisionNames();
-  const [role,setRole]=useState('Employee'),[open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[created,setCreated]=useState<{user:Staff;temporaryPassword:string}|null>(null);
-  async function submit(event:React.FormEvent<HTMLFormElement>){event.preventDefault();setBusy(true);setError('');const form=new FormData(event.currentTarget);try{const result=await api<{user:Staff;temporaryPassword:string}>('create-account',{name:form.get('name'),username:form.get('username'),email:form.get('email'),role:form.get('role'),position:form.get('position'),canApprove:['Head','Supervisor'].includes(String(form.get('role'))),...(['DivisionHead','SOA'].includes(String(form.get('role')))?{division:form.get('division')}:{}),...(String(form.get('phone')||'').trim()?{phone:String(form.get('phone')).trim()}:{}),currentPassword:form.get('password')});setCreated(result);await onRefresh();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
-  return <><button className="ops-btn primary" onClick={()=>{setOpen(true);setCreated(null);setError('');}}><Plus size={16}/>Create account</button>{open&&<Modal title="Create staff account" onClose={()=>{if(!busy){setOpen(false);setCreated(null);setRole('Employee');}}}>{created?<div className="ops-pad"><div className="ops-message green"><CheckCircle2 size={25}/><div><b>Account created for {created.user.name}</b><p>They must set a new password at first sign-in.</p></div></div><label>Username<input readOnly value={created.user.username}/></label><label>Temporary password<input readOnly value={created.temporaryPassword}/></label><p>Shown once. Share these credentials privately with this staff member.</p><button className="ops-btn primary" onClick={()=>{setOpen(false);setCreated(null);}}>Done</button></div>:<form className="ops-pad" onSubmit={submit}><label>Full name<input name="name" required minLength={2} maxLength={100}/></label><label>Username<input name="username" autoComplete="off" required minLength={3} maxLength={50}/></label><label>Email<input name="email" type="email" required/></label><label>Role<select name="role" value={role} onChange={e=>setRole(e.target.value)}><option value="Head">Head</option><option value="Supervisor">Supervisor</option><option value="Employee">Employee</option><option value="DivisionHead">Division Head</option><option value="SOA">SOA</option></select></label>{['DivisionHead','SOA'].includes(role)&&<label>Division<select name="division" required defaultValue=""><option value="">Choose a division…</option>{divisionNames.map(d=><option key={d}>{d}</option>)}</select><small>Choose a division for a Division Head or SOA.</small></label>}<label>Position<input name="position" maxLength={200}/></label><label>Phone (optional)<input name="phone" type="tel" maxLength={40} autoComplete="off"/></label><label>Your password<PasswordInput name="password" autoComplete="current-password" required/></label>{error&&<p role="alert" className="ops-client-error">{error}</p>}<div className="ops-actions"><button className="ops-btn primary" disabled={busy}>{busy?'Creating…':'Create account'}</button></div></form>}</Modal>}</>;
+  const [role,setRole]=useState<Staff['role']>('Employee'),[open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[created,setCreated]=useState<{user:Staff;temporaryPassword:string}|null>(null);
+  const [fullName,setFullName]=useState(''),[username,setUsername]=useState(''),[position,setPosition]=useState(''),[copied,setCopied]=useState<'user'|'pass'|''>('');
+  const suggestion=suggestHandle(fullName);
+  const needsDivision=role==='DivisionHead'||role==='SOA';
+  const roleInfo=ACCOUNT_ROLES.find(r=>r.value===role)||ACCOUNT_ROLES[0];
+  const resetModal=()=>{setOpen(false);setCreated(null);setError('');setRole('Employee');setFullName('');setUsername('');setPosition('');setCopied('');};
+  const copyCred=async(which:'user'|'pass',val:string)=>{try{await navigator.clipboard.writeText(val);setCopied(which);setTimeout(()=>setCopied(''),2000);}catch{/* ignore */}};
+  async function submit(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();setBusy(true);setError('');
+    const form=new FormData(event.currentTarget);
+    try{
+      const result=await api<{user:Staff;temporaryPassword:string}>('create-account',{
+        name:form.get('name'),
+        username:form.get('username'),
+        email:form.get('email'),
+        role,
+        position:String(form.get('position')||'').trim(),
+        canApprove:['Head','Supervisor'].includes(role),
+        ...(needsDivision?{division:form.get('division')}:{}),
+        ...(String(form.get('phone')||'').trim()?{phone:String(form.get('phone')).trim()}:{}),
+        currentPassword:form.get('password'),
+      });
+      setCreated(result);await onRefresh();
+    }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
+  return <><button className="ops-btn primary" onClick={()=>{setOpen(true);setCreated(null);setError('');}}><Plus size={16} aria-hidden="true"/>Create account</button>{open&&<Modal title="Create account" onClose={()=>{if(!busy)resetModal();}}>{created?<div className="ops-pad ops-acct-modal">
+    <div className="ops-message green"><CheckCircle2 size={22} aria-hidden="true"/><div><b>Account created for {created.user.name}</b><p>They must set a new password at first sign-in.</p></div></div>
+    <div className="ops-acct-grid">
+      <div className="ops-acct-field">
+        <div className="ops-acct-field-top"><label htmlFor="create-cred-user">Username</label><button type="button" className="ops-acct-copy" onClick={()=>void copyCred('user',created.user.username||created.user.id)}>{copied==='user'?<><Check size={12} aria-hidden="true"/>Copied</>:<><Copy size={12} aria-hidden="true"/>Copy</>}</button></div>
+        <input id="create-cred-user" readOnly value={created.user.username||created.user.id} onFocus={e=>e.currentTarget.select()}/>
+      </div>
+      <div className="ops-acct-field">
+        <div className="ops-acct-field-top"><label htmlFor="create-cred-pass">Temporary password</label><button type="button" className="ops-acct-copy" onClick={()=>void copyCred('pass',created.temporaryPassword)}>{copied==='pass'?<><Check size={12} aria-hidden="true"/>Copied</>:<><Copy size={12} aria-hidden="true"/>Copy</>}</button></div>
+        <input id="create-cred-pass" readOnly value={created.temporaryPassword} onFocus={e=>e.currentTarget.select()}/>
+      </div>
+    </div>
+    <p className="ops-acct-note">Shown once. Share these credentials privately with this person.</p>
+    <div className="ops-actions"><button className="ops-btn primary" onClick={resetModal}>Done</button></div>
+  </div>:<form className="ops-pad ops-acct-modal" onSubmit={submit}>
+    <div className="ops-acct-sec">
+      <p className="ops-acct-sec-title" id="create-role-label">Role &amp; access</p>
+      <div className="ops-acct-roles" role="radiogroup" aria-labelledby="create-role-label">
+        {ACCOUNT_ROLES.map(item=><button key={item.value} type="button" role="radio" aria-checked={role===item.value} className={'ops-acct-role-pill'+(role===item.value?' is-active':'')} disabled={busy} onClick={()=>{setRole(item.value);if(item.value==='SOA'&&!position)setPosition('SOA');else if(item.value!=='SOA'&&position==='SOA')setPosition('');}}>{item.label}</button>)}
+      </div>
+      <p className="ops-acct-role-desc"><b>{roleInfo.label}:</b> {roleInfo.desc}</p>
+    </div>
+
+    <div className="ops-acct-grid">
+      {needsDivision&&<div className="ops-acct-field">
+        <div className="ops-acct-field-top"><label htmlFor="create-div">Division <span className="ops-acct-req" aria-hidden="true">*</span></label></div>
+        <select id="create-div" name="division" required defaultValue="" disabled={busy}><option value="">Choose a division…</option>{divisionNames.map(d=><option key={d}>{d}</option>)}</select>
+      </div>}
+      <div className={'ops-acct-field'+(needsDivision?'':' wide')}>
+        <div className="ops-acct-field-top"><label htmlFor="create-pos">Position</label><span className="ops-acct-opt">Optional</span></div>
+        <input id="create-pos" name="position" value={position} onChange={e=>setPosition(e.target.value)} maxLength={200} placeholder={needsDivision?'e.g. SOA or Division Head':'e.g. Franchising Specialist'} disabled={busy}/>
+      </div>
+    </div>
+
+    <div className="ops-acct-sec">
+      <p className="ops-acct-sec-title">Account details</p>
+      <div className="ops-acct-grid">
+        <div className="ops-acct-field">
+          <div className="ops-acct-field-top"><label htmlFor="create-name">Full name <span className="ops-acct-req" aria-hidden="true">*</span></label></div>
+          <input id="create-name" name="name" value={fullName} onChange={e=>setFullName(e.target.value)} required minLength={2} maxLength={100} placeholder="e.g. Marco Cruz" disabled={busy}/>
+        </div>
+        <div className="ops-acct-field">
+          <div className="ops-acct-field-top">
+            <label htmlFor="create-user">Username <span className="ops-acct-req" aria-hidden="true">*</span></label>
+            {suggestion.length>=3&&suggestion!==username&&<button type="button" className="ops-acct-suggest" onClick={()=>setUsername(suggestion)}>Use @{suggestion}</button>}
+          </div>
+          <input id="create-user" name="username" value={username} onChange={e=>setUsername(e.target.value)} autoComplete="off" required minLength={3} maxLength={50} placeholder="marcocruz" disabled={busy}/>
+        </div>
+        <div className="ops-acct-field">
+          <div className="ops-acct-field-top"><label htmlFor="create-email">Email <span className="ops-acct-req" aria-hidden="true">*</span></label></div>
+          <input id="create-email" name="email" type="email" required placeholder="name@company.com" disabled={busy}/>
+        </div>
+        <div className="ops-acct-field">
+          <div className="ops-acct-field-top"><label htmlFor="create-phone">Phone</label><span className="ops-acct-opt">Optional</span></div>
+          <input id="create-phone" name="phone" type="tel" maxLength={40} autoComplete="off" placeholder="0917 123 4567" disabled={busy}/>
+        </div>
+      </div>
+    </div>
+
+    <div className="ops-acct-confirm">
+      <div className="ops-acct-confirm-copy">
+        <b>Confirm it’s you</b>
+        <small>Enter your password to create this account.</small>
+      </div>
+      <div className="ops-acct-field">
+        <label className="sr-only" htmlFor="create-pw">Your password</label>
+        <PasswordInput id="create-pw" name="password" autoComplete="current-password" placeholder="Your password" required disabled={busy}/>
+      </div>
+    </div>
+
+    {error&&<p role="alert" className="ops-client-error">{error}</p>}
+    <div className="ops-actions">
+      <button type="button" className="ops-btn" disabled={busy} onClick={resetModal}>Cancel</button>
+      <button className="ops-btn primary" disabled={busy}>{busy?'Creating…':'Create account'}</button>
+    </div>
+  </form>}</Modal>}</>;
 }
 
 export function TemplateAdministration({templates,onRefresh}:{templates:CatalogTemplate[];onRefresh:()=>Promise<void>}){

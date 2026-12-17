@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, KeyRound, LockOpen, Pencil, Search, UserCheck, UserX } from 'lucide-react';
+import { Check, CheckCircle2, Copy, KeyRound, LockOpen, Pencil, Search, UserCheck, UserX } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Staff } from '@/lib/operations/types';
 import { useDivisionNames } from './use-division-names';
@@ -20,15 +20,33 @@ const accountPayload = (person: Staff) => ({ id: person.id, active: person.activ
 
 function ResetPassword({ target, onClose }: { target: Staff; onClose: () => void }) {
   const [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [done, setDone] = useState<{ user: Staff; temporaryPassword: string } | null>(null);
+  const [copied, setCopied] = useState<'user' | 'pass' | ''>('');
   const request = useItApi(); // the plain api() outside the IT console
+  const copy = async (which: 'user' | 'pass', value: string) => {
+    try { await navigator.clipboard.writeText(value); setCopied(which); setTimeout(() => setCopied(''), 2000); } catch { /* clipboard unavailable */ }
+  };
   async function submit(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError('');
     try { setDone(await request<{ user: Staff; temporaryPassword: string }>('reset-password', { userId: target.id, currentPassword: password })); setPassword(''); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   return <Modal title={'Reset password for ' + target.name + '?'} onClose={() => { if (!busy) onClose(); }}>{done
-    ? <div className="ops-pad"><div className="ops-message green"><CheckCircle2 size={25} /><div><b>Password reset for {done.user.name}</b><p>They must set a new password at next sign-in.</p></div></div><label>Username<input readOnly value={done.user.username || done.user.id} /></label><label>Temporary password<input readOnly value={done.temporaryPassword} /></label><p>Shown once. Share these credentials privately.</p><button className="ops-btn primary" onClick={onClose}>Done</button></div>
-    : <form className="ops-pad" onSubmit={submit}><p>A temporary password is shown once. They must set a new one at next sign-in.</p><label>Your password<PasswordInput autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required maxLength={200} /></label>{error && <p role="alert" className="ops-client-error">{error}</p>}<div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button><button className="ops-btn primary" disabled={busy || !password}>{busy ? 'Resetting…' : 'Reset password'}</button></div></form>}</Modal>;
+    ? <div className="ops-pad ops-acct-modal">
+      <div className="ops-message green"><CheckCircle2 size={22} aria-hidden="true" /><div><b>Password reset for {done.user.name}</b><p>They must set a new password at next sign-in.</p></div></div>
+      <div className="ops-acct-grid">
+        <div className="ops-acct-field">
+          <div className="ops-acct-field-top"><label htmlFor="reset-cred-user">Username</label><button type="button" className="ops-acct-copy" onClick={() => void copy('user', done.user.username || done.user.id)}>{copied === 'user' ? <><Check size={12} aria-hidden="true" />Copied</> : <><Copy size={12} aria-hidden="true" />Copy</>}</button></div>
+          <input id="reset-cred-user" readOnly value={done.user.username || done.user.id} onFocus={e => e.currentTarget.select()} />
+        </div>
+        <div className="ops-acct-field">
+          <div className="ops-acct-field-top"><label htmlFor="reset-cred-pass">Temporary password</label><button type="button" className="ops-acct-copy" onClick={() => void copy('pass', done.temporaryPassword)}>{copied === 'pass' ? <><Check size={12} aria-hidden="true" />Copied</> : <><Copy size={12} aria-hidden="true" />Copy</>}</button></div>
+          <input id="reset-cred-pass" readOnly value={done.temporaryPassword} onFocus={e => e.currentTarget.select()} />
+        </div>
+      </div>
+      <p className="ops-acct-note">Shown once. Share these credentials privately.</p>
+      <div className="ops-actions"><button className="ops-btn primary" onClick={onClose}>Done</button></div>
+    </div>
+    : <form className="ops-pad ops-acct-modal" onSubmit={submit}><p className="ops-acct-note">A temporary password is shown once. They must set a new one at next sign-in.</p><div className="ops-acct-confirm"><div className="ops-acct-confirm-copy"><b>Confirm it’s you</b><small>Enter your password to reset this account.</small></div><div className="ops-acct-field"><label className="sr-only" htmlFor="reset-acct-pw">Your password</label><PasswordInput id="reset-acct-pw" aria-label="Your password" autoComplete="current-password" placeholder="Your password" value={password} onChange={e => setPassword(e.target.value)} required maxLength={200} /></div></div>{error && <p role="alert" className="ops-client-error">{error}</p>}<div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button><button className="ops-btn primary" disabled={busy || !password}>{busy ? 'Resetting…' : 'Reset password'}</button></div></form>}</Modal>;
 }
 
 function useUnlock() {
@@ -53,14 +71,51 @@ function EditAccount({ person, me, onClose, onRefresh }: { person: Staff; me: St
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   return <Modal title={'Edit ' + person.name} onClose={() => { if (!busy) onClose(); }}>
-    <form className="ops-pad ops-acct-form" onSubmit={save}>
-      <p className="ops-acct-form-who">{person.email}{person.username ? ' · @' + person.username : ''}</p>
-      <label>Role<select aria-label={'Role for ' + person.name} value={role} disabled={self || busy} onChange={e => setRole(e.target.value as Staff['role'])}>{HEAD_ROLES.map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></label>
-      {self && <p className="ops-user-locked">You can’t change your own role.</p>}
-      {owner && <label>Division<select aria-label={'Division for ' + person.name} value={division} required aria-invalid={needDivision} disabled={busy} onChange={e => setDivision(e.target.value)}><option value="">Choose a division…</option>{[...new Set([...divisionNames, ...(person.division ? [person.division] : [])])].map(d => <option key={d}>{d}</option>)}</select></label>}
-      <label>Position<input aria-label={'Position for ' + person.name} value={position} maxLength={200} disabled={busy} onChange={e => setPosition(e.target.value)} /></label>
-      <label>Phone (optional)<input aria-label={'Phone for ' + person.name} type="tel" value={phone} maxLength={40} disabled={busy} onChange={e => setPhone(e.target.value)} /></label>
-      {roleChanged && <label>Your password, to confirm the role change<PasswordInput autoComplete="current-password" value={password} maxLength={200} disabled={busy} onChange={e => setPassword(e.target.value)} /></label>}
+    <form className="ops-pad ops-acct-modal" onSubmit={save}>
+      <div className="ops-acct-ctx">
+        <strong>{person.email}</strong>
+        {person.username && <span>@{person.username}</span>}
+      </div>
+
+      <div className="ops-acct-sec">
+        <p className="ops-acct-sec-title" id="edit-role-label">Role</p>
+        <div className="ops-acct-roles" role="radiogroup" aria-labelledby="edit-role-label">
+          {HEAD_ROLES.map(r => (
+            <button key={r} type="button" role="radio" aria-checked={role === r} className={'ops-acct-role-pill' + (role === r ? ' is-active' : '')} disabled={self || busy} onClick={() => setRole(r)}>{ROLE_LABEL[r]}</button>
+          ))}
+        </div>
+        {self && <p className="ops-user-locked" style={{ marginTop: 6 }}>You can’t change your own role.</p>}
+      </div>
+
+      <div className="ops-acct-grid">
+        {owner && <div className="ops-acct-field wide">
+          <div className="ops-acct-field-top"><label htmlFor="edit-acct-div">Division <span className="ops-acct-req" aria-hidden="true">*</span></label></div>
+          <select id="edit-acct-div" aria-label={'Division for ' + person.name} value={division} required aria-invalid={needDivision} disabled={busy} onChange={e => setDivision(e.target.value)}>
+            <option value="">Choose a division…</option>
+            {[...new Set([...divisionNames, ...(person.division ? [person.division] : [])])].map(d => <option key={d}>{d}</option>)}
+          </select>
+        </div>}
+        <div className="ops-acct-field">
+          <div className="ops-acct-field-top"><label htmlFor="edit-acct-pos">Position</label></div>
+          <input id="edit-acct-pos" aria-label={'Position for ' + person.name} value={position} maxLength={200} disabled={busy} onChange={e => setPosition(e.target.value)} />
+        </div>
+        <div className="ops-acct-field">
+          <div className="ops-acct-field-top"><label htmlFor="edit-acct-phone">Phone</label><span className="ops-acct-opt">Optional</span></div>
+          <input id="edit-acct-phone" aria-label={'Phone for ' + person.name} type="tel" value={phone} maxLength={40} placeholder="0917 123 4567" disabled={busy} onChange={e => setPhone(e.target.value)} />
+        </div>
+      </div>
+
+      {roleChanged && <div className="ops-acct-confirm">
+        <div className="ops-acct-confirm-copy">
+          <b>Confirm role change</b>
+          <small>Enter your password to change {person.name}’s role.</small>
+        </div>
+        <div className="ops-acct-field">
+          <label className="sr-only" htmlFor="edit-acct-pw">Your password</label>
+          <PasswordInput id="edit-acct-pw" aria-label="Your password" autoComplete="current-password" placeholder="Your password" value={password} maxLength={200} disabled={busy} onChange={e => setPassword(e.target.value)} />
+        </div>
+      </div>}
+
       <p className="ops-acct-note">Saving signs {self ? 'you' : 'them'} out everywhere, so the change applies at the next sign-in.</p>
       {error && <p role="alert" className="ops-client-error">{error}</p>}
       <div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button><button className="ops-btn primary" disabled={busy || !changed || needDivision || (roleChanged && !password)}>{busy ? 'Saving…' : 'Save changes'}</button></div>
@@ -79,11 +134,20 @@ function AccountStatusDialog({ person, onClose, onDone, onRefresh }: { person: S
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   return <Modal title={(deactivate ? 'Deactivate ' : 'Reactivate ') + person.name + '?'} onClose={() => { if (!busy) onClose(); }}>
-    <form className="ops-pad ops-acct-form" onSubmit={submit}>
+    <form className="ops-pad ops-acct-modal" onSubmit={submit}>
       <ul className="ops-acct-effects">{deactivate
         ? <><li>They are signed out everywhere and can’t sign in.</li><li>Phone alerts on their devices stop.</li><li>Their inquiries, history and records stay. You can reactivate the account at any time.</li></>
         : <><li>They can sign in again with their current password.</li><li>Their role stays {ROLE_LABEL[person.role]}{person.division ? ' · ' + person.division : ''}. Reset the password afterwards if they no longer know it.</li></>}</ul>
-      <label>Your password<PasswordInput autoComplete="current-password" value={password} required maxLength={200} disabled={busy} onChange={e => setPassword(e.target.value)} /></label>
+      <div className="ops-acct-confirm">
+        <div className="ops-acct-confirm-copy">
+          <b>Confirm it’s you</b>
+          <small>Enter your password to {deactivate ? 'deactivate' : 'reactivate'} this account.</small>
+        </div>
+        <div className="ops-acct-field">
+          <label className="sr-only" htmlFor="status-acct-pw">Your password</label>
+          <PasswordInput id="status-acct-pw" aria-label="Your password" autoComplete="current-password" placeholder="Your password" value={password} required maxLength={200} disabled={busy} onChange={e => setPassword(e.target.value)} />
+        </div>
+      </div>
       {error && <p role="alert" className="ops-client-error">{error}</p>}
       <div className="ops-actions"><button type="button" className="ops-btn" disabled={busy} onClick={onClose}>Cancel</button>
         <button className={'ops-btn ' + (deactivate ? 'danger' : 'primary')} disabled={busy || !password}>{busy ? (deactivate ? 'Deactivating…' : 'Reactivating…') : (deactivate ? 'Deactivate account' : 'Reactivate account')}</button></div>
