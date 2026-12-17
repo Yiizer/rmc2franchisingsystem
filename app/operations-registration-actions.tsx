@@ -37,7 +37,7 @@ export default function RegistrationActions({record,state,user,locked,lockedReas
   // The decline email starts from the user's own template (item 10), else the built-in default. Typing in the box wins over a late reply.
   const values={agentName:record.fields.agentName||'Agent',company:record.fields.company||'your account',proposalName:templateName||'',myName:user.name};
   function prefillDecline(){
-    const fallback=fillTemplate(`Dear {agentName},\n\nThank you for your inquiry about {company}. We are unable to proceed with this request.\n\nBest regards,\n{myName}\nRMC2 Franchising`,values);
+    const fallback=fillTemplate(`Dear {agentName},\n\nThank you for your inquiry about {company}. We are unable to proceed with this request.\n\nBest regards,\n{myName}\nRMC2 — Rose Managed Care`,values);
     setEmailSend(true);setEmailBody(fallback);
     void loadEmailTemplates().then(data=>{const text=templateText(data,'decline');if(text)setEmailBody(current=>current===fallback?fillTemplate(text,values):current);}).catch(()=>{});
   }

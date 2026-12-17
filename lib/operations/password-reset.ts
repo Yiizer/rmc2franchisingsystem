@@ -36,7 +36,7 @@ export function appBase(env: NodeJS.ProcessEnv = process.env): string | null {
 
 const mailText = (link: string) => [
   'Hello,', '',
-  'Someone asked to reset the password of your RMC2 Franchising account. If that was you, open this link and choose a new password:', '',
+  'Someone asked to reset the password of your RMC2 Portal account. If that was you, open this link and choose a new password:', '',
   link, '',
   `The link works once and expires in ${RESET_MINUTES} minutes.`,
   'If you did not ask for this, ignore this email. Your password stays the same.',
@@ -48,7 +48,7 @@ async function sendResetMail(user: Staff, link: string) {
   if (config.mode === 'local' && process.env.VERCEL) { await logHealth({ service: 'config', ok: false, code: 'reset-mail-local-on-hosted', ref: user.id }); return; }
   try {
     await reserveSend(config, 'reset', id);
-    const result = await mailTransport(config).send({ messageId: id, to: user.email, subject: 'Reset your RMC2 Franchising password', body: mailText(link), attachments: [], kind: 'reset' });
+    const result = await mailTransport(config).send({ messageId: id, to: user.email, subject: 'Reset your RMC2 Portal password', body: mailText(link), attachments: [], kind: 'reset' });
     if (result.dryRun) await logHealth({ service: 'config', ok: false, code: 'reset-dry-run-not-delivered', ref: user.id });
     // The local test mailbox is a folder on this computer; the real transports keep nothing.
     if (result.mode === 'local-test') await files().put('local-mailbox/reset-' + id + '.eml', result.eml, { contentType: MIME.eml, mode: 'replace' });

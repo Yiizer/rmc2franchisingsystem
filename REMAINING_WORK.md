@@ -77,8 +77,17 @@ production must be fully working by Tuesday 24 Nov.
 ### F. After go-live
 - [ ] Watch Problem reports daily for two weeks. Run the stored-files sweep after the first week.
 - [ ] After 30 days, pause the TEST Supabase project, delete or transfer `rmc2-preview` and `rmc2-converter`, and revoke the yiizer17 Gmail app password.
-- [ ] Later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); a full Content Security Policy; separate app passwords for sending and reading (L5).
+- [x] Later: a full Content Security Policy (done 2026-12-17 via nonce-based CSP in `proxy.ts` + `noindex` in `app/layout.tsx`, `app/robots.ts`, `next.config.ts`). Still later: Supabase Auth (self-service password reset, MFA); the zod 4 and exceljs upgrades (`npm audit`); separate app passwords for sending and reading (L5).
 - [x] Done 2026-11-21 (see the dated section): the old tests, the leftover AI CSS, the inbox byte cap (L2), the lint errors. Already done earlier, the list was stale: font mapping (converter, commit `42cae43`, 5 Nov) and "Create inquiry from this email" for emails with no attachment (13 Nov).
+
+## Submit inquiry 4-step flow, Rose Managed Care branding, compact account modals & My team tabs 2026-12-17 (commits `d9ce5f3`, `f51cc1c` + cleanup on branch `portal-round`, live on rmc2-test)
+
+- **Owner Submit inquiry is now a guided 4-step flow** (Account → People → Coverage → Ref & Template) with 1-tap `N/A` pills, 1-tap segmented pills for Sector & Payment schedule, a "Same as client contact" addressee shortcut, user-scoped draft auto-save, and a readiness review strip. Backend rules (`validateOwnerFields`) and the staff form modal are unchanged.
+- **Updated Rose Managed Care logos & shared portal branding** across `public/` (clean circular emblem `rmc2-logo.png`, PWA/Apple touch icons, full horizontal/vertical/white lockups), sidebar, sign-in hero ("Inquiries, proposals, and MOAs in one portal"), browser metadata, manifest, service worker, and password-reset copy.
+- **Unified compact 2-column account modals** for Add SOA, Create account, Edit account, Reset password, and Deactivate/Reactivate — with 1-tap role pills + permission hints, `@username` suggestions, an amber confirmation strip, and 1-click Copy buttons on temporary credentials.
+- **Division Head "My team" now has Active / Deactivated tabs and search**, matching Users & Roles.
+- **Non-searchable + nonce-based Content-Security-Policy** committed (`proxy.ts`, `app/robots.ts`, `app/layout.tsx`, `next.config.ts`).
+- **Checked locally:** typecheck, eslint on touched files, `theme:check`, `test-no-email-wording.mjs`, production `next build`.
 
 ## MOA panel card layout 2026-12-14 (commit `8030499` on branch `portal-round`, live on deployment `rmc2-preview-5yrg48tuo`, aliased to rmc2-test)
 
@@ -92,7 +101,7 @@ production must be fully working by Tuesday 24 Nov.
 - **Checked locally:** test-accounts-browser 12/12, test-monitoring-supervisor-browser 8/8, test-proposal-stats 16/16, test-roles-scoping 30/30, test-employee-view and its browser check, test-phase2-ui-browser and test-phase2-ui-extra, typecheck, lint, theme check, build. Signed-out smoke on TEST: home and manifest 200; Monitoring and users API 401.
 - **PO questions:**
   - [ ] Did "remove the time per employee if zeo…" mean hiding it from Supervisors (built) or hiding rows whose time is zero?
-  - [ ] Should the Division Head's "My team" (SOA deactivation) get the same Active / Deactivated tabs?
+  - [x] Should the Division Head's "My team" (SOA deactivation) get the same Active / Deactivated tabs? (Done 2026-12-17.)
 
 ## MOA, final review fixes 2026-12-14 (commits `9fd6033`..`3db8a06` on branch `portal-round`, live on deployment `rmc2-preview-5vjoooa6v`, aliased to rmc2-test)
 

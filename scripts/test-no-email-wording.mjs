@@ -33,9 +33,12 @@ export const EXCLUDED_FILES = [
 /** Explicit per-phrase allowlist for non-outbound contexts, PO-approved negative reassurances, and unreachable email-only helpers. */
 export const ALLOWLIST = [
   // Account email addresses (login, account settings, team management)
+  { file: 'app/operations-accounts.tsx', phrase: 'Search name, email or username', reason: 'Account search placeholder in Users & Roles (account email address)' },
   { file: 'app/operations-administration.tsx', phrase: 'Email', reason: 'Staff account email address field in CreateAccount' },
   { file: 'app/operations-app.tsx', phrase: 'Username or email', reason: 'Login identifier field (account email address)' },
   { file: 'app/operations-owner-team.tsx', phrase: 'Email', reason: 'SOA account email address field in Division Head team management' },
+  { file: 'app/operations-owner-team.tsx', phrase: 'Search name, email or branch', reason: 'SOA search placeholder in Division Head My team (account email address)' },
+  { file: 'app/operations-owner-team.tsx', phrase: 'Try a different name, email, or branch.', reason: 'Empty search hint in Division Head My team (account email address)' },
   { file: 'app/operations-settings.tsx', phrase: '3 to 50 characters. You can also sign in with your email.', reason: 'Account settings sign-in email help text' },
   { file: 'app/operations-settings.tsx', phrase: 'Name, role and email are managed by your administrator.', reason: 'Account settings profile email notice' },
   { file: 'lib/operations/accounts.ts', phrase: 'That username or email is already in use.', reason: 'Account creation/update uniqueness check for account email' },
@@ -116,7 +119,7 @@ export const ALLOWLIST = [
   { file: 'app/api/operations/[[...path]]/route.ts', phrase: 'No email file for this delivery.', reason: '404 on historical .eml download endpoint' },
 
   // Server email-only delivery helpers (only invoked when proposalEmailOn() is true, or for legacy stuck outbox rows)
-  { file: 'lib/operations/email-templates.ts', phrase: 'Dear {agentName}, Thank you for your inquiry for {company}. To prepare the proposal we still need a few details. Please reply to this email with the missing information. Best regards, {myName} Franchising Operations RMC2 Consultancy Corporation', reason: 'Legacy details email template default (not shown in UI; kept for API compatibility)' },
+  { file: 'lib/operations/email-templates.ts', phrase: 'Dear {agentName}, Thank you for your inquiry for {company}. To prepare the proposal we still need a few details. Please reply to this email with the missing information. Best regards, {myName} Franchising Operations RMC2 — Rose Managed Care', reason: 'Legacy details email template default (not shown in UI; kept for API compatibility)' },
   { file: 'lib/operations/reply-recipient.ts', phrase: 'No reply address on this inquiry.', reason: 'Only called by outbound email paths (deliver / decline email) when proposalEmailOn() is true' },
   { file: 'lib/operations/service.ts', phrase: 'Enter one valid recipient email address', reason: 'mailSchema only parsed when proposalEmailOn() is true' },
   { file: 'lib/operations/service.ts', phrase: 'Email subject must be one line', reason: 'mailSchema only parsed when proposalEmailOn() is true' },

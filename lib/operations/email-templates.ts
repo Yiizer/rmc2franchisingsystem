@@ -13,13 +13,13 @@ const keyOf = (userId: string) => 'email_templates:' + userId;
 export const DEFAULT_EMAIL_TEMPLATES: EmailTemplatesResponse['defaults'] = {
   proposal: {
     subject: 'Proposal — {company} — {proposalName}',
-    body: 'Dear {agentName},\n\nPlease find attached the {proposalName} proposal for {company}, prepared from the submitted franchise form.\n\nPlease review the attached proposal for the complete rates, benefits and coverage conditions. Let us know if you need any clarification.\n\nBest regards,\n{myName}\nFranchising Operations\nRMC2 Consultancy Corporation',
+    body: 'Dear {agentName},\n\nPlease find attached the {proposalName} proposal for {company}, prepared from the submitted franchise form.\n\nPlease review the attached proposal for the complete rates, benefits and coverage conditions. Let us know if you need any clarification.\n\nBest regards,\n{myName}\nFranchising Operations\nRMC2 — Rose Managed Care',
   },
   details: {
-    body: 'Dear {agentName},\n\nThank you for your inquiry for {company}. To prepare the proposal we still need a few details. Please reply to this email with the missing information.\n\nBest regards,\n{myName}\nFranchising Operations\nRMC2 Consultancy Corporation',
+    body: 'Dear {agentName},\n\nThank you for your inquiry for {company}. To prepare the proposal we still need a few details. Please reply to this email with the missing information.\n\nBest regards,\n{myName}\nFranchising Operations\nRMC2 — Rose Managed Care',
   },
   decline: {
-    body: 'Dear {agentName},\n\nThank you for your inquiry for {company}. We are unable to proceed with this request.\n\nBest regards,\n{myName}\nFranchising Operations\nRMC2 Consultancy Corporation',
+    body: 'Dear {agentName},\n\nThank you for your inquiry for {company}. We are unable to proceed with this request.\n\nBest regards,\n{myName}\nFranchising Operations\nRMC2 — Rose Managed Care',
   },
 };
 
