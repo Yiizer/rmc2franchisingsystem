@@ -5,7 +5,7 @@ import { AppError } from './database';
 import type { CustomEdit, CustomChange } from './types';
 
 const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-export const customEditsSchema=z.record(z.object({text:z.string().max(30000),bold:z.boolean().optional(),italic:z.boolean().optional(),underline:z.boolean().optional(),fontSize:z.number().min(6).max(48).optional(),color:z.string().regex(/^[0-9A-Fa-f]{6}$/).optional(),align:z.enum(['left','center','right','both']).optional()}).strict()).refine(edits=>Object.keys(edits).length<=2500&&JSON.stringify(edits).length<=500000,'Customized content is too large.');
+export const customEditsSchema=z.record(z.string(),z.object({text:z.string().max(30000),bold:z.boolean().optional(),italic:z.boolean().optional(),underline:z.boolean().optional(),fontSize:z.number().min(6).max(48).optional(),color:z.string().regex(/^[0-9A-Fa-f]{6}$/).optional(),align:z.enum(['left','center','right','both']).optional()}).strict()).refine(edits=>Object.keys(edits).length<=2500&&JSON.stringify(edits).length<=500000,'Customized content is too large.');
 type XmlDocument=ReturnType<DOMParser['parseFromString']>;
 type XmlElement=NonNullable<XmlDocument['documentElement']>;
 type XmlNode=XmlElement['parentNode'];

@@ -43,7 +43,7 @@ export async function chosen(record:InquiryRecord):Promise<CatalogTemplate|undef
   const snapshot=record.supervisorEdit?record.submissions.find(item=>item.version===record.supervisorEdit!.version)?.generated:undefined;
   return template&&snapshot?.sourceDocx?{...template,sourceHash:snapshot.sourceHash,storage:snapshot.sourceDocx,sourceName:snapshot.sourceName||template.sourceName,active:true}:template;
 }
-const draftSchema=z.object({customization:z.object({id:z.string().uuid(),edits:customEditsSchema}).strict().nullable().optional(),revision:z.number().int(),fields:z.record(z.string().max(3000)),templateId:z.string().max(100),notes:z.string().max(10000),email:z.object({to:z.string().max(254),subject:z.string().max(250),body:z.string().max(20000)}),emailOverrides:z.array(z.enum(['to','subject','body'])).max(3),checkpoint:z.object({step:z.number().int().min(0).max(2),paused:z.boolean()}).optional()});
+const draftSchema=z.object({customization:z.object({id:z.string().uuid(),edits:customEditsSchema}).strict().nullable().optional(),revision:z.number().int(),fields:z.record(z.string(),z.string().max(3000)),templateId:z.string().max(100),notes:z.string().max(10000),email:z.object({to:z.string().max(254),subject:z.string().max(250),body:z.string().max(20000)}),emailOverrides:z.array(z.enum(['to','subject','body'])).max(3),checkpoint:z.object({step:z.number().int().min(0).max(2),paused:z.boolean()}).optional()});
 export const mailSchema=z.object({to:z.string().max(254).refine(isSafeEmail,'Enter one valid recipient email address'),subject:z.string().min(1).max(250).refine(v=>!/[\r\n\u2028\u2029\0]/.test(v),'Email subject must be one line'),body:z.string().min(1).max(20000)});
 
 /** The automatic agent email for a record: the preparer's saved proposal template when they have one (item 10), the built-in wording otherwise. The To line is always the resolved original sender (item 9). */
@@ -499,7 +499,7 @@ async function replayedIntake(settingsKey:string):Promise<InquiryRecord|undefine
   return undefined;
 }
 const manualFieldsSchema=z.object({
-  fields:z.record(z.string().max(1000).transform(value=>value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u0085]/g,'').replace(/[\r\n\t\u2028\u2029]+/g,' '))).superRefine((values,ctx)=>{
+  fields:z.record(z.string(),z.string().max(1000).transform(value=>value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u0085]/g,'').replace(/[\r\n\t\u2028\u2029]+/g,' '))).superRefine((values,ctx)=>{
     const unknown=Object.keys(values).filter(key=>!MANUAL_FIELD_KEYS.includes(key));if(unknown.length)ctx.addIssue({code:'custom',message:'Unknown fields: '+unknown.join(', ')});
     if(values.sector&&!['Private','DepEd','Government'].includes(values.sector))ctx.addIssue({code:'custom',message:'Sector must be Private, DepEd or Government.'});
     if(!values.company?.trim())ctx.addIssue({code:'custom',message:'Enter the account name.'});

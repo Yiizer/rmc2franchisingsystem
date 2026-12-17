@@ -16,7 +16,7 @@ const STALE = 'This client was updated while you were typing. Your answers are s
 const NO_LONGER_OPEN = 'This request is no longer open.';
 const TAKEN = 'That name matches a client another agent holds. Contact franchising.';
 const NEED_UNIT = 'Add the unit or office, for example DOST Region IV-A.';
-const answerSchema = z.object({ inquiryId: z.string().min(1).max(100), revision: z.number().int(), answers: z.record(z.string().max(2000)) }).strict();
+const answerSchema = z.object({ inquiryId: z.string().min(1).max(100), revision: z.number().int(), answers: z.record(z.string(), z.string().max(2000)) }).strict();
 const clean = (value: string) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u0085]/g, '').replace(/[\r\n\t\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** Trimmed answers for exactly the requested keys: none missing, none extra, none blank, at most 500 characters. */

@@ -273,7 +273,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
   if(route[0]==='inquiries'&&route[1]&&route[2]==='bor-transfer')return response({inquiry:await transferWithBor(route[1],user,await resolveUploads(user,await request.formData()))});
 
   if(route[0]==='proposal-preview'){
-    const body=z.object({templateId:z.string().max(30),fields:z.record(z.string().max(2000)).refine(values=>Object.keys(values).length<=Object.keys(LABELS).length&&Object.keys(values).every(key=>key in LABELS),'Use supported proposal fields only'),original:z.boolean().optional(),inquiryId:z.string().max(100).optional(),customEdits:customEditsSchema.optional()}).strict().parse(await json(request));
+    const body=z.object({templateId:z.string().max(30),fields:z.record(z.string(),z.string().max(2000)).refine(values=>Object.keys(values).length<=Object.keys(LABELS).length&&Object.keys(values).every(key=>key in LABELS),'Use supported proposal fields only'),original:z.boolean().optional(),inquiryId:z.string().max(100).optional(),customEdits:customEditsSchema.optional()}).strict().parse(await json(request));
     const previewRecord=body.inquiryId?await inquiry(body.inquiryId):undefined;const template=previewRecord?.supervisorEdit&&previewRecord.templateId===body.templateId?await chosen(previewRecord):(await catalog()).find(t=>t.id===body.templateId&&t.active);if(!template)throw new AppError('Template not found',404);
     if(body.fields.requestDate&&!/^\d{4}-\d{2}-\d{2}$/.test(body.fields.requestDate))throw new AppError('Use a valid date for the proposal preview.');
     const bytes=body.original?await templateBytes(template):await fillDocx(template,body.fields,true);
@@ -285,7 +285,7 @@ export async function POST(request:NextRequest,context:Context){const ctx:Failin
     return fileResponse(pdf.bytes,'application/pdf',template.sourceId+'-preview.pdf',false);
   }
   if(route[0]==='custom-document'){
-    const body=z.object({inquiryId:z.string().max(100),templateId:z.string().max(100),fields:z.record(z.string().max(3000)).refine(values=>Object.keys(values).every(key=>key in LABELS),'Use supported proposal fields only'),edits:customEditsSchema}).strict().parse(await json(request));
+    const body=z.object({inquiryId:z.string().max(100),templateId:z.string().max(100),fields:z.record(z.string(),z.string().max(3000)).refine(values=>Object.keys(values).every(key=>key in LABELS),'Use supported proposal fields only'),edits:customEditsSchema}).strict().parse(await json(request));
     const record=await inquiry(body.inquiryId),template=record.supervisorEdit&&record.templateId===body.templateId?await chosen(record):(await catalog()).find(t=>t.id===body.templateId&&t.active);
     if(!template||!record.customization||record.customization.templateId!==template.id||record.customization.sourceHash!==template.sourceHash)throw new AppError('Create a customized copy before editing this document.',409);
     if(!sameProposalEdits(record.customization.edits,body.edits))throw new AppError(NO_CUSTOMIZE,410); // customizing was removed: the saved copy opens for viewing only
