@@ -69,7 +69,7 @@ export default function OwnerApp({ initial, onSignedOut }: { initial: OwnerBoot;
       <main className="ops-main ops-owner-main" id="main">
         {page === 'My Clients' && <MyClients division={boot.user.role === 'DivisionHead'} clients={boot.clients} loading={loading} error={error} onRetry={() => void refresh()} onOpen={openClient} onSubmit={() => void go('Submit inquiry')} now={now} />}
         {page === 'Client' && <ClientPage key={route.id} id={route.id} initial={found} onBack={() => void go('My Clients')} onChanged={() => void refresh()} now={now} />}
-        {page === 'Submit inquiry' && <SubmitInquiry division={boot.user.division} branch={boot.user.branch} branches={boot.user.branches} onDone={() => void refresh()} onOpenClient={openClient} />}
+        {page === 'Submit inquiry' && <SubmitInquiry userId={boot.user.id} division={boot.user.division} branch={boot.user.branch} branches={boot.user.branches} onDone={() => void refresh()} onOpenClient={openClient} />}
         {page === 'My team' && <OwnerTeam />}
         {page === 'Notifications' && <OwnerNotifications notices={boot.notifications} names={names} now={now} onReadAll={() => void read([], true)} onOpen={n => { void read([n.id]); openClient(n.inquiryId); }} />}
         {page === 'Settings' && <AccountSettings user={user} onSignedOut={onSignedOut} />}

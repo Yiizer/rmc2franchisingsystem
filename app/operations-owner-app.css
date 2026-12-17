@@ -114,8 +114,15 @@
 .ops-dropzone{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;border:2px dashed var(--dk-line-b9c5d4,#b9c5d4);border-radius:var(--ops-card-radius);padding:32px 16px;color:var(--ops-muted);background:var(--dk-bg-fbfcfe,#fbfcfe)}
 .ops-dropzone.dragging{border-color:var(--ops-orange);background:var(--ops-amber-tint)}
 .ops-dropzone.has-file{border-style:solid;border-color:var(--ops-mine-line);background:var(--ops-mine-tint)}
-.ops-oc-submit .ops-pad{max-width:720px}
-.ops-oc-result{max-width:720px;display:flex;gap:12px;align-items:flex-start}
+.ops-oc-submit-head{max-width:880px;align-items:flex-end}
+.ops-oc-submit-ctx{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.ops-oc-ctx-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;font-size:var(--ops-text-xs);font-weight:600;background:var(--ops-surface);border:1px solid var(--ops-line);color:var(--ops-ink);white-space:nowrap}
+.ops-oc-ctx-pill.saved{background:var(--ops-done-tint);border-color:var(--ops-mine-line);color:var(--ops-done)}
+.ops-oc-ctx-dot{width:7px;height:7px;border-radius:50%;background:var(--dk-bg--ops-done,var(--ops-done));flex:none}
+.ops-oc-ctx-clear{appearance:none;display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border-radius:999px;border:1px solid var(--ops-line);background:var(--ops-surface);color:var(--ops-muted);font:inherit;font-size:var(--ops-text-xs);font-weight:600;cursor:pointer}
+.ops-oc-ctx-clear:hover{border-color:var(--ops-navy);color:var(--ops-navy)}
+.ops-oc-submit .ops-pad{max-width:880px}
+.ops-oc-result{max-width:880px;display:flex;gap:12px;align-items:flex-start}
 .ops-oc-result p{margin:4px 0 0}
 /* Phone tab bar: only rendered for Division Heads and SOAs. */
 .ops-tabbar{display:none}
